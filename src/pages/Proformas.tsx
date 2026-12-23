@@ -16,8 +16,8 @@ export function ProformasPage() {
   const { data, error } = useApi(`/proformas${params({ q: useDebounced(q), status })}`);
   const count = (key: string) => <> <span className="num">{data?.counts[key] || ''}</span></>;
   // One way in for sales: a proforma comes from an opportunity. Whoever sets prices may write one directly.
-  const create = may('prices.set') ? <Button kind="primary" icon={Plus} onClick={() => navigate('/proformas/new')}>{t('New proforma')}</Button>
-    : may('opportunities.edit') && <Button kind="primary" icon={Plus} onClick={() => navigate('/opportunities/new')}>{t('New opportunity')}</Button>;
+  // A proforma always comes out of an opportunity, so nobody starts one from nothing.
+  const create = may('opportunities.edit') && <Button kind="primary" icon={Plus} onClick={() => navigate('/opportunities/new')}>{t('New opportunity')}</Button>;
   return (
     <Page title={t('Proformas')} actions={<><Button icon={Download} disabled={!data?.rows.length} onClick={() => downloadCsv('proformas', ['Number', 'Date', 'Customer', 'Subject', 'Status', 'Valid until', 'Total (birr)'], data!.rows.map((row: Row) => [row.number, row.issue_date, row.customer_name, row.subject, shownStatus(row as any), row.valid_until, row.total / 100]))}>{t('Export')}</Button>{create}</>}>
       <p className="lead">{t('A proforma is the written price you give the customer. It is made from an opportunity once the price is approved, and becomes a job when the customer accepts.')}</p>
@@ -65,7 +65,7 @@ export function ProformaEditor({ id }: { id: number }) {
       toast(saved.approval === 'waiting' ? t('Saved. The sales manager was asked to approve the prices.') : t('Proforma saved'));
     } catch (problem) { if (!chosen.refused(problem)) setError((problem as Error).message); window.scrollTo(0, 0); }
   }
-  const title = id ? t('Edit proforma') : t('New proforma');
+  const title = t('Edit proforma');
   const back = <Link to={id ? `/proformas/${id}` : '/proformas'}>{id ? t('Back to the proforma') : t('Proformas')}</Link>;
   if (!ready) return <Page title={title} back={back}>{error ? <div className="notice bad" role="alert">{error}</div> : <Loading />}</Page>;
   return (

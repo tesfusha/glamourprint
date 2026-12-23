@@ -234,7 +234,7 @@ function Routes({ path }: { path: string }) {
     case 'proformas':
       if (!may('proformas.view')) return missing;
       if (!id) return <ProformasPage />;
-      if (id === 'new' || action === 'edit') return may('proformas.edit') ? <ProformaEditor key={number} id={number} /> : missing;
+      if (action === 'edit') return may('proformas.edit') && number ? <ProformaEditor key={number} id={number} /> : missing;
       return number ? <ProformaPage key={number} id={number} /> : missing;
     case 'jobs':
       if (!id) return <JobsPage />;

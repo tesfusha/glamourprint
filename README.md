@@ -55,7 +55,7 @@ The sun and moon at the bottom of the menu switch between light and dark. Each b
 
 ## How work moves through it
 
-An **opportunity** is what a customer asked for, before there is a price. A **proforma** is the written price given to the customer. Sales always start from an opportunity, because the price is approved there; the sales manager and the admin can also open a proforma directly. The call and the sent offer are written down with the customer by themselves, and a sent proforma gets a follow-up two days later.
+An **opportunity** is what a customer asked for, before there is a price. A **proforma** is the written price given to the customer. Everybody starts from an opportunity, because the price is approved there; there is no page for a proforma on its own. The call and the sent offer are written down with the customer by themselves, and a sent proforma gets a follow-up two days later.
 
 1. **Opportunity.** Sales types what the customer wants, in English or Amharic, and picks the product: “book” lists the books. Each product then asks its own questions, such as size, pages, paper, lamination and binding, and sales taps the answers. “Not decided yet” is an answer too, but the manager cannot set a price until the customer has decided. Sales sets no price. For common products they see a calculated price, marked as not approved. The sales manager is notified, adds up the paper, mugs and other costs, and sets the price. Sales is notified and turns it into a proforma with one click.
 2. **Proforma.** Pick the customer and add the work. Banners and stickers are priced by area: width × height × copies. Print it or save it as a PDF. The WhatsApp button opens a ready message, and you attach the PDF yourself. Every price from sales needs the sales manager's approval before it can be printed, sent or accepted, also one from the price list. A change to the work, the price, the discount or VAT asks again. An expired proforma needs a new date, and approval, before it can be accepted.
@@ -109,7 +109,7 @@ They appear inside the app. Nothing is sent by email, SMS or Telegram.
 | | Admin | Sales manager | Sales & front desk | Design & production | Stock keeper | Finance |
 |---|---|---|---|---|---|---|
 | Opportunities | Everything | Edit, set the price | Edit, no costs | No | No | No |
-| Customers and proformas | Everything | Edit, approve prices | Edit, from an opportunity | No | No | View |
+| Customers and proformas | Everything | Edit, approve prices | Edit | No | No | View |
 | Jobs | Edit, approve prices | Edit, approve prices | Edit, send to printing, hand over | Move, no prices or phone numbers | View, no prices | View |
 | Stock | Everything | Use, receive | See what is left | Use | Use, receive | Receive, correct |
 | Stock counts | Count, accept | No | No | No | Count | Count, accept |
