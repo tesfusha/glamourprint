@@ -1,0 +1,145 @@
+import { can, EXPENSE_CATEGORIES, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, quantity, todayInAddis, UNITS, type MoveType } from '../../shared/domain.ts';
+import { all, insert, log, now, one, update, type Db, type Row } from '../db.ts';
+import { amount, bad, choice, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
+import { loadJob } from './jobs.ts';
+
+export const round = (value: number) => Math.round(value * 1000) / 1000;
+const hideCost = <T extends Row>(row: T, user: User): T => {
+  if (!can(user.role, 'costs')) { delete row.unit_cost; delete row.last_price; }
+  return row;
+};
+export const loadMaterial = (db: Db, id: number) => found(one(db, 'SELECT * FROM materials WHERE id = ?', id), 'This material');
+const load = loadMaterial;
+/** Materials with their supplier's name, what is on order, and the last price paid. */
+const LIST = `SELECT m.*, s.name AS supplier, COALESCE(o.qty, 0) AS on_order,
+  (SELECT i.unit_price FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id WHERE i.material_id = m.id AND i.unit_price > 0 AND p.cancelled_at IS NULL ORDER BY i.id DESC LIMIT 1) AS last_price
+  FROM materials m LEFT JOIN suppliers s ON s.id = m.supplier_id LEFT JOIN on_order o ON o.material_id = m.id`;
+
+/** The only place that changes a stock quantity, so the movement history always explains the balance. */
+export function move(db: Db, user: User, material: Row, type: MoveType, change: number, extra: { unit_cost?: number; job_id?: number | null; purchase_id?: number; note?: string } = {}) {
+  const balance = round(material.quantity + change);
+  if (balance < 0) bad('Only {left} {unit} of {name} is in stock', { left: quantity(material.quantity), unit: material.unit, name: material.name });
+  const cost = extra.unit_cost ?? material.unit_cost;
+  // Received stock changes the average cost, and sending it back undoes that; everything else leaves at the current average.
+  const average = type === 'in' && balance > 0 ? Math.max(0, Math.round((material.quantity * material.unit_cost + change * cost) / balance)) : material.unit_cost;
+  update(db, 'materials', material.id, { quantity: balance, unit_cost: average });
+  return insert(db, 'stock_moves', {
+    material_id: material.id, type, qty: round(change), balance, unit_cost: cost, job_id: extra.job_id ?? null, purchase_id: extra.purchase_id ?? null, note: extra.note ?? '', user_id: user.id, created_at: now(),
+  });
+}
+
+const read = (body: Row) => ({
+  name: text(body, 'name', 'Material name', { required: true, max: 160 }), category: choice(body, 'category', 'category', MATERIAL_CATEGORIES), unit: choice(body, 'unit', 'unit', UNITS),
+  reorder_level: num(body, 'reorder_level', 'Reorder level', 0, 1e9), location: text(body, 'location', 'Location', { max: 120 }),
+});
+const readSupplier = (db: Db, body: Row) => {
+  if (body.supplier_id == null) return null;
+  return found(one(db, 'SELECT id FROM suppliers WHERE id = ?', rowId(body, 'supplier_id', 'supplier')), 'This supplier').id as number;
+};
+const sameName = (db: Db, name: string, exceptId = 0) => one(db, 'SELECT 1 FROM materials WHERE name = ? COLLATE NOCASE AND id <> ? AND active = 1', name, exceptId);
+
+export function stockRoutes(route: Route) {
+  route('get', '/materials', 'stock.view', ({ db, user, query }) => ({
+    rows: all(db, `${LIST} WHERE m.active = ? AND (m.name LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\') ${query.show === 'low' ? 'AND m.quantity <= m.reorder_level' : ''}
+      ORDER BY m.category, m.name COLLATE NOCASE LIMIT 1000`, query.show === 'archived' ? 0 : 1, like(query.q), like(query.q)).map((row) => hideCost(row, user)),
+    low: one(db, 'SELECT COUNT(*) AS n FROM materials WHERE active = 1 AND quantity <= reorder_level')!.n,
+    value: can(user.role, 'costs') ? Math.round(one(db, 'SELECT COALESCE(SUM(quantity * unit_cost), 0) AS v FROM materials WHERE active = 1')!.v) : null,
+  }));
+  route('get', '/materials/:id', 'stock.view', ({ db, user, id }) => ({
+    material: hideCost(found(one(db, `${LIST} WHERE m.id = ?`, id), 'This material'), user),
+    moves: all(db, `SELECT s.*, u.name AS user_name, j.number AS job_number, p.number AS purchase_number FROM stock_moves s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN jobs j ON j.id = s.job_id LEFT JOIN purchases p ON p.id = s.purchase_id
+      WHERE s.material_id = ? ORDER BY s.id DESC LIMIT 200`, id).map((row) => hideCost(row, user)),
+  }));
+
+  route('post', '/materials', 'stock.manage', ({ db, user, body }) => {
+    const values = read(body);
+    if (sameName(db, values.name)) bad('{name} is already in the stock list', { name: values.name });
+    const opening = num(body, 'opening', 'Quantity in stock', 0, 1e9);
+    const id = insert(db, 'materials', { ...values, supplier_id: readSupplier(db, body), unit_cost: amount(body, 'unit_cost', 'Cost'), created_at: now() });
+    if (opening) move(db, user, load(db, id), 'in', opening, { note: 'Opening stock' });
+    log(db, user.id, `Added material ${values.name}`, `/stock/${id}`);
+    return { id };
+  });
+  route('put', '/materials/:id', 'stock.manage', ({ db, user, body, id }) => {
+    const before = load(db, id);
+    const values = read(body);
+    if (sameName(db, values.name, id)) bad('{name} is already in the stock list', { name: values.name });
+    if (values.unit !== before.unit && one(db, 'SELECT 1 FROM stock_moves WHERE material_id = ?', id)) bad('The unit cannot change after stock has moved. Add a new material instead.');
+    const active = body.active === false ? 0 : 1;
+    if (!active && before.quantity > 0) bad('Correct the count to zero before archiving this material');
+    if (!active && one(db, 'SELECT 1 FROM on_order WHERE material_id = ? AND qty > 0', id)) bad('This material is on order. Receive it or cancel the purchase first.');
+    update(db, 'materials', id, { ...values, supplier_id: readSupplier(db, body), active });
+    log(db, user.id, `Edited material ${values.name}`, `/stock/${id}`);
+    return { id };
+  });
+
+  route('post', '/materials/:id/receive', 'stock.receive', ({ db, user, body, id }) => {
+    const material = load(db, id);
+    const qty = num(body, 'qty', 'Quantity', 0.001, 1e9);
+    const total = body.total_cost == null ? null : amount(body, 'total_cost', 'Total cost');
+    move(db, user, material, 'in', qty, { unit_cost: total == null ? undefined : Math.round(total / qty), note: text(body, 'note', 'Note', { max: 300 }) });
+    if (body.record_expense && total) {
+      if (!can(user.role, 'expenses')) throw new HttpError(403, 'Your account cannot do this');
+      insert(db, 'expenses', {
+        spent_on: todayInAddis(), category: EXPENSE_CATEGORIES[0], description: `${material.name}, ${quantity(qty)} ${material.unit}`, amount: total,
+        method: choice(body, 'method', 'payment method', PAYMENT_METHODS), user_id: user.id, created_at: now(),
+      });
+    }
+    log(db, user.id, `Received ${quantity(qty)} ${material.unit} of ${material.name}${total ? ` for ${money(total)} birr` : ''}`, `/stock/${id}`);
+    return { id };
+  });
+
+  route('post', '/materials/:id/use', 'stock.use', ({ db, user, body, id }) => {
+    const material = load(db, id);
+    const type = choice(body, 'type', 'type', ['use', 'waste', 'return'] as const);
+    const qty = num(body, 'qty', 'Quantity', 0.001, 1e9);
+    const job_id = body.job_id == null ? null : rowId(body, 'job_id', 'job');
+    const job = job_id ? loadJob(db, job_id) : null;
+    if (type === 'return') {
+      if (!job) bad('Choose the job this material came back from');
+      const used = -(one(db, "SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND job_id = ? AND type IN ('use', 'return')", id, job_id)!.n);
+      if (qty > round(used)) bad('This job only used {used} {unit}', { used: quantity(used), unit: material.unit });
+    }
+    move(db, user, material, type, type === 'return' ? qty : -qty, { job_id, note: text(body, 'note', 'Note', { max: 300 }) });
+    const verb = { use: 'Used', waste: 'Wasted', return: 'Returned' }[type];
+    log(db, user.id, `${verb} ${quantity(qty)} ${material.unit} of ${material.name}${job ? ` on job ${job.number}` : ''}`, job ? `/jobs/${job.id}` : `/stock/${id}`);
+    return { id };
+  });
+
+  route('post', '/materials/:id/count', 'stock.manage', ({ db, user, body, id }) => {
+    const material = load(db, id);
+    const counted = num(body, 'counted', 'Counted quantity', 0, 1e9);
+    const change = round(counted - material.quantity);
+    if (!change) return { id, change };
+    move(db, user, material, 'adjust', change, { note: text(body, 'note', 'Reason', { required: true, max: 300 }) });
+    log(db, user.id, `Corrected ${material.name} from ${quantity(material.quantity)} to ${quantity(counted)} ${material.unit}`, `/stock/${id}`);
+    return { id, change };
+  });
+
+  route('post', '/import/materials', 'stock.manage', ({ db, user, body }) => {
+    const rows: Row[] = Array.isArray(body.rows) ? body.rows : [];
+    if (!rows.length || rows.length > 5000) bad('Import between 1 and 5,000 rows at a time');
+    let added = 0;
+    const skipped: { row: number; reason: string }[] = [];
+    rows.forEach((row, index) => {
+      try {
+        const clean = { ...row, category: (MATERIAL_CATEGORIES as readonly string[]).includes(row.category) ? row.category : 'Other', unit: (UNITS as readonly string[]).includes(row.unit) ? row.unit : 'pcs' };
+        const values = read(clean);
+        if (sameName(db, values.name)) { skipped.push({ row: index + 2, reason: 'Already in the stock list' }); return; }
+        const opening = num(clean, 'opening', 'Quantity in stock', 0, 1e9);
+        const unit_cost = amount(clean, 'unit_cost', 'Cost');
+        const supplier = text(clean, 'supplier', 'Supplier', { max: 160 });
+        const known = supplier && one(db, 'SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE', supplier);
+        const supplier_id = !supplier ? null : known ? known.id : insert(db, 'suppliers', { name: supplier, created_at: now(), created_by: user.id });
+        const id = insert(db, 'materials', { ...values, supplier_id, unit_cost, created_at: now() });
+        if (opening) move(db, user, load(db, id), 'in', opening, { note: 'Opening stock (import)' });
+        added++;
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        skipped.push({ row: index + 2, reason: error.message.replace('{label}', error.details.vars?.label ?? '') });
+      }
+    });
+    log(db, user.id, `Imported ${added} materials`, '/stock');
+    return { added, skipped };
+  });
+}

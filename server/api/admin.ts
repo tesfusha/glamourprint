@@ -1,0 +1,136 @@
+import { addDays, can, ROLES, todayInAddis, type Role, type Settings } from '../../shared/domain.ts';
+import { all, getSettings, insert, log, now, one, run, saveSettings, update, type Row } from '../db.ts';
+import { hashPassword, newPassword } from '../auth.ts';
+import { bad, choice, found, like, num, text, type Route } from '../http.ts';
+import { hideMoney, JOB_LIST } from './jobs.ts';
+
+const ROLE_KEYS = Object.keys(ROLES) as Role[];
+export function readUsername(body: Row): string {
+  const username = text(body, 'username', 'Username', { required: true, max: 40 });
+  if (!/^[a-z0-9._-]{3,}$/i.test(username)) bad('Use at least 3 letters or numbers for the username, without spaces');
+  return username.toLowerCase();
+}
+
+export function adminRoutes(route: Route) {
+  // ---------------------------------------------------------------- Today
+  route('get', '/today', 'jobs.view', ({ db, user }) => {
+    const today = todayInAddis();
+    const open = "j.cancelled_at IS NULL AND j.stage <> 'delivered'";
+    const result: Row = {
+      stages: Object.fromEntries(all(db, `SELECT stage, COUNT(*) AS jobs, SUM(due_date < ? AND stage <> 'ready') AS late FROM jobs j WHERE ${open} GROUP BY stage`, today).map((row) => [row.stage, row])),
+      due: all(db, `${JOB_LIST} WHERE ${open} AND j.due_date <= ? ORDER BY j.due_date, j.urgent DESC LIMIT 12`, addDays(today, 1)).map((row) => hideMoney(row, user)),
+      mine: all(db, `${JOB_LIST} WHERE ${open} AND j.assigned_to = ? ORDER BY j.urgent DESC, j.due_date LIMIT 12`, user.id).map((row) => hideMoney(row, user)),
+      low: all(db, `SELECT m.id, m.name, m.unit, m.quantity, m.reorder_level, COALESCE(o.qty, 0) AS on_order FROM materials m LEFT JOIN on_order o ON o.material_id = m.id
+        WHERE m.active = 1 AND m.quantity <= m.reorder_level ORDER BY m.quantity / MAX(m.reorder_level, 0.001) LIMIT 8`),
+      arriving: all(db, `SELECT p.id, p.number, p.expected_on, s.name AS supplier_name, x.status FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id
+        WHERE x.status IN ('ordered', 'part') ORDER BY p.expected_on IS NULL, p.expected_on LIMIT 8`),
+    };
+    if (can(user.role, 'proformas.view')) {
+      result.waiting = all(db, `SELECT p.id, p.number, p.subject, p.valid_until, p.total, p.status, c.name AS customer_name, c.phone AS customer_phone FROM proformas p JOIN customers c ON c.id = p.customer_id
+        WHERE p.status = 'sent' ORDER BY p.valid_until LIMIT 8`);
+      result.followups = all(db, `SELECT k.id, k.note, k.kind, k.follow_up_on, k.customer_id, c.name AS customer_name, c.phone AS customer_phone FROM contacts k JOIN customers c ON c.id = k.customer_id
+        WHERE k.done_at IS NULL AND k.follow_up_on <= ? ORDER BY k.follow_up_on LIMIT 12`, today);
+    }
+    if (can(user.role, 'money.view')) {
+      result.unpaid = one(db, 'SELECT COALESCE(SUM(balance), 0) AS amount, COUNT(*) AS jobs FROM job_money WHERE balance > 0');
+      result.collected_today = one(db, 'SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE voided_at IS NULL AND paid_on = ?', today)!.n;
+    }
+    if (can(user.role, 'reports')) {
+      const month = `${today.slice(0, 7)}-01`;
+      result.month = {
+        collected: one(db, 'SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE voided_at IS NULL AND paid_on >= ?', month)!.n,
+        spent: one(db, 'SELECT COALESCE(SUM(amount), 0) AS n FROM expenses WHERE voided_at IS NULL AND spent_on >= ?', month)!.n,
+      };
+    }
+    if (can(user.role, 'admin')) {
+      const settings = getSettings(db);
+      result.setup = {
+        company: Boolean(settings.tin), bank: settings.bank_accounts.length > 0,
+        prices: Boolean(one(db, 'SELECT 1 FROM services WHERE price > 0 LIMIT 1')), suppliers: Boolean(one(db, 'SELECT 1 FROM suppliers LIMIT 1')), stock: Boolean(one(db, 'SELECT 1 FROM materials LIMIT 1')),
+        staff: one(db, 'SELECT COUNT(*) AS n FROM users')!.n > 1,
+      };
+    }
+    return result;
+  });
+
+  // Quick find: a caller's phone number, a name, or a document number.
+  route('get', '/search', 'jobs.view', ({ db, user, query }) => {
+    const q = String(query.q ?? '').trim();
+    if (q.length < 2) return { rows: [] };
+    const digits = q.replace(/\D/g, '').replace(/^0+/, '');
+    const rows: Row[] = [];
+    if (can(user.role, 'customers.view')) {
+      rows.push(...all(db, `SELECT 'Customer' AS kind, '/customers/' || id AS link, name AS title, phone AS detail FROM customers
+        WHERE archived = 0 AND (name LIKE ? ESCAPE '\\' OR contact_person LIKE ? ESCAPE '\\' OR tin LIKE ? ESCAPE '\\' OR (length(?) >= 3 AND phone_digits LIKE ?)) LIMIT 6`, like(q), like(q), like(q), digits, `%${digits}%`));
+    }
+    rows.push(...all(db, `SELECT 'Job' AS kind, '/jobs/' || j.id AS link, j.number || ' · ' || j.title AS title, c.name AS detail FROM jobs j JOIN customers c ON c.id = j.customer_id
+      WHERE j.number LIKE ? ESCAPE '\\' OR j.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' ORDER BY j.id DESC LIMIT 6`, like(q), like(q), like(q)));
+    if (can(user.role, 'proformas.view')) {
+      rows.push(...all(db, `SELECT 'Proforma' AS kind, '/proformas/' || p.id AS link, p.number || ' · ' || p.subject AS title, c.name AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id
+        WHERE p.number LIKE ? ESCAPE '\\' OR p.subject LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' ORDER BY p.id DESC LIMIT 6`, like(q), like(q), like(q)));
+    }
+    rows.push(...all(db, `SELECT 'Material' AS kind, '/stock/' || id AS link, name AS title, location AS detail FROM materials WHERE active = 1 AND name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 6`, like(q)));
+    if (can(user.role, 'purchases.view')) {
+      rows.push(...all(db, `SELECT 'Supplier' AS kind, '/suppliers/' || id AS link, name AS title, phone AS detail FROM suppliers
+        WHERE archived = 0 AND (name LIKE ? ESCAPE '\\' OR contact_person LIKE ? ESCAPE '\\' OR (length(?) >= 3 AND phone_digits LIKE ?)) LIMIT 6`, like(q), like(q), digits, `%${digits}%`));
+      rows.push(...all(db, `SELECT 'Purchase' AS kind, '/purchases/' || p.id AS link, p.number AS title, s.name AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.number LIKE ? ESCAPE '\\' OR p.invoice_no LIKE ? ESCAPE '\\' ORDER BY p.id DESC LIMIT 6`, like(q), like(q)));
+    }
+    return { rows };
+  });
+
+  // ---------------------------------------------------------------- Settings
+  route('put', '/settings', 'admin', ({ db, user, body }) => {
+    const logo = body.logo == null ? '' : String(body.logo);
+    if (logo && !/^https:\/\/\S+$/.test(logo) && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)) bad('Upload the logo as a PNG, JPG or WebP image');
+    if (logo.length > 1_000_000) bad('Use a logo image smaller than 700 KB');
+    const accounts: Row[] = Array.isArray(body.bank_accounts) ? body.bank_accounts : [];
+    if (accounts.length > 8) bad('Use at most 8 payment accounts');
+    const values: Settings = {
+      company_name: text(body, 'company_name', 'Company name', { required: true }), legal_name: text(body, 'legal_name', 'Registered name'),
+      tin: text(body, 'tin', 'TIN', { max: 30 }), vat_no: text(body, 'vat_no', 'VAT registration number', { max: 30 }),
+      phone: text(body, 'phone', 'Phone', { max: 80 }), email: text(body, 'email', 'Email'), address: text(body, 'address', 'Address', { max: 300 }), website: text(body, 'website', 'Website'),
+      logo, vat_rate: num(body, 'vat_rate', 'VAT rate', 0, 100), valid_days: Math.round(num(body, 'valid_days', 'Days valid', 1, 365)), deposit_percent: num(body, 'deposit_percent', 'Advance payment', 0, 100),
+      terms: text(body, 'terms', 'Terms', { max: 2000 }),
+      bank_accounts: accounts.map((account) => ({
+        bank: text(account, 'bank', 'Bank', { required: true, max: 80 }), holder: text(account, 'holder', 'Account holder', { max: 120 }), number: text(account, 'number', 'Account number', { required: true, max: 60 }),
+      })),
+    };
+    const before = getSettings(db);
+    saveSettings(db, values);
+    const accountsChanged = JSON.stringify(before.bank_accounts) !== JSON.stringify(values.bank_accounts);
+    log(db, user.id, accountsChanged ? 'Changed the payment accounts printed on proformas' : 'Changed company settings', '/settings');
+    return getSettings(db);
+  });
+
+  // ---------------------------------------------------------------- Staff
+  route('get', '/people', 'jobs.view', ({ db }) => ({ rows: all(db, 'SELECT id, name, role FROM users WHERE active = 1 ORDER BY name') }));
+  route('get', '/staff', 'admin', ({ db }) => ({ rows: all(db, 'SELECT id, name, username, role, phone, active, created_at FROM users ORDER BY active DESC, name') }));
+  route('post', '/staff', 'admin', ({ db, user, body }) => {
+    const username = readUsername(body);
+    if (one(db, 'SELECT 1 FROM users WHERE username = ?', username)) bad('The username {username} is taken', { username });
+    const name = text(body, 'name', 'Name', { required: true, max: 120 });
+    const role = choice(body, 'role', 'role', ROLE_KEYS);
+    const id = insert(db, 'users', { name, username, role, phone: text(body, 'phone', 'Phone', { max: 40 }), password_hash: hashPassword(newPassword(body.password)), created_at: now() });
+    log(db, user.id, `Added ${name} as ${ROLES[role]}`, '/settings/staff');
+    return { id };
+  });
+  route('put', '/staff/:id', 'admin', ({ db, user, body, id }) => {
+    const before = found(one(db, 'SELECT * FROM users WHERE id = ?', id), 'This staff member');
+    const role = choice(body, 'role', 'role', ROLE_KEYS);
+    const active = body.active === false ? 0 : 1;
+    const otherOwners = one(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1 AND id <> ?", id)!.n;
+    if (before.role === 'owner' && !otherOwners && (role !== 'owner' || !active)) bad('Keep at least one active owner account');
+    const name = text(body, 'name', 'Name', { required: true, max: 120 });
+    update(db, 'users', id, { name, role, active, phone: text(body, 'phone', 'Phone', { max: 40 }) });
+    if (body.password) update(db, 'users', id, { password_hash: hashPassword(newPassword(body.password)) });
+    // A new password or a closed account signs that person out everywhere.
+    if ((body.password && id !== user.id) || !active) run(db, 'DELETE FROM sessions WHERE user_id = ?', id);
+    log(db, user.id, `${active ? 'Edited' : 'Closed'} the account of ${name}${body.password ? ' and reset the password' : ''}`, '/settings/staff');
+    return { id };
+  });
+
+  route('get', '/activity', 'admin', ({ db, query }) => ({
+    rows: all(db, `SELECT a.*, u.name AS user_name FROM activity a LEFT JOIN users u ON u.id = a.user_id WHERE a.summary LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\' ORDER BY a.id DESC LIMIT 300`, like(query.q), like(query.q)),
+  }));
+}

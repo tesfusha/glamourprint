@@ -1,0 +1,377 @@
+import { cloneElement, isValidElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ChevronDown, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, Plus, Search, X, type LucideIcon } from 'lucide-react';
+import { addDays, ethiopianDate, formatDate, money, OPEN_STAGES, phoneDigits, PROFORMA_LABEL, PURCHASE_LABEL, shownStatus, STAGE_LABEL, STAGES, todayInAddis, type PurchaseStatus, type Stage } from '../shared/domain.ts';
+import { lang, t } from './i18n.ts';
+import { params, toast, useApi, useDebounced, type ApiError, type Row } from './lib.tsx';
+
+// ---------------------------------------------------------------- page parts
+export function Page({ title, back, actions, children, wide }: { title: ReactNode; back?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean }) {
+  useEffect(() => { if (typeof title === 'string') document.title = `${title} · Glamour ERP`; }, [title]);
+  return (
+    <div className={wide ? 'page wide' : 'page'}>
+      <header className="page-head no-print">
+        <div>{back && <div className="back">{back}</div>}<h1>{title}</h1></div>
+        {actions && <div className="actions">{actions}</div>}
+      </header>
+      {children}
+    </div>
+  );
+}
+export function Panel({ title, side, children, className = '' }: { title?: ReactNode; side?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={`panel ${className}`}>
+      {title && <header className="panel-head"><h2>{title}</h2>{side}</header>}
+      {children}
+    </section>
+  );
+}
+export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return <div className="empty"><p>{children}</p>{action}</div>;
+}
+export function Loading({ error }: { error?: ApiError | null }) {
+  return error ? <div className="notice bad" role="alert">{error.message}</div> : <div className="loading" role="status">{t('Loading…')}</div>;
+}
+export function Button({ icon: Icon, kind = 'plain', children, ...rest }: { icon?: LucideIcon; kind?: 'primary' | 'plain' | 'quiet' | 'danger' } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...rest} className={`button ${kind} ${rest.className ?? ''}`}>{Icon && <Icon size={16} aria-hidden />}{children && <span>{children}</span>}</button>;
+}
+/** A button that runs a request, blocks double clicks and reports a failure. */
+export function ActionButton({ run, ...rest }: { run: () => Promise<unknown> } & Omit<Parameters<typeof Button>[0], 'onClick'>) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button {...rest} disabled={busy || rest.disabled} aria-busy={busy} onClick={async () => {
+      setBusy(true);
+      try { await run(); } catch (error) { toast((error as Error).message); } finally { setBusy(false); }
+    }} />
+  );
+}
+export function Tabs({ value, options, onChange, label }: { value: string; options: [string, ReactNode][]; onChange: (value: string) => void; label: string }) {
+  return (
+    <div className="tabs" role="group" aria-label={label}>
+      {options.map(([key, text]) => <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}>{text}</button>)}
+    </div>
+  );
+}
+export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
+  return (
+    <label className="search"><Search size={16} aria-hidden />
+      <input type="search" value={value} placeholder={placeholder} aria-label={`${t('Search')}: ${placeholder}`} onChange={(event) => onChange(event.target.value)} />
+    </label>
+  );
+}
+
+// ---------------------------------------------------------------- status
+/** The printer's colour bar: one patch per stage, inked as the job moves forward. */
+export function ColourBar({ stage, cancelled }: { stage: Stage; cancelled?: boolean }) {
+  const reached = cancelled ? -1 : STAGES.indexOf(stage);
+  return <span className="colour-bar" aria-hidden>{OPEN_STAGES.map((name, index) => <i key={name} className={index <= reached ? `ink-${name}` : ''} />)}</span>;
+}
+export function StageTag({ job }: { job: Row }) {
+  return <span className="stage-tag"><ColourBar stage={job.stage} cancelled={Boolean(job.cancelled_at)} />{job.cancelled_at ? t('Cancelled') : t(STAGE_LABEL[job.stage as Stage])}</span>;
+}
+export function ProformaTag({ proforma }: { proforma: Row }) {
+  const status = shownStatus(proforma as { status: 'sent'; valid_until: string });
+  return <span className={`tag tag-${status}`}>{t(PROFORMA_LABEL[status])}</span>;
+}
+const PURCHASE_TAG: Record<PurchaseStatus, string> = { ordered: 'tag-sent', part: 'tag-low', received: 'tag-ok', cancelled: '' };
+export const PurchaseTag = ({ status }: { status: PurchaseStatus }) => <span className={`tag ${PURCHASE_TAG[status]}`}>{t(PURCHASE_LABEL[status])}</span>;
+
+// ---------------------------------------------------------------- groups that open and close
+/** Reads and saves a small choice in this browser. */
+export function remembered<T>(key: string, fallback: T): T {
+  try { return JSON.parse(localStorage.getItem(key) ?? '') as T; } catch { return fallback; }
+}
+export function remember(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is off: the choice lasts until the page closes */ }
+}
+/** Rows split by category, each group closing on its own. A search opens everything, so no match stays hidden. */
+export function useGroups(name: string, rows: Row[], searching = false) {
+  const key = `glamour-closed-${name}`;
+  const [closed, setClosed] = useState<string[]>(() => remembered(key, []));
+  const save = (next: string[]) => { setClosed(next); remember(key, next); };
+  const names = [...new Set(rows.map((row) => row.category as string))];
+  const allClosed = names.length > 0 && names.every((group) => closed.includes(group));
+  return {
+    groups: names.map((group) => ({ name: group, rows: rows.filter((row) => row.category === group), open: searching || !closed.includes(group), toggle: () => save(closed.includes(group) ? closed.filter((other) => other !== group) : [...closed, group]) })),
+    toggleAll: names.length > 1 && !searching && <Button kind="quiet" onClick={() => save(allClosed ? [] : names)}>{allClosed ? t('Expand all') : t('Collapse all')}</Button>,
+  };
+}
+export function GroupRow({ group, columns, note }: { group: { name: string; rows: Row[]; open: boolean; toggle: () => void }; columns: number; note?: ReactNode }) {
+  return <tr className="group-row"><td colSpan={columns}><button type="button" aria-expanded={group.open} onClick={group.toggle}><ChevronDown size={16} aria-hidden /> {t(group.name)} <span className="muted num">{group.rows.length}</span>{note}</button></td></tr>;
+}
+
+// ---------------------------------------------------------------- forms
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+const CONTROLS = 'input, select, textarea';
+/** Says what is wrong in the language on screen. The browser's own messages follow the browser's language. */
+function problemWith(control: Control): string {
+  const { validity } = control;
+  if (validity.valid) return '';
+  if (validity.customError) return control.validationMessage;
+  if (validity.badInput) return t('Choose a full date');
+  if (validity.valueMissing) return control instanceof HTMLSelectElement ? t('Choose one') : control.type === 'date' ? t('Choose a date') : t('Fill this in');
+  if (validity.typeMismatch) return t('Enter an email address like name@example.com');
+  if (validity.tooShort) return t('Use at least {n} characters', { n: (control as HTMLInputElement).minLength });
+  if (validity.rangeOverflow) return t('Choose {date} or earlier', { date: formatDate((control as HTMLInputElement).max, lang()) });
+  if (validity.rangeUnderflow) return t('Choose {date} or later', { date: formatDate((control as HTMLInputElement).min, lang()) });
+  return control.validationMessage;
+}
+/** Shows each problem under its own field and moves to the first one. */
+export function checkFields(root: HTMLElement | null) {
+  const wrong = [...(root?.querySelectorAll<Control>(CONTROLS) ?? [])].filter((control) => !control.checkValidity());
+  wrong[0]?.focus();
+  return wrong.length === 0;
+}
+/** A label, one control, its hint and its problem. A problem shows after typing and leaving, or on save, and goes once it is fixed. */
+export function Field({ label, hint, after, children, className = '' }: { label: string; hint?: ReactNode; after?: ReactNode; children: ReactNode; className?: string }) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const edited = useRef(false);
+  const [problem, setProblem] = useState('');
+  // A picker can open a whole form inside this field; its controls belong to their own fields.
+  const own = (target: EventTarget | Element): target is Control => target instanceof Element && target.matches(CONTROLS) && target.closest('.field') === box.current;
+  useEffect(() => {
+    if (!problem) return;
+    const now = ([...box.current!.querySelectorAll(CONTROLS)].filter(own) as Control[]).map(problemWith).find(Boolean) ?? '';
+    if (now !== problem) setProblem(now);
+  });
+  const notes = [problem && `${id}-problem`, hint && `${id}-hint`].filter(Boolean).join(' ') || undefined;
+  // A plain box, such as width and height side by side, labels its own controls.
+  const control = isValidElement<Row>(children) && children.type !== 'div' ? cloneElement(children, { id: children.props.id ?? id, 'aria-describedby': notes, 'aria-invalid': problem ? true : undefined }) : children;
+  return (
+    <div ref={box} className={`field ${className}`} onInvalidCapture={(event) => { event.preventDefault(); if (own(event.target)) setProblem(problemWith(event.target)); }}
+      onInput={(event) => { if (own(event.target)) edited.current = true; }} onBlur={(event) => { if (edited.current && own(event.target)) setProblem(problemWith(event.target)); }}>
+      <label className="label" htmlFor={id}>{label}</label>{control}{after}
+      {problem && <span className="problem" id={`${id}-problem`}><CircleAlert size={16} aria-hidden /> {problem}</span>}
+      {hint && <span className="hint" id={`${id}-hint`}>{hint}</span>}
+    </div>
+  );
+}
+const parse = (text: string) => {
+  const clean = text.replace(/[,\s]/g, '');
+  if (!clean) return null;
+  const value = Number(clean);
+  return Number.isFinite(value) ? value : null;
+};
+/** Number typed as text, so "1,500" and half-finished input both work. It is written out with commas on leaving. */
+export function NumberInput({ value, onChange, scale = 1, positive, ...rest }: { value: number | null; onChange: (value: number | null) => void; scale?: number; positive?: boolean } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const show = (n: number | null) => (n == null ? '' : scale === 100 ? money(n) : (n / scale).toLocaleString('en-US', { maximumFractionDigits: 3 }));
+  const [text, setText] = useState(() => show(value));
+  const input = useRef<HTMLInputElement>(null);
+  const toValue = (typed: string) => { const n = parse(typed); return n == null ? null : scale === 1 ? n : Math.round(n * scale); };
+  useEffect(() => { if (toValue(text) !== value) setText(show(value)); }, [value]);
+  useEffect(() => input.current!.setCustomValidity(positive && value != null && value <= 0 ? t('Enter a number above 0') : ''));
+  return <input {...rest} ref={input} className={`number ${rest.className ?? ''}`} inputMode="decimal" autoComplete="off" value={text}
+    onChange={(event) => { if (!/^[\d.,\s]*$/.test(event.target.value)) return; setText(event.target.value); onChange(toValue(event.target.value)); }}
+    onBlur={() => setText(show(toValue(text)))} />;
+}
+export const MoneyInput = (props: Parameters<typeof NumberInput>[0]) => <NumberInput {...props} scale={100} />;
+/** For long lists. Up to about six answers, use Choice so they are all in view. */
+export function Select({ value, options, onChange, empty, ...rest }: { value: string; options: readonly (string | [string, string])[]; onChange: (value: string) => void; empty?: string } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'>) {
+  return (
+    <select {...rest} value={value} onChange={(event) => onChange(event.target.value)}>
+      {empty !== undefined && <option value="">{empty}</option>}
+      {options.map((option) => { const [key, label] = typeof option === 'string' ? [option, t(option)] : option; return <option key={key} value={key}>{label}</option>; })}
+    </select>
+  );
+}
+type Answer = string | [key: string, label: string, help?: string];
+function Answers({ type, label, options, chosen, onPick }: { type: 'radio' | 'checkbox'; label: string; options: readonly Answer[]; chosen: (key: string) => boolean; onPick: (key: string) => void }) {
+  const name = useId();
+  const detailed = options.some((option) => typeof option !== 'string' && option[2]);
+  return (
+    <fieldset className={detailed ? 'choice detailed full' : 'choice full'}><legend className="label">{label}</legend>
+      <div>{options.map((option) => { const [key, text, help] = typeof option === 'string' ? [option, t(option)] : option; return <label key={key}><input type={type} name={name} checked={chosen(key)} onChange={() => onPick(key)} /><span>{text}{help && <span className="sub">{help}</span>}</span></label>; })}</div>
+    </fieldset>
+  );
+}
+/** One answer out of a few, all visible. */
+export const Choice = ({ label, value, options, onChange }: { label: string; value: string; options: readonly Answer[]; onChange: (value: string) => void }) =>
+  <Answers type="radio" label={label} options={options} chosen={(key) => key === value} onPick={onChange} />;
+/** Any number of answers. */
+export const Choices = ({ label, value, options, onChange }: { label: string; value: string[]; options: readonly Answer[]; onChange: (value: string[]) => void }) =>
+  <Answers type="checkbox" label={label} options={options} chosen={(key) => value.includes(key)} onPick={(key) => onChange(value.includes(key) ? value.filter((other) => other !== key) : [...value, key])} />;
+
+/** The browser may write 12/23/2026, so the date is repeated in words and in the Ethiopian calendar. */
+export function DateField({ label, value, onChange, hint, soon, className, ...rest }: { label: string; value: string; onChange: (value: string) => void; hint?: string; soon?: boolean; className?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const words = /^(19|20)\d\d-/.test(value) ? `${formatDate(value, lang())} · ${ethiopianDate(value, lang())}` : '';
+  const quick: [number, string][] = [[1, t('Tomorrow')], [3, t('In 3 days')], [7, t('In a week')]];
+  return (
+    <Field label={label} className={className} hint={words || hint ? <>{words}{words && hint && <br />}{hint}</> : undefined}
+      after={soon && <span className="quick">{quick.map(([days, text]) => { const day = addDays(todayInAddis(), days); return <button key={days} type="button" aria-pressed={value === day} onClick={() => onChange(day)}>{text}</button>; })}</span>}>
+      <input {...rest} type="date" value={value} onChange={(event) => onChange(event.target.value)} />
+    </Field>
+  );
+}
+export function PasswordInput(props: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [shown, setShown] = useState(false);
+  const Icon = shown ? EyeOff : Eye;
+  return <span className="reveal"><input {...props} type={shown ? 'text' : 'password'} autoCapitalize="none" spellCheck={false} /><button type="button" className="icon-button" aria-label={shown ? t('Hide password') : t('Show password')} onClick={() => setShown(!shown)}><Icon size={18} aria-hidden /></button></span>;
+}
+export function FileInput({ onPick, id, ...rest }: { onPick: (file: File | undefined) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange'>) {
+  const [name, setName] = useState('');
+  const own = useId();
+  return (
+    <span className="file"><input {...rest} id={id ?? own} type="file" onChange={(event) => { const file = event.target.files?.[0]; setName(file?.name ?? ''); onPick(file); }} />
+      <label className="button plain" htmlFor={id ?? own}><FileUp size={16} aria-hidden /> <span>{t('Choose a file')}</span></label><span className="muted">{name || t('No file chosen')}</span></span>
+  );
+}
+
+interface Suggestion { key: string | number; text: string; sub?: string; add?: boolean; pick: () => void }
+/** A text box with a list under it. Click, type or press the down arrow to open it. With `free`, whatever is typed also counts. */
+export function Combo({ text, onText, options, open, onOpen, free, busy, note, problem = '', ...rest }: {
+  text: string; onText: (text: string) => void; options: Suggestion[]; open: boolean; onOpen: (open: boolean) => void; free?: boolean; busy?: boolean; note?: string; problem?: string;
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const first = free ? -1 : 0;
+  const [active, setActive] = useState(first);
+  const input = useRef<HTMLInputElement>(null);
+  const id = useId();
+  useEffect(() => setActive(first), [text, options.length]);
+  useEffect(() => input.current!.setCustomValidity(problem));
+  const shown = open && (options.length > 0 || Boolean(note));
+  const choose = (option: Suggestion | undefined) => { if (option) { option.pick(); onOpen(false); } };
+  const step = (to: number) => { setActive(to); requestAnimationFrame(() => document.getElementById(`${id}-${to}`)?.scrollIntoView({ block: 'nearest' })); };
+  return (
+    <div className="combo">
+      <input {...rest} ref={input} role="combobox" aria-expanded={shown} aria-controls={id} aria-autocomplete="list" aria-activedescendant={shown && active >= 0 ? `${id}-${active}` : undefined} autoComplete="off" value={text}
+        onChange={(event) => { onText(event.target.value); onOpen(true); }} onClick={() => onOpen(true)} onBlur={() => onOpen(false)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') { event.preventDefault(); if (shown) step(Math.min(active + 1, options.length - 1)); else onOpen(true); }
+          else if (event.key === 'ArrowUp' && shown) { event.preventDefault(); step(Math.max(active - 1, first)); }
+          else if (event.key === 'Escape' && shown) { event.preventDefault(); onOpen(false); }
+          // While the list is still loading, Enter waits instead of picking an older result.
+          else if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); if (shown && !busy) choose(options[active]); }
+        }} />
+      <ChevronDown className="arrow" size={16} aria-hidden />
+      {shown && <ul role="listbox" id={id} onMouseDown={(event) => event.preventDefault()}>
+        {options.map((option, index) => <li key={option.key} id={`${id}-${index}`} role="option" aria-selected={index === active} onMouseEnter={() => setActive(index)} onClick={() => choose(option)}>{option.add && <Plus size={16} aria-hidden />}<span>{option.text}{option.sub && <span className="sub">{option.sub}</span>}</span></li>)}
+        {note && <li className="note" role="presentation">{note}</li>}
+      </ul>}
+    </div>
+  );
+}
+/** Finds a saved record. The first ones show straight away; typing narrows them down. */
+export function Picker({ path, title = (row) => row.name, sub, onPick, extras = [], ...rest }: {
+  path: string; title?: (row: Row) => string; sub: (row: Row) => string; onPick: (row: Row) => void; extras?: { label: (q: string) => string; run: (q: string) => void }[]; problem?: string;
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'title'>) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const typed = q.trim();
+  const settled = useDebounced(typed);
+  const { data } = useApi(open ? `${path}${params({ q: settled })}` : null);
+  const rows: Row[] = data?.rows ?? [];
+  const options: Suggestion[] = [
+    ...rows.slice(0, 8).map((row) => ({ key: row.id, text: title(row), sub: sub(row), pick: () => { onPick(row); setQ(''); } })),
+    ...(settled ? extras.map((extra, index) => ({ key: `extra-${index}`, text: extra.label(typed), add: true, pick: () => { extra.run(typed); setQ(''); } })) : []),
+  ];
+  return <Combo {...rest} text={q} onText={setQ} options={options} open={open} onOpen={setOpen} busy={!data || settled !== typed} note={!data ? t('Loading…') : !rows.length ? t('No match') : rows.length > 8 ? t('Type to find more') : undefined} />;
+}
+export function Picked({ name, detail, onChange }: { name: string; detail?: string; onChange?: () => void }) {
+  return <div className="picked"><span><strong>{name}</strong>{detail && <span className="muted"> · {detail}</span>}</span>{onChange && <Button kind="quiet" onClick={onChange}>{t('Change')}</Button>}</div>;
+}
+
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => {
+    const dialog = ref.current!;
+    if (!dialog.open) dialog.showModal();
+    // showModal() focuses the close button; people want to start typing.
+    dialog.querySelector<HTMLElement>('.dialog-body input:not([type=checkbox], [type=radio], [type=file]), .dialog-body textarea, .dialog-body select')?.focus();
+  }, []);
+  return (
+    <dialog ref={ref} className={wide ? 'dialog wide' : 'dialog'} aria-labelledby={id} 
+      // Escape is answered here: left to the browser, a second press closes the box without asking.
+      onKeyDown={(event) => { if (event.key !== 'Escape' || event.defaultPrevented) return; event.preventDefault(); onClose(); }}
+      onCancel={(event) => { if (event.target !== ref.current) return; event.preventDefault(); onClose(); }} onClose={(event) => { if (event.target === ref.current && ref.current?.isConnected) ref.current.showModal(); }}>
+      <header><h2 id={id}>{title}</h2><button type="button" className="icon-button" onClick={onClose} aria-label={t('Close')}><X size={18} aria-hidden /></button></header>
+      {children}
+    </dialog>
+  );
+}
+export function FormDialog({ title, onClose, onSubmit, submit, danger, children, extra, wide }: {
+  title: string; onClose: () => void; onSubmit: () => Promise<unknown>; submit: string; danger?: boolean; children: ReactNode; extra?: ReactNode; wide?: boolean;
+}) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const edited = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  const before = useRef<HTMLElement | null>(null);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (busy || !checkFields(event.currentTarget)) return;
+    setBusy(true);
+    setError('');
+    try { if ((await onSubmit()) !== false) onClose(); } catch (problem) { setError((problem as Error).message); } finally { setBusy(false); }
+  }
+  // Escape, the cross and Cancel ask first when something was typed. Escape once more goes back to the form.
+  const resume = () => { setAsking(false); requestAnimationFrame(() => (before.current?.isConnected ? before.current : form.current?.querySelector<HTMLElement>(CONTROLS))?.focus()); };
+  const close = () => {
+    if (!edited.current) return onClose();
+    if (asking) return resume();
+    before.current = document.activeElement as HTMLElement;
+    setAsking(true);
+  };
+  return (
+    <Dialog title={title} onClose={close} wide={wide}>
+      <form ref={form} noValidate onSubmit={save} onInput={() => { edited.current = true; }} onClick={(event) => { if ((event.target as Element).closest('.quick button, [role=option]')) edited.current = true; }}>
+        <div className="dialog-body">{error && <div className="notice bad" role="alert">{error}</div>}{children}</div>
+        {asking ? <footer key="ask"><span className="ask" role="alert">{t('Close without saving?')}</span><Button autoFocus onClick={resume}>{t('Keep editing')}</Button><Button kind="danger" onClick={onClose}>{t('Discard')}</Button></footer>
+          : <footer>{extra}<Button onClick={close}>{t('Cancel')}</Button><Button type="submit" kind={danger ? 'danger' : 'primary'} disabled={busy}>{busy ? t('Saving…') : submit}</Button></footer>}
+      </form>
+    </Dialog>
+  );
+}
+/** Asks before a page with unsaved work is left. */
+export function LeaveDialog() {
+  const [leave, setLeave] = useState<{ run: () => void } | null>(null);
+  useEffect(() => {
+    const ask = (event: Event) => setLeave({ run: (event as CustomEvent<() => void>).detail });
+    window.addEventListener('leave', ask);
+    return () => window.removeEventListener('leave', ask);
+  }, []);
+  if (!leave) return null;
+  const stay = () => setLeave(null);
+  return (
+    <Dialog title={t('Leave without saving?')} onClose={stay}>
+      <div className="dialog-body"><p>{t('What you changed on this page will be lost')}</p></div>
+      <footer><Button autoFocus onClick={stay}>{t('Keep editing')}</Button><Button kind="danger" onClick={() => { stay(); leave.run(); }}>{t('Leave the page')}</Button></footer>
+    </Dialog>
+  );
+}
+/** Asks for the reason that will appear in the history. */
+export function ReasonDialog({ title, note, submit, onClose, onSubmit, required = true }: { title: string; note?: string; submit: string; onClose: () => void; onSubmit: (reason: string) => Promise<unknown>; required?: boolean }) {
+  const [reason, setReason] = useState('');
+  return (
+    <FormDialog title={title} submit={submit} danger onClose={onClose} onSubmit={() => onSubmit(reason)}>
+      {note && <p>{note}</p>}
+      <Field label={t('Reason')}><textarea rows={3} required={required} value={reason} onChange={(event) => setReason(event.target.value)} autoFocus /></Field>
+    </FormDialog>
+  );
+}
+
+/** Opens WhatsApp with the text filled in, or copies it for Telegram and SMS. Staff press send themselves. */
+export function MessageButtons({ phone, text }: { phone: string; text: string }) {
+  const digits = phoneDigits(phone ?? '');
+  return (
+    <>
+      {digits.length >= 9 && <a className="button plain" href={`https://wa.me/${digits}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><MessageCircle size={16} aria-hidden /><span>WhatsApp</span></a>}
+      <ActionButton icon={Copy} run={async () => { await navigator.clipboard.writeText(text); toast(t('Message copied')); }}>{t('Copy message')}</ActionButton>
+    </>
+  );
+}
+export function Toasts() {
+  const [items, setItems] = useState<{ id: number; text: string }[]>([]);
+  useEffect(() => {
+    let id = 0;
+    const show = (event: Event) => {
+      const item = { id: ++id, text: (event as CustomEvent<string>).detail };
+      setItems((old) => [...old.slice(-2), item]);
+      setTimeout(() => setItems((old) => old.filter((other) => other.id !== item.id)), 5000);
+    };
+    window.addEventListener('toast', show);
+    return () => window.removeEventListener('toast', show);
+  }, []);
+  return <div className="toasts no-print" role="status" lang={lang()}>{items.map((item) => <div key={item.id}>{item.text}</div>)}</div>;
+}

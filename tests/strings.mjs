@@ -1,0 +1,29 @@
+// Lists every sentence the interface shows, for the translation test.
+import { readdirSync, readFileSync } from 'node:fs';
+import * as domain from '../shared/domain.ts';
+
+const files = [...readdirSync('src').map((f) => `src/${f}`), ...readdirSync('src/pages').map((f) => `src/pages/${f}`)].filter((f) => f.endsWith('.tsx'));
+export function strings() {
+  const found = new Set();
+  const add = (text) => found.add(text.replace(/\\'/g, "'"));
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/\bt\('((?:[^'\\]|\\.)*)'/g)) add(match[1]);
+    // Lists whose labels are passed to t() later.
+    for (const match of source.matchAll(/label: '([^']+)', icon/g)) add(match[1]);
+    for (const match of source.matchAll(/label\('([^']+)'\)/g)) add(match[1]);
+    for (const match of source.matchAll(/(?:const ROLE_HELP[\s\S]*?\};|const TYPES[^;]*;)/g)) for (const text of match[0].matchAll(/'([A-Z][^']+)'/g)) add(text[1]);
+    for (const match of source.matchAll(/error: '([^']+)'/g)) add(match[1]);
+  }
+  for (const list of [domain.ROLES, domain.STAGE_LABEL, domain.PROFORMA_LABEL, domain.PURCHASE_LABEL, domain.MOVE_LABEL]) Object.values(list).forEach(add);
+  for (const list of [domain.UNITS, domain.PAYMENT_METHODS, domain.EXPENSE_CATEGORIES, domain.MATERIAL_CATEGORIES, domain.SERVICE_CATEGORIES, domain.SOURCES, domain.CONTACT_KINDS]) list.forEach(add);
+  // Server messages, and the names slotted into them.
+  for (const file of ['server/http.ts', 'server/auth.ts', 'server/app.ts', ...readdirSync('server/api').map((f) => `server/api/${f}`)]) {
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/(?:bad\(|HttpError\(\d+, |error: )'((?:[^'\\]|\\.)*)'/g)) add(match[1]);
+    for (const match of source.matchAll(/(?:text|num|amount|day|choice|rowId)\((?:body|item|account|query|clean|req\.body), '\w+', '([^']+)'/g)) add(match[1]);
+    for (const match of source.matchAll(/found\([\s\S]*?'(This [a-z ]+)'\)/g)) add(match[1]);
+  }
+  return [...found].sort();
+}
+if (process.argv[1]?.endsWith('strings.mjs')) console.log(strings().join('\n'));

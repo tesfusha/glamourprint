@@ -1,0 +1,126 @@
+import { useRef, useState } from 'react';
+import { Database, Pencil, Plus, Trash2 } from 'lucide-react';
+import { formatDate, money, ROLES, SERVICE_CATEGORIES, UNITS, type BankAccount, type Role, type Settings } from '../../shared/domain.ts';
+import { lang, t } from '../i18n.ts';
+import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
+import { ActionButton, Button, checkFields, Choice, Empty, Field, FileInput, FormDialog, GroupRow, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups } from '../ui.tsx';
+
+/** Each page has its own place in the menu. Everyone has an account page; the rest is for the owner. */
+export function SettingsPage({ tab }: { tab: string }) {
+  const pages: Record<string, [string, () => React.ReactNode]> = {
+    ...(may('admin') ? { company: [t('Company'), Company], prices: [t('Price list'), Prices], staff: [t('Staff'), Staff], history: [t('Activity'), Activity], backup: [t('Backup'), Backup] } : {}), account: [t('My account'), Account],
+  };
+  const [title, Content] = pages[tab] ?? Object.values(pages)[0];
+  return <Page title={title}><Content /></Page>;
+}
+
+function Company() {
+  const [form, setForm] = useState<Settings>(() => structuredClone(settings()));
+  const set = (change: Partial<Settings>) => setForm((old) => ({ ...old, ...change }));
+  const field = (key: 'company_name' | 'legal_name' | 'tin' | 'vat_no' | 'phone' | 'email' | 'address' | 'website') => ({ value: form[key], onChange: (event: React.ChangeEvent<HTMLInputElement>) => set({ [key]: event.target.value }) });
+  const account = (index: number, change: Partial<BankAccount>) => set({ bank_accounts: form.bank_accounts.map((item, i) => (i === index ? { ...item, ...change } : item)) });
+  function pickLogo(file: File | undefined) {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 700_000) return toast(t('Use a PNG, JPG or WebP image smaller than 700 KB'));
+    const reader = new FileReader();
+    reader.onload = () => set({ logo: String(reader.result) });
+    reader.readAsDataURL(file);
+  }
+  const fields = useRef<HTMLDivElement>(null);
+  const unsaved = useUnsaved(form);
+  const save = async () => { if (!checkFields(fields.current)) return; await send('PUT', '/settings', form); unsaved.saved(); window.dispatchEvent(new Event('session-changed')); toast(t('Settings saved')); };
+  return (
+    <div className="stack" ref={fields}>
+      <Panel title={t('Printed on every proforma')}><div className="panel-body fields">
+        <Field label={t('Company name')}><input required {...field('company_name')} /></Field><Field label={t('Registered name')} hint={t('As on the trade licence, if different')}><input {...field('legal_name')} /></Field>
+        <Field label={t('TIN')}><input inputMode="numeric" {...field('tin')} /></Field><Field label={t('VAT registration number')}><input {...field('vat_no')} /></Field>
+        <Field label={t('Phone')}><input type="tel" {...field('phone')} /></Field><Field label={t('Email')}><input type="email" {...field('email')} /></Field>
+        <Field label={t('Address')}><input {...field('address')} /></Field><Field label={t('Website')}><input {...field('website')} /></Field>
+        <div className="field full"><span className="label">{t('Logo')}</span><div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}><div className="doc-logo" style={{ minWidth: 200, minHeight: 72 }}>{form.logo ? <img src={form.logo} alt="" style={{ height: 44 }} /> : <span className="wordmark">{form.company_name}</span>}</div><FileInput accept="image/png,image/jpeg,image/webp" aria-label={t('Upload logo')} onPick={pickLogo} /></div><span className="hint">{t('Shown on black. Until you upload a file, the logo is loaded from your website.')}</span></div>
+      </div></Panel>
+      <Panel title={t('Accounts customers pay into')}><div className="panel-body stack">
+        {form.bank_accounts.map((item, index) => <div key={index} className="fields" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', alignItems: 'end' }}>
+          <Field label={t('Bank or wallet')}><input value={item.bank} placeholder="CBE, Telebirr…" onChange={(event) => account(index, { bank: event.target.value })} /></Field><Field label={t('Account number')}><input value={item.number} onChange={(event) => account(index, { number: event.target.value })} /></Field><Field label={t('Account holder')}><input value={item.holder} onChange={(event) => account(index, { holder: event.target.value })} /></Field>
+          <div><Button kind="quiet" icon={Trash2} onClick={() => set({ bank_accounts: form.bank_accounts.filter((_, i) => i !== index) })}>{t('Remove')}</Button></div></div>)}
+        <div><Button icon={Plus} onClick={() => set({ bank_accounts: [...form.bank_accounts, { bank: '', number: '', holder: form.legal_name || form.company_name }] })}>{t('Add account')}</Button></div></div></Panel>
+      <Panel title={t('New proformas start with')}><div className="panel-body fields">
+        <Field label={t('VAT rate (%)')} hint={t('Use 0 if the company does not charge VAT')}><NumberInput value={form.vat_rate} onChange={(value) => set({ vat_rate: value ?? 0 })} /></Field><Field label={t('Days valid')}><NumberInput value={form.valid_days} onChange={(value) => set({ valid_days: value ?? 0 })} /></Field>
+        <Field label={t('Advance payment (%)')} hint={t('Use 0 to leave it off the proforma')}><NumberInput value={form.deposit_percent} onChange={(value) => set({ deposit_percent: value ?? 0 })} /></Field>
+        <Field label={t('Terms')} className="full"><textarea rows={4} value={form.terms} onChange={(event) => set({ terms: event.target.value })} /></Field></div></Panel>
+      <div><ActionButton kind="primary" run={save}>{t('Save settings')}</ActionButton></div>
+    </div>
+  );
+}
+
+function ServiceDialog({ service, onClose }: { service?: Row; onClose: () => void }) {
+  const [form, setForm] = useState({ name: service?.name ?? '', category: service?.category ?? 'Printing', unit: service?.unit ?? 'pcs', price: (service?.price || null) as number | null, active: service ? Boolean(service.active) : true });
+  return (
+    <FormDialog title={service ? t('Edit price') : t('New service')} submit={t('Save')} onClose={onClose} onSubmit={() => send(service ? 'PUT' : 'POST', service ? `/services/${service.id}` : '/services', { ...form, price: form.price ?? 0 })}><div className="fields">
+      <Field label={t('Name')} className="full"><input required autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
+      <Choice label={t('Category')} value={form.category} options={SERVICE_CATEGORIES} onChange={(category) => setForm({ ...form, category })} /><Field label={t('Priced per')}><Select value={form.unit} options={UNITS} onChange={(unit) => setForm({ ...form, unit })} /></Field>
+      <Field label={t('Price before VAT (birr)')} hint={t('Leave empty if you price each job separately')}><MoneyInput value={form.price} onChange={(price) => setForm({ ...form, price })} /></Field></div>
+      <label className="check"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />{t('Offer this on new proformas')}</label></FormDialog>
+  );
+}
+function Prices() {
+  const { data, error } = useApi('/services');
+  const [dialog, setDialog] = useState<Row | true | null>(null);
+  const { groups, toggleAll } = useGroups('prices', data?.rows ?? []);
+  if (!data) return <Loading error={error} />;
+  return (
+    <Panel title={t('Services')} side={<div className="actions">{toggleAll}<Button icon={Plus} onClick={() => setDialog(true)}>{t('New service')}</Button></div>}>
+      <table className="table stackable"><thead><tr><th>{t('Service')}</th><th className="num">{t('Price before VAT')}</th><th /></tr></thead>{groups.map((group) => <tbody key={group.name}><GroupRow group={group} columns={3} />{group.open && group.rows.map((row) => <tr key={row.id}><td>{row.name}{!row.active && <span className="sub">{t('Not offered')}</span>}</td><td className="num">{row.price ? `${money(row.price)} / ${t(row.unit)}` : <span className="muted">{t('Set per job')}</span>}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>)}</tbody>)}</table>
+      {dialog && <ServiceDialog service={dialog === true ? undefined : dialog} onClose={() => setDialog(null)} />}
+    </Panel>
+  );
+}
+
+const ROLE_HELP: Record<Role, string> = {
+  owner: 'Sees and changes everything', sales: 'Customers, proformas, jobs and receiving payments. No reports or expenses.',
+  production: 'Jobs and stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
+};
+function StaffDialog({ person, onClose }: { person?: Row; onClose: () => void }) {
+  const [form, setForm] = useState({ name: person?.name ?? '', username: person?.username ?? '', phone: person?.phone ?? '', role: (person?.role ?? 'sales') as Role, active: person ? Boolean(person.active) : true, password: '' });
+  const field = (key: 'name' | 'username' | 'phone' | 'password') => ({ value: form[key], onChange: (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value }) });
+  return (
+    <FormDialog wide title={person ? t('Edit staff member') : t('New staff member')} submit={t('Save')} onClose={onClose} onSubmit={async () => { await send(person ? 'PUT' : 'POST', person ? `/staff/${person.id}` : '/staff', form); toast(t('Staff saved')); }}><div className="fields">
+      <Field label={t('Name')}><input required autoFocus {...field('name')} /></Field><Field label={t('Phone')}><input type="tel" {...field('phone')} /></Field>
+      <Field label={t('Username')}><input required disabled={Boolean(person)} autoCapitalize="none" autoComplete="off" {...field('username')} /></Field>
+      <Field label={person ? t('New password') : t('Password')} hint={person ? t('Leave empty to keep the current one') : t('At least 8 characters')}><PasswordInput required={!person} minLength={8} autoComplete="new-password" {...field('password')} /></Field>
+      <Choice label={t('Role')} value={form.role} options={Object.entries(ROLES).map(([key, label]) => [key, t(label), t(ROLE_HELP[key as Role])] as const)} onChange={(role) => setForm({ ...form, role: role as Role })} /></div>
+      {person && <label className="check"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />{t('Can sign in')}</label>}</FormDialog>
+  );
+}
+function Staff() {
+  const { data, error } = useApi('/staff');
+  const [dialog, setDialog] = useState<Row | true | null>(null);
+  if (!data) return <Loading error={error} />;
+  return (
+    <Panel title={t('Staff')} side={<Button icon={Plus} onClick={() => setDialog(true)}>{t('New staff member')}</Button>}>
+      <table className="table stackable"><thead><tr><th>{t('Name')}</th><th>{t('Role')}</th><th /></tr></thead><tbody>{data.rows.map((row: Row) => <tr key={row.id}><td>{row.name}<span className="sub">{row.username}{!row.active && ` · ${t('Account closed')}`}</span></td><td>{t(ROLES[row.role as Role])}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>)}</tbody></table>
+      {dialog && <StaffDialog person={dialog === true ? undefined : dialog} onClose={() => setDialog(null)} />}
+    </Panel>
+  );
+}
+function Activity() {
+  const [q, setQ] = useState('');
+  const { data, error } = useApi(`/activity${params({ q: useDebounced(q) })}`);
+  return <><div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Person or action')} /></div>{!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <ul className="rows">{data.rows.map((row: Row) => <li key={row.id}><div>{row.link ? <Link to={row.link}>{row.summary}</Link> : row.summary}<span className="sub">{row.user_name}</span></div><span className="side muted small">{formatDate(row.created_at, lang())}, {new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Addis_Ababa' }).format(new Date(row.created_at))}</span></li>)}</ul> : <Empty>{t('Nothing found')}</Empty>}</Panel>}</>;
+}
+function Backup() {
+  return (
+    <Panel title={t('Backup')}><div className="panel-body stack"><p>{t('The server keeps one copy per day for 30 days in its data/backups folder. Download a copy each week and keep it away from this computer.')}</p>
+      <div><a className="button primary" href="/api/backup" download><Database size={16} aria-hidden /><span>{t('Download backup')}</span></a></div><p className="muted">{t('The file holds all customer and payment records. Store it somewhere private.')}</p></div></Panel>
+  );
+}
+function Account() {
+  const [form, setForm] = useState({ current: '', password: '' });
+  const fields = useRef<HTMLDivElement>(null);
+  const { user, demo } = session();
+  return (
+    <Panel title={user!.name}><div ref={fields} className="panel-body stack" style={{ maxWidth: 420 }}><p className="muted">{user!.username} · {t(ROLES[user!.role])}</p>
+      {demo ? <p>{t('Passwords are switched off in the sample system')}</p> : <><Field label={t('Current password')}><PasswordInput required autoComplete="current-password" value={form.current} onChange={(event) => setForm({ ...form, current: event.target.value })} /></Field>
+        <Field label={t('New password')} hint={t('At least 8 characters')}><PasswordInput required minLength={8} autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></Field>
+        <div><ActionButton kind="primary" run={async () => { if (!checkFields(fields.current)) return; await send('POST', '/password', form); setForm({ current: '', password: '' }); toast(t('Password changed')); }}>{t('Change password')}</ActionButton></div></>}</div></Panel>
+  );
+}

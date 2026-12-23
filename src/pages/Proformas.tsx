@@ -1,0 +1,153 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Download, Pencil, Plus, Printer, Save } from 'lucide-react';
+import { addDays, amountInWords, formatDate, money, shownStatus, todayInAddis } from '../../shared/domain.ts';
+import { lang, t } from '../i18n.ts';
+import { ApiError, downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
+import { ActionButton, Button, checkFields, DateField, Empty, Field, FormDialog, Loading, MessageButtons, Page, Panel, ProformaTag, ReasonDialog, SearchBox, Tabs } from '../ui.tsx';
+import { CustomerPicker, usePresetCustomer } from './Customers.tsx';
+import { DocCustomer, DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
+import { blankPricing, ItemsPanel, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
+import { StaffSelect } from './Jobs.tsx';
+
+export function ProformasPage() {
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  const { data, error } = useApi(`/proformas${params({ q: useDebounced(q), status })}`);
+  const count = (key: string) => <> <span className="num">{data?.counts[key] || ''}</span></>;
+  const create = may('proformas.edit') && <Button kind="primary" icon={Plus} onClick={() => navigate('/proformas/new')}>{t('New proforma')}</Button>;
+  return (
+    <Page title={t('Proformas')} actions={<><Button icon={Download} disabled={!data?.rows.length} onClick={() => downloadCsv('proformas', ['Number', 'Date', 'Customer', 'Subject', 'Status', 'Valid until', 'Total (birr)'], data!.rows.map((row: Row) => [row.number, row.issue_date, row.customer_name, row.subject, shownStatus(row as any), row.valid_until, row.total / 100]))}>{t('Export')}</Button>{create}</>}>
+      <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Number, customer or subject')} />
+        <Tabs label={t('Status')} value={status} onChange={setStatus} options={[['', t('All')], ['draft', <>{t('Draft')}{count('draft')}</>], ['sent', <>{t('Sent')}{count('sent')}</>], ['expired', <>{t('Expired')}{count('expired')}</>], ['accepted', t('Accepted')], ['declined', t('Declined')]]} /></div>
+      {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? (
+        <table className="table stackable"><thead><tr><th>{t('Proforma')}</th><th>{t('Status')}</th><th>{t('Customer')}</th><th>{t('Date')}</th><th className="num">{t('Total')}</th></tr></thead>
+          <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.number}</span></td><td><ProformaTag proforma={row} /></td><td>{row.customer_name}</td><td className="hide-small">{formatDate(row.issue_date, lang())}</td><td className="num" style={{ gridColumn: 2 }}>{money(row.total)}</td></tr>)}</tbody></table>
+      ) : <Empty action={!q && !status && create}>{q || status ? t('No proforma matches') : t('No proformas yet. Create one to send a customer your price.')}</Empty>}
+        {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}</Panel>}
+    </Page>
+  );
+}
+
+export function ProformaEditor({ id }: { id: number }) {
+  const { query } = useLocation();
+  const today = todayInAddis();
+  const [ready, setReady] = useState(!id);
+  const [error, setError] = useState('');
+  const [customer, setCustomer] = useState<{ id: number; name: string; phone?: string } | null>(null);
+  const [form, setForm] = useState({ subject: '', issue_date: today, valid_until: addDays(today, settings().valid_days), delivery_time: '', terms: settings().terms, updated_at: '' });
+  const [pricing, setPricing] = useState<Pricing>(blankPricing);
+  const fields = useRef<HTMLDivElement>(null);
+  const unsaved = useUnsaved({ customer: customer?.id, form, pricing });
+  usePresetCustomer(id ? 0 : Number(query.get('customer')), (preset) => { unsaved.expect(); setCustomer(preset); });
+  useEffect(() => {
+    if (!id) return;
+    get(`/proformas/${id}`).then(({ proforma, items, customer: owner }) => {
+      setCustomer({ id: owner.id, name: owner.name, phone: owner.phone });
+      setForm({ subject: proforma.subject, issue_date: proforma.issue_date, valid_until: proforma.valid_until, delivery_time: proforma.delivery_time, terms: proforma.terms, updated_at: proforma.updated_at });
+      setPricing({ items: items.map(toDraft), discount: proforma.discount || null, vat_rate: proforma.vat_rate });
+      setReady(true);
+      unsaved.expect();
+    }, (problem: ApiError) => setError(problem.message));
+  }, [id]);
+  const field = (key: keyof typeof form) => ({ value: form[key], onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm({ ...form, [key]: event.target.value }) });
+  async function save() {
+    setError('');
+    if (!checkFields(fields.current) || !customer) return;
+    try {
+      const body = { ...form, customer_id: customer.id, items: toItems(pricing.items), discount: pricing.discount ?? 0, vat_rate: pricing.vat_rate };
+      const saved = await send(id ? 'PUT' : 'POST', id ? `/proformas/${id}` : '/proformas', body);
+      unsaved.saved();
+      navigate(`/proformas/${saved.id}`, true);
+      toast(t('Proforma saved'));
+    } catch (problem) { setError((problem as Error).message); window.scrollTo(0, 0); }
+  }
+  const title = id ? t('Edit proforma') : t('New proforma');
+  const back = <Link to={id ? `/proformas/${id}` : '/proformas'}>{id ? t('Back to the proforma') : t('Proformas')}</Link>;
+  if (!ready) return <Page title={title} back={back}>{error ? <div className="notice bad" role="alert">{error}</div> : <Loading />}</Page>;
+  return (
+    <Page title={title} back={back} actions={<ActionButton kind="primary" icon={Save} run={save}>{t('Save proforma')}</ActionButton>}>
+      {error && <div className="notice bad" role="alert">{error}</div>}
+      <div className="stack" ref={fields}>
+        <Panel><div className="panel-body fields">
+          <Field label={t('Customer')}><CustomerPicker value={customer} onChange={setCustomer} /></Field>
+          <Field label={t('Subject')}><input required placeholder={t('For example: Launch day banners')} {...field('subject')} /></Field>
+          <DateField label={t('Date')} required value={form.issue_date} onChange={(issue_date) => setForm({ ...form, issue_date })} />
+          <DateField label={t('Valid until')} required min={form.issue_date} value={form.valid_until} onChange={(valid_until) => setForm({ ...form, valid_until })} />
+        </div></Panel>
+        <ItemsPanel value={pricing} onChange={setPricing} />
+        <div className="columns"><Panel><div className="panel-body stack">
+          <Field label={t('Delivery time')}><input placeholder={t('For example: 5 working days after approval')} {...field('delivery_time')} /></Field>
+          <Field label={t('Terms')}><textarea rows={4} {...field('terms')} /></Field></div></Panel>
+          <TotalsPanel value={pricing} onChange={setPricing} /></div>
+      </div>
+    </Page>
+  );
+}
+
+function AcceptDialog({ proforma, onClose }: { proforma: Row; onClose: () => void }) {
+  const [form, setForm] = useState({ due_date: addDays(todayInAddis(), 5), urgent: false, assigned_to: null as number | null, instructions: '' });
+  return (
+    <FormDialog title={t('Open the job')} submit={t('Accept and open job')} onClose={onClose} onSubmit={async () => { const job = await send('POST', `/proformas/${proforma.id}/accept`, form); navigate(`/jobs/${job.id}`); toast(t('Job {number} is open', { number: job.number })); }}>
+      <p>{t('The items and price are copied to a new job. The proforma is locked.')}</p>
+      <div className="fields"><DateField label={t('Due date')} required soon value={form.due_date} onChange={(due_date) => setForm({ ...form, due_date })} />
+        <Field label={t('Assigned to')}><StaffSelect value={form.assigned_to} onChange={(assigned_to) => setForm({ ...form, assigned_to })} /></Field>
+        <Field label={t('Instructions for the workshop')} className="full"><textarea rows={3} value={form.instructions} onChange={(event) => setForm({ ...form, instructions: event.target.value })} /></Field></div>
+      <label className="check"><input type="checkbox" checked={form.urgent} onChange={(event) => setForm({ ...form, urgent: event.target.checked })} />{t('Urgent')}</label>
+    </FormDialog>
+  );
+}
+
+export function ProformaPage({ id }: { id: number }) {
+  const { data, error } = useApi(`/proformas/${id}`);
+  const [dialog, setDialog] = useState<'accept' | 'decline' | 'delete' | null>(null);
+  const back = <Link to="/proformas">{t('Proformas')}</Link>;
+  if (!data) return <Page title={t('Proforma')} back={back}><Loading error={error} /></Page>;
+  const { proforma, items, customer, job } = data;
+  const company = settings();
+  const status = shownStatus(proforma);
+  const open = proforma.status === 'draft' || proforma.status === 'sent';
+  const edit = may('proformas.edit');
+  const setStatus = (next: string) => send('POST', `/proformas/${id}/status`, { status: next });
+  const message = `${t('Hello')} ${customer.contact_person || customer.name},\n${t('Your proforma {number} for {subject} comes to {total} birr. It is valid until {date}.', { number: proforma.number, subject: proforma.subject, total: money(proforma.total), date: formatDate(proforma.valid_until, lang()) })}\n${company.company_name}, ${company.phone}`;
+  const advance = Math.round((proforma.total * company.deposit_percent) / 100);
+  return (
+    <Page title={proforma.subject} back={back} actions={<>
+      {edit && open && <Button icon={Pencil} onClick={() => navigate(`/proformas/${id}/edit`)}>{t('Edit')}</Button>}
+      {edit && <ActionButton icon={Copy} run={async () => { const copy = await send('POST', `/proformas/${id}/duplicate`); navigate(`/proformas/${copy.id}/edit`); }}>{t('Duplicate')}</ActionButton>}
+      <Button icon={Printer} onClick={() => printSheet(`${proforma.number} ${customer.name}`)}>{t('Print or save PDF')}</Button>
+      {edit && proforma.status === 'draft' && <ActionButton kind="primary" icon={Check} run={async () => { await setStatus('sent'); toast(t('Marked as sent')); }}>{t('Mark as sent')}</ActionButton>}
+      {edit && proforma.status === 'sent' && <Button kind="primary" icon={Check} onClick={() => setDialog('accept')}>{t('Customer accepted')}</Button>}
+    </>}>
+      <div className="toolbar no-print"><ProformaTag proforma={proforma} /><span className="muted">{proforma.number}</span>
+        {status === 'expired' && <span>{t('Its last valid day was {date}. Edit the date before accepting it at this price.', { date: formatDate(proforma.valid_until, lang()) })}</span>}
+        {job && <Link to={`/jobs/${job.id}`}>{t('Open job {number}', { number: job.number })}</Link>}
+        {proforma.status === 'declined' && proforma.decline_reason && <span>{t('Reason')}: {proforma.decline_reason}</span>}
+        <span style={{ flex: 1 }} />
+        {open && <MessageButtons phone={customer.phone} text={message} />}
+        {edit && proforma.status === 'draft' && <><Button onClick={() => setDialog('accept')}>{t('Customer accepted')}</Button><Button kind="quiet" onClick={() => setDialog('delete')}>{t('Delete draft')}</Button></>}
+        {edit && proforma.status === 'sent' && <Button kind="quiet" onClick={() => setDialog('decline')}>{t('Customer declined')}</Button>}
+        {edit && proforma.status === 'declined' && <ActionButton run={() => setStatus('sent')}>{t('Reopen')}</ActionButton>}
+      </div>
+      <Sheet title="Proforma invoice" am="ፕሮፎርማ ኢንቮይስ" number={proforma.number} sign={[<><Two en="Authorised signature and stamp" am="ፊርማ እና ማህተም" /></>, <><Two en="Customer acceptance" am="የደንበኛ ስምምነት" /></>]}>
+        <div className="doc-meta"><DocCustomer customer={customer} />
+          <dl className="facts"><dt><Two en="Date" am="ቀን" /></dt><dd><DocDate day={proforma.issue_date} /></dd><dt><Two en="Valid until" am="የሚያበቃው" /></dt><dd><DocDate day={proforma.valid_until} /></dd>
+            {proforma.delivery_time && <><dt><Two en="Delivery" am="ማስረከቢያ" /></dt><dd>{proforma.delivery_time}</dd></>}{proforma.created_by_name && <><dt><Two en="Prepared by" am="ያዘጋጀው" /></dt><dd>{proforma.created_by_name}</dd></>}</dl></div>
+        <div className="doc-subject">{proforma.subject}</div>
+        <DocItems items={items} />
+        <div className="doc-totals"><div><strong><Two en="In words" am="በፊደል" /></strong><p>{amountInWords(proforma.total)}</p>
+          {company.deposit_percent > 0 && <p style={{ marginTop: 10 }}><Two en="Advance to start" am="ቅድመ ክፍያ" /> ({company.deposit_percent}%): <strong>{money(advance)} ETB</strong></p>}</div>
+          <div className="sum"><div><span><Two en="Subtotal" am="ንዑስ ድምር" /></span><span className="num">{money(proforma.subtotal)}</span></div>
+            {proforma.discount > 0 && <div><span><Two en="Discount" am="ቅናሽ" /></span><span className="num">−{money(proforma.discount)}</span></div>}
+            {proforma.vat_rate > 0 && <div><span><Two en={`VAT ${proforma.vat_rate}%`} am="ቫት" /></span><span className="num">{money(proforma.vat)}</span></div>}
+            <div className="grand"><span><Two en="Total ETB" am="ጠቅላላ" /></span><span className="num">{money(proforma.total)}</span></div></div></div>
+        <div className="doc-notes">
+          <div>{proforma.terms && <><h3><Two en="Terms" am="ውሎች" /></h3><p className="prose">{proforma.terms}</p></>}</div>
+          <div>{company.bank_accounts.length > 0 && <><h3><Two en="Pay to" am="የክፍያ ሂሳብ" /></h3>{company.bank_accounts.map((account) => <div key={account.bank + account.number}>{account.bank}: <strong className="num">{account.number}</strong>{account.holder && `, ${account.holder}`}</div>)}</>}</div>
+        </div>
+      </Sheet>
+      {dialog === 'accept' && <AcceptDialog proforma={proforma} onClose={() => setDialog(null)} />}
+      {dialog === 'decline' && <ReasonDialog title={t('Customer declined')} submit={t('Mark as declined')} required={false} note={t('The reason helps you see why offers are lost')} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/proformas/${id}/status`, { status: 'declined', reason })} />}
+      {dialog === 'delete' && <FormDialog danger title={t('Delete this draft?')} submit={t('Delete draft')} onClose={() => setDialog(null)} onSubmit={async () => { await send('DELETE', `/proformas/${id}`); navigate('/proformas', true); }}><p>{t('{number} will be removed for good', { number: proforma.number })}</p></FormDialog>}
+    </Page>
+  );
+}

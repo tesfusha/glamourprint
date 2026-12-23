@@ -1,0 +1,145 @@
+import express, { type Request, type Response } from 'express';
+import { randomBytes } from 'node:crypto';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { can } from '../shared/domain.ts';
+import { all, getSettings, insert, log, now, one, transaction, update, type Db } from './db.ts';
+import { checkPassword, createLogin, endSession, hashPassword, hasUsers, newPassword, sessionUser, startSession } from './auth.ts';
+import { HttpError, text, type Route, type User } from './http.ts';
+import { customerRoutes } from './api/customers.ts';
+import { proformaRoutes } from './api/proformas.ts';
+import { jobRoutes } from './api/jobs.ts';
+import { stockRoutes } from './api/stock.ts';
+import { moneyRoutes } from './api/money.ts';
+import { purchaseRoutes } from './api/purchases.ts';
+import { adminRoutes, readUsername } from './api/admin.ts';
+
+const isLocal = (req: Request) =>
+  !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+
+export interface AppOptions { demo?: boolean; setupCode?: string }
+
+export function createApp(db: Db, options: AppOptions = {}) {
+  // Browsers share cookies between ports, so the demo needs its own name to run beside the real system.
+  const cookieName = options.demo ? 'glamour_demo_session' : 'glamour_erp_session';
+  const cookie = (req: Request) => req.headers.cookie?.split(/;\s*/).find((part) => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+  const app = express();
+  const login = createLogin(db);
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' });
+    next();
+  });
+
+  const api = express.Router();
+  app.use('/api', api);
+  api.use((req, _res, next) => {
+    // Changes must come from this app's own pages, as JSON.
+    if (req.method !== 'GET') {
+      const site = req.headers['sec-fetch-site'];
+      if ((site && site !== 'same-origin') || !req.is('application/json')) return next(new HttpError(403, 'This request was blocked'));
+    }
+    next();
+  });
+  api.use(express.json({ limit: '6mb' }));
+  api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
+  const signIn = (req: Request, res: Response, user: User) => {
+    const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    res.cookie(cookieName, startSession(db, user.id), { httpOnly: true, sameSite: 'strict', secure, path: '/', maxAge: 7 * 86400000 });
+    res.json({ ok: true });
+  };
+
+  api.get('/session', (req, res) => {
+    const user = sessionUser(db, cookie(req));
+    const { company_name, logo, ...rest } = getSettings(db);
+    res.json({
+      state: user ? 'in' : hasUsers(db) ? 'out' : 'setup',
+      user: user ?? null,
+      settings: user ? { company_name, logo, ...rest } : { company_name, logo },
+      needs_code: !isLocal(req),
+      demo: options.demo ? all(db, 'SELECT id, name, role FROM users ORDER BY id') : null,
+    });
+  });
+  api.post('/setup', (req, res) => {
+    if (hasUsers(db)) throw new HttpError(403, 'This system is already set up. Sign in instead.');
+    // Anyone could reach a new server on a network, so only this computer may skip the code printed in its terminal.
+    if (!isLocal(req) && (!options.setupCode || req.body.code !== options.setupCode)) throw new HttpError(403, 'Enter the setup code shown in the server window');
+    const name = text(req.body, 'name', 'Name', { required: true, max: 120 });
+    const username = readUsername(req.body);
+    const id = transaction(db, () => {
+      const userId = insert(db, 'users', { name, username, role: 'owner', password_hash: hashPassword(newPassword(req.body.password)), created_at: now() });
+      log(db, userId, `Set up the system and added ${name} as Owner`);
+      return userId;
+    });
+    signIn(req, res, { id, name, username, role: 'owner' });
+  });
+  api.post('/login', (req, res) => {
+    signIn(req, res, login(String(req.body.username ?? '').trim(), String(req.body.password ?? ''), req.socket.remoteAddress ?? ''));
+  });
+  api.post('/demo-login', (req, res) => {
+    const user = options.demo ? one(db, 'SELECT id, name, username, role FROM users WHERE id = ?', Number(req.body.id)) : undefined;
+    if (!user) throw new HttpError(404, 'Page not found');
+    signIn(req, res, user as User);
+  });
+  api.post('/logout', (req, res) => {
+    const token = cookie(req);
+    if (token) endSession(db, token);
+    res.clearCookie(cookieName, { path: '/' }).json({ ok: true });
+  });
+
+  const signedIn = (req: Request): User => {
+    const user = sessionUser(db, cookie(req));
+    if (!user) throw new HttpError(401, 'Your session has ended. Sign in again.');
+    return user;
+  };
+  api.post('/password', (req, res) => {
+    const user = signedIn(req);
+    const stored = one(db, 'SELECT password_hash FROM users WHERE id = ?', user.id)!.password_hash;
+    if (!checkPassword(String(req.body.current ?? ''), stored)) throw new HttpError(400, 'Your current password is not correct');
+    update(db, 'users', user.id, { password_hash: hashPassword(newPassword(req.body.password)) });
+    log(db, user.id, 'Changed their password');
+    res.json({ ok: true });
+  });
+  api.get('/backup', (req, res, next) => {
+    const user = signedIn(req);
+    if (!can(user.role, 'admin')) throw new HttpError(403, 'Your account cannot do this');
+    const file = join(tmpdir(), `glamour-${randomBytes(8).toString('hex')}.db`);
+    db.prepare('VACUUM INTO ?').run(file);
+    log(db, user.id, 'Downloaded a backup');
+    res.download(file, `glamour-backup-${now().slice(0, 10)}.db`, (error) => {
+      rmSync(file, { force: true });
+      if (error && !res.headersSent) next(error);
+    });
+  });
+
+  // Every business route: check who is asking, then run it. Changes are saved completely or not at all.
+  const route: Route = (method, path, permission, handler) => {
+    api[method](path, (req: Request, res: Response) => {
+      const user = signedIn(req);
+      if (!can(user.role, permission)) throw new HttpError(403, 'Your account cannot do this');
+      const id = req.params.id === undefined ? 0 : Number(req.params.id);
+      if (!Number.isInteger(id)) throw new HttpError(404, 'Page not found');
+      const context = { db, user, id, body: req.body ?? {}, query: req.query };
+      res.json(method === 'get' ? handler(context) : transaction(db, () => handler(context)));
+    });
+  };
+  customerRoutes(route);
+  proformaRoutes(route);
+  jobRoutes(route);
+  stockRoutes(route);
+  purchaseRoutes(route);
+  moneyRoutes(route);
+  adminRoutes(route);
+
+  api.use(() => { throw new HttpError(404, 'Page not found'); });
+  api.use((error: any, _req: Request, res: Response, _next: unknown) => {
+    if (error instanceof HttpError) return res.status(error.status).json({ error: error.message, ...error.details });
+    if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'This file is too large' });
+    if (error?.type === 'entity.parse.failed') return res.status(400).json({ error: 'This request was blocked' });
+    console.error(error);
+    res.status(500).json({ error: 'Something went wrong on the server. Nothing was saved.' });
+  });
+  return app;
+}

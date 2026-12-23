@@ -1,0 +1,247 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { BarChart3, Boxes, Building2, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Tags, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type LucideIcon } from 'lucide-react';
+import { ROLES } from '../shared/domain.ts';
+import { lang, setLang, t } from './i18n.ts';
+import { ApiError, get, leave, Link, may, navigate, send, session, setSession, settings, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
+import { Button, Dialog, Field, LeaveDialog, Page, PasswordInput, remember, remembered, SearchBox, Toasts } from './ui.tsx';
+import { Today } from './pages/Today.tsx';
+import { CustomerPage, CustomersPage } from './pages/Customers.tsx';
+import { ProformaEditor, ProformaPage, ProformasPage } from './pages/Proformas.tsx';
+import { JobEditor, JobPage, JobsPage, JobTicket } from './pages/Jobs.tsx';
+import { MaterialPage, StockPage } from './pages/Stock.tsx';
+import { MoneyPage, ReceiptPage } from './pages/Money.tsx';
+import { PurchaseEditor, PurchaseOrder, PurchasePage, PurchasesPage } from './pages/Purchases.tsx';
+import { SupplierPage, SuppliersPage } from './pages/Suppliers.tsx';
+import { ReportsPage } from './pages/Reports.tsx';
+import { SettingsPage } from './pages/Settings.tsx';
+
+export function App() {
+  const [state, setState] = useState<Session | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [language, setLanguage] = useState(lang());
+  const load = useCallback(() => get('/session').then((data: Session) => { setSession(data); setState(data); setError(null); }, setError), []);
+  useEffect(() => {
+    load();
+    const changed = () => setLanguage(lang());
+    window.addEventListener('signed-out', load);
+    window.addEventListener('session-changed', load);
+    window.addEventListener('language-changed', changed);
+    return () => { window.removeEventListener('signed-out', load); window.removeEventListener('session-changed', load); window.removeEventListener('language-changed', changed); };
+  }, [load]);
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
+
+  if (!state) return error ? <div className="gate"><div className="gate-card"><p>{error.message}</p><Button kind="primary" onClick={load}>{t('Try again')}</Button></div></div> : null;
+  return <div key={`${language}-${state.user?.id ?? 0}`}>{state.state === 'in' ? <Shell /> : <Gate state={state} done={load} />}<Toasts /></div>;
+}
+
+export function Logo() {
+  const { logo, company_name } = settings();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [logo]);
+  if (logo && !failed) return <img src={logo} alt={company_name} onError={() => setFailed(true)} />;
+  return <div className="wordmark">{company_name}</div>;
+}
+const LanguageButton = ({ className }: { className?: string }) => (
+  <button type="button" className={className} lang={lang() === 'am' ? 'en' : 'am'} onClick={() => setLang(lang() === 'am' ? 'en' : 'am')}><Languages size={16} aria-hidden /> <span>{lang() === 'am' ? 'English' : 'አማርኛ'}</span></button>
+);
+
+function Gate({ state, done }: { state: Session; done: () => void }) {
+  const setup = state.state === 'setup';
+  const [form, setForm] = useState({ name: '', username: '', password: '', code: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const field = (key: keyof typeof form) => ({ value: form[key], onChange: (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value }) });
+  async function enter(path: string, body: Row) {
+    setBusy(true); setError('');
+    try { await send('POST', path, body); await done(); } catch (problem) { setError((problem as Error).message); } finally { setBusy(false); }
+  }
+  const submit = (event: FormEvent) => { event.preventDefault(); enter(setup ? '/setup' : '/login', form); };
+  useEffect(() => { document.title = 'Glamour ERP'; }, []);
+  return (
+    <div className="gate"><div>
+      <div className="gate-logo"><Logo /></div>
+      <div className="gate-card">
+        <h1>{state.demo ? t('Try the sample system') : setup ? t('Create the owner account') : t('Sign in')}</h1>
+        {error && <div className="notice bad" role="alert">{error}</div>}
+        {state.demo ? (
+          <><p className="muted">{t('Choose who you want to be. Each role sees different pages. All records are invented.')}</p>
+            <div className="demo-users">{state.demo.map((user) => <Button key={user.id} disabled={busy} onClick={() => enter('/demo-login', { id: user.id })}>{user.name} <span className="muted">· {t(ROLES[user.role])}</span></Button>)}</div></>
+        ) : (
+          <form onSubmit={submit}>
+            {setup && <p className="muted">{t('This account controls staff, prices and settings. You can add everyone else after signing in.')}</p>}
+            {setup && <Field label={t('Your name')}><input required autoComplete="name" {...field('name')} /></Field>}
+            <Field label={t('Username')}><input required autoComplete="username" autoCapitalize="none" spellCheck={false} {...field('username')} /></Field>
+            <Field label={t('Password')} hint={setup ? t('At least 8 characters') : undefined}><PasswordInput required minLength={setup ? 8 : undefined} autoComplete={setup ? 'new-password' : 'current-password'} {...field('password')} /></Field>
+            {setup && state.needs_code && <Field label={t('Setup code')} hint={t('Shown in the server window')}><input required autoComplete="off" {...field('code')} /></Field>}
+            <Button type="submit" kind="primary" disabled={busy}>{setup ? t('Create account') : t('Sign in')}</Button>
+          </form>
+        )}
+      </div>
+      <div style={{ display: 'grid' }}><LanguageButton className="lang" /></div>
+    </div></div>
+  );
+}
+
+interface Item { to: string; label: string; icon: LucideIcon; show?: () => boolean; also?: string }
+interface Group { key: string; label: string; icon: LucideIcon; items: Item[] }
+const TOP: Item[] = [{ to: '/', label: 'Today', icon: House }, { to: '/jobs', label: 'Jobs', icon: ClipboardList }];
+const GROUPS: Group[] = [
+  { key: 'sales', label: 'Sales', icon: Handshake, items: [
+    { to: '/proformas', label: 'Proformas', icon: FileText, show: () => may('proformas.view') },
+    { to: '/customers', label: 'Customers', icon: Users, show: () => may('customers.view') },
+  ] },
+  { key: 'buying', label: 'Buying & stock', icon: ShoppingCart, items: [
+    { to: '/purchases', label: 'Purchases', icon: ShoppingCart, show: () => may('purchases.view') },
+    { to: '/suppliers', label: 'Suppliers', icon: Truck, show: () => may('purchases.view') },
+    { to: '/stock', label: 'Stock', icon: Boxes },
+  ] },
+  { key: 'finance', label: 'Finance', icon: Wallet, items: [
+    { to: '/money/unpaid', label: 'Unpaid jobs', icon: Clock, show: () => may('money.view'), also: '/money' },
+    { to: '/money/received', label: 'Payments received', icon: Receipt, show: () => may('money.view'), also: '/payments' },
+    { to: '/money/expenses', label: 'Expenses', icon: Wallet, show: () => may('expenses') },
+    { to: '/reports', label: 'Reports', icon: BarChart3, show: () => may('reports') },
+  ] },
+  { key: 'settings', label: 'Settings', icon: Settings2, items: [
+    { to: '/settings/company', label: 'Company', icon: Building2, show: () => may('admin'), also: '/settings' },
+    { to: '/settings/prices', label: 'Price list', icon: Tags, show: () => may('admin') },
+    { to: '/settings/staff', label: 'Staff', icon: UserCog, show: () => may('admin') },
+    { to: '/settings/history', label: 'Activity', icon: History, show: () => may('admin') },
+    { to: '/settings/backup', label: 'Backup', icon: DatabaseBackup, show: () => may('admin') },
+    { to: '/settings/account', label: 'My account', icon: UserRound },
+  ] },
+];
+const PHONE_BAR = ['/', '/jobs', '/proformas', '/customers', '/purchases', '/stock'];
+const visible = (item: Item) => item.show?.() ?? true;
+/** `also` covers pages that belong to an item but live at another address, such as one receipt. */
+function isCurrent({ to, also }: Item, path: string) {
+  if (path === to || (to !== '/' && path.startsWith(`${to}/`))) return true;
+  return also === '/payments' ? path.startsWith('/payments/') : path === also;
+}
+
+/** Categories like Eco-Plus: one open at a time, following the page you are on. The whole menu can shrink to icons. */
+function MainMenu({ path, rail }: { path: string; rail: boolean }) {
+  const groups = GROUPS.map((group) => ({ ...group, items: group.items.filter(visible) })).filter((group) => group.items.length);
+  const here = groups.find((group) => group.items.some((item) => isCurrent(item, path)))?.key;
+  const [open, setOpen] = useState<string | null>(() => here ?? remembered('glamour-menu-open', 'sales'));
+  const choose = (key: string | null) => { setOpen(key); remember('glamour-menu-open', key); };
+  useEffect(() => { if (here) choose(here); }, [here, path]);
+  const link = (item: Item, label?: string) => (
+    <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined} title={rail && label === undefined ? t(item.label) : undefined} onClick={() => { if (rail) (document.activeElement as HTMLElement | null)?.blur(); }}><item.icon size={18} aria-hidden /> <span>{t(label ?? item.label)}</span></Link>
+  );
+  return (
+    <nav className="nav" aria-label={t('Main menu')}>
+      {TOP.map((item) => link(item))}
+      <div className="nav-head"><span>{t('Categories')}</span><button type="button" disabled={!open} onClick={() => choose(null)}>{t('Collapse all')}</button></div>
+      {groups.map((group) => {
+        // A category with a single page is just that page.
+        if (group.items.length === 1) return link(group.items[0]);
+        const expanded = open === group.key;
+        return (
+          <div key={group.key} className={`nav-group ${expanded ? 'open' : ''} ${here === group.key ? 'here' : ''}`}>
+            <button type="button" aria-expanded={rail ? undefined : expanded} aria-haspopup={rail ? 'true' : undefined} aria-label={t(group.label)} onClick={() => { if (!rail) choose(expanded ? null : group.key); }}><group.icon size={18} aria-hidden /> <span>{t(group.label)}</span><ChevronDown className="chevron" size={16} aria-hidden /></button>
+            {(expanded || rail) && <div className="nav-items"><div className="nav-title">{t(group.label)}</div>{group.items.map((item) => link(item, item.label))}</div>}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+const WIDE = '(min-width: 821px)';
+function Shell() {
+  const { path } = useLocation();
+  const [open, setOpen] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const [small, setSmall] = useState(() => remembered('glamour-menu-small', false));
+  const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
+  const { user, demo } = session();
+  const rail = small && wide;
+  useEffect(() => { setOpen(false); setFinding(false); }, [path]);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setFinding(true); } };
+    const screen = matchMedia(WIDE);
+    const resized = () => setWide(screen.matches);
+    window.addEventListener('keydown', shortcut);
+    screen.addEventListener('change', resized);
+    return () => { window.removeEventListener('keydown', shortcut); screen.removeEventListener('change', resized); };
+  }, []);
+  const shrink = () => { setSmall(!small); remember('glamour-menu-small', !small); };
+  const phone = [...TOP, ...GROUPS.flatMap((group) => group.items)].filter((item) => PHONE_BAR.includes(item.to) && visible(item)).sort((a, b) => PHONE_BAR.indexOf(a.to) - PHONE_BAR.indexOf(b.to));
+  // Five fit on a phone. People who sell reach purchases from the menu instead.
+  const bar = phone.length > 5 ? phone.filter((item) => item.to !== '/purchases') : phone;
+  const signOut = demo ? t('Switch person') : t('Sign out');
+  return (
+    <div className={rail ? 'shell small-menu' : 'shell'}>
+      <aside className={open ? 'sidebar open' : 'sidebar'}>
+        <div className="brand"><Link to="/" aria-label={t('Today')}>{rail ? <img src="/icon.svg" alt="" /> : <Logo />}</Link>
+          <button type="button" className="icon-button shrink" aria-label={rail ? t('Expand menu') : t('Shrink menu')} title={rail ? t('Expand menu') : t('Shrink menu')} onClick={shrink}>{rail ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button></div>
+        <button type="button" className="find" aria-label={t('Find')} title={rail ? `${t('Find')} (Ctrl K)` : undefined} onClick={() => setFinding(true)}><Search size={16} aria-hidden /> <span>{t('Find')}</span><kbd>Ctrl K</kbd></button>
+        <MainMenu path={path} rail={rail} />
+        <div className="who">
+          <div className="name"><strong>{user!.name}</strong>{t(ROLES[user!.role])}</div>
+          <LanguageButton />
+          <button type="button" aria-label={signOut} title={rail ? `${user!.name}: ${signOut}` : undefined} onClick={() => leave(async () => { await send('POST', '/logout'); navigate('/', true); window.dispatchEvent(new Event('session-changed')); })}><LogOut size={16} aria-hidden /> <span>{signOut}</span></button>
+        </div>
+      </aside>
+      {open && <button type="button" className="scrim" aria-label={t('Close menu')} onClick={() => setOpen(false)} />}
+      <main>
+        <div className="topbar"><Link to="/" aria-label={t('Today')}><Logo /></Link><div>
+          <button type="button" className="icon-button" aria-label={t('Search')} onClick={() => setFinding(true)}><Search size={20} /></button>
+          <button type="button" className="icon-button" aria-label={t('Open menu')} aria-expanded={open} onClick={() => setOpen(true)}><Menu size={20} /></button>
+        </div></div>
+        {demo && <div className="demo-bar">{t('Sample data. Everything here is invented and resets when the demo restarts.')}</div>}
+        <Routes path={path} />
+        <nav className="bottom-nav no-print" aria-label={t('Main menu')}>{bar.map((item) => <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined}><item.icon size={20} aria-hidden />{t(item.label)}</Link>)}</nav>
+      </main>
+      {finding && <Finder onClose={() => setFinding(false)} />}
+      <LeaveDialog />
+    </div>
+  );
+}
+
+function Routes({ path }: { path: string }) {
+  const [, section = '', id = '', action = ''] = path.split('/');
+  const number = /^\d+$/.test(id) ? Number(id) : 0;
+  const missing = <Page title={t('Page not found')}><p>{t('This page does not exist, or your account cannot open it')}</p></Page>;
+  switch (section) {
+    case '': return <Today />;
+    case 'customers': if (!may('customers.view')) return missing; return !id ? <CustomersPage /> : number ? <CustomerPage key={number} id={number} /> : missing;
+    case 'proformas':
+      if (!may('proformas.view')) return missing;
+      if (!id) return <ProformasPage />;
+      if (id === 'new' || action === 'edit') return may('proformas.edit') ? <ProformaEditor key={number} id={number} /> : missing;
+      return number ? <ProformaPage key={number} id={number} /> : missing;
+    case 'jobs':
+      if (!id) return <JobsPage />;
+      if (id === 'new' || action === 'edit') return may('jobs.edit') ? <JobEditor key={number} id={number} /> : missing;
+      if (action === 'ticket') return <JobTicket key={number} id={number} />;
+      return number ? <JobPage key={number} id={number} /> : missing;
+    case 'stock': return !id ? <StockPage /> : number ? <MaterialPage key={number} id={number} /> : missing;
+    case 'purchases':
+      if (!may('purchases.view')) return missing;
+      if (!id) return <PurchasesPage />;
+      if (id === 'new' || action === 'edit') return may('purchases.edit') ? <PurchaseEditor key={number} id={number} /> : missing;
+      if (action === 'print') return may('costs') && number ? <PurchaseOrder key={number} id={number} /> : missing;
+      return number ? <PurchasePage key={number} id={number} /> : missing;
+    case 'suppliers': if (!may('purchases.view')) return missing; return !id ? <SuppliersPage /> : number ? <SupplierPage key={number} id={number} /> : missing;
+    case 'money': return may('money.view') ? <MoneyPage tab={id || 'unpaid'} /> : missing;
+    case 'payments': return may('money.view') && number ? <ReceiptPage key={number} id={number} /> : missing;
+    case 'reports': return may('reports') ? <ReportsPage /> : missing;
+    case 'settings': return <SettingsPage tab={id} />;
+    default: return missing;
+  }
+}
+
+function Finder({ onClose }: { onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const settled = useDebounced(q.trim());
+  const { data } = useApi(settled.length > 1 ? `/search?q=${encodeURIComponent(settled)}` : null);
+  const rows: Row[] = settled.length > 1 ? data?.rows ?? [] : [];
+  return (
+    <Dialog title={t('Find')} onClose={onClose}>
+      <div className="dialog-body" style={{ paddingBottom: 12 }}><SearchBox value={q} onChange={setQ} placeholder={t('Find a name, phone or number')} /></div>
+      <ul className="rows find-results">{rows.map((row) => <li key={row.link} style={{ display: 'block', padding: 0 }}><Link to={row.link} onClick={onClose}>{row.title}<span className="sub">{t(row.kind)} · {row.detail}</span></Link></li>)}</ul>
+      {settled.length > 1 && data && !rows.length && <p className="empty">{t('Nothing found for “{q}”', { q: settled })}</p>}
+    </Dialog>
+  );
+}
