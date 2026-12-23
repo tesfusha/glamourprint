@@ -552,3 +552,64 @@ test('sample data loads and its report adds up', async () => {
   assert.equal(report.booked.total - report.collected, report.unpaid);
   app.close();
 });
+
+test('specs, recipes, 50% deposit gate for GP design, check-off, and watchers work end-to-end', async () => {
+  const mat = await newMaterial({ name: 'Art Card Test 300g', unit: 'sheet', opening: 100 });
+  const card = (await ok('owner', 'GET', '/services')).rows.find((s: Row) => s.name === 'Business cards');
+  assert.ok(card && card.options.length > 0, 'starter Business cards template exists');
+
+  // Admin links recipe to real material and sets design fee override
+  await ok('owner', 'PUT', `/services/${card.id}`, {
+    name: card.name, category: card.category, unit: card.unit, price: 600, design_fee: 45000, active: true,
+    options: card.options,
+    recipe: [{ material_id: mat, material_name: 'Art Card Test 300g', per_qty: 100, qty: 10, waste_percent: 10 }],
+  });
+
+  // Sales adds a brand-new option value right to the shared dropdown
+  const added = await ok('sales', 'POST', `/services/${card.id}/option`, { group: 'Lamination', value: 'Gold foil' });
+  assert.ok(added.options.find((g: Row) => g.name === 'Lamination').choices.includes('Gold foil'));
+
+  // Opportunity carries specs and design_by='gp', and auto-suggests material quantities to manager
+  const customer = await newCustomer();
+  const opp = await ok('sales', 'POST', '/opportunities', {
+    customer_id: customer, title: 'VIP Cards', items: [{ service_id: card.id, description: 'Business cards', qty: 200, unit: 'pcs', specs: { 'Paper weight': '300g Art Card', Lamination: 'Gold foil' }, design_by: 'gp' }],
+  });
+  const oppDetail = await ok('manager', 'GET', `/opportunities/${opp.id}`);
+  assert.equal(oppDetail.items[0].suggested_materials[0].qty, 22, '200 cards = 20 sheets + 10% waste = 22');
+  assert.equal(oppDetail.items[0].specs.Lamination, 'Gold foil');
+
+  // Manager prices, sales converts to proforma, marks sent (records sent_at/sent_by), customer approves
+  await ok('manager', 'POST', `/opportunities/${opp.id}/price`, {
+    updated_at: oppDetail.opportunity.updated_at, discount: 0, vat_rate: 15,
+    items: [{ id: oppDetail.items[0].id, unit_price: 600, costing: { materials: oppDetail.items[0].suggested_materials.map((m: Row) => ({ material_id: m.material_id, qty: m.qty })), other: 0 } }],
+  });
+  const pf = await ok('sales', 'POST', `/opportunities/${opp.id}/proforma`, {});
+  await ok('sales', 'POST', `/proformas/${pf.id}/status`, { status: 'sent' });
+  const pfDetail = await ok('sales', 'GET', `/proformas/${pf.id}`);
+  assert.ok(pfDetail.proforma.sent_at && pfDetail.proforma.sent_by_name);
+
+  const job = await ok('sales', 'POST', `/proformas/${pf.id}/accept`, { due_date: addDays(today, 3), design_by: 'gp' });
+  const jobDetail = await ok('sales', 'GET', `/jobs/${job.id}`);
+  assert.equal(jobDetail.job.design_by, 'gp');
+  assert.equal(jobDetail.items[0].specs.Lamination, 'Gold foil');
+  assert.equal(jobDetail.expected_materials[0].qty, 22);
+
+  // Moving past Design without 50% deposit is blocked with code 'deposit'
+  const blocked = await call('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'approval' });
+  assert.deepEqual([blocked.status, blocked.data.code], [409, 'deposit']);
+
+  // Paying 50% unlocks Design -> Client approval
+  await ok('sales', 'POST', '/payments', { job_id: job.id, amount: jobDetail.job.deposit_needed, method: 'Telebirr', paid_on: today });
+  await ok('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'approval' });
+
+  // Production checks off expected material -> stock deducts cleanly once
+  const checked = await ok('production', 'POST', `/jobs/${job.id}/materials/check`, { index: 0, done: true });
+  assert.equal(checked.expected_materials[0].done, true);
+  assert.equal((await stockOf(mat))[0], 78, '100 - 22 = 78 remaining in stock');
+
+  // Manager can follow job and toggle watching
+  const watchOn = await ok('manager', 'POST', `/jobs/${job.id}/watch`, { watching: true });
+  assert.equal(watchOn.watching, true);
+  const watchOff = await ok('manager', 'POST', `/jobs/${job.id}/watch`, { watching: false });
+  assert.equal(watchOff.watching, false);
+});

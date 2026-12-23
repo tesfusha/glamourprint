@@ -3,7 +3,7 @@ import { Download } from '../icons.ts';
 import { addDays, money, quantity, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, Link, useApi, type Row } from '../lib.tsx';
-import { Button, Empty, Loading, Page, Panel, Tabs } from '../ui.tsx';
+import { Button, DateInput, Empty, Loading, Page, Panel, Tabs } from '../ui.tsx';
 
 const compact = (santim: number) => { const birr = santim / 100; return birr >= 1e6 ? `${+(birr / 1e6).toFixed(1)}M` : birr >= 1000 ? `${+(birr / 1000).toFixed(1)}K` : String(Math.round(birr)); };
 const monthName = (day: string, month: 'short' | 'long') => new Intl.DateTimeFormat(lang() === 'am' ? 'am-ET-u-ca-gregory' : 'en-GB', { month, ...(month === 'long' ? { year: 'numeric' } : {}), timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
@@ -66,7 +66,7 @@ export function ReportsPage() {
   return (
     <Page title={t('Reports')} actions={<Button icon={Download} disabled={!data} onClick={() => downloadCsv(`report-${from}-${to}`, ['Section', 'Name', 'Birr'], [['Totals', 'Received', data!.collected / 100], ['Totals', 'Spent', data!.spent / 100], ['Totals', 'Booked before VAT', data!.booked.net / 100], ['Totals', 'VAT', data!.booked.vat / 100], ['Totals', 'Bought before VAT', data!.purchased.net / 100], ['Totals', 'VAT on purchases', data!.purchased.vat / 100], ['Totals', 'Owed to suppliers', data!.to_suppliers / 100], ['Totals', 'Material cost', data!.material_cost / 100], ...(['by_method', 'by_expense', 'by_service', 'by_customer', 'by_material', 'by_supplier'] as const).flatMap((key) => data![key].map((row: Row) => [key.slice(3), row.name, row.amount / 100]))])}>{t('Export')}</Button>}>
       <div className="toolbar"><Tabs label={t('Period')} value={preset} options={[['month', t('This month')], ['last', t('Last month')], ['quarter', t('90 days')], ['year', t('This year')]]} onChange={(key) => { setPreset(key); setRange(presets[key]); }} />
-        <label className="check">{t('From')} <input type="date" value={from} max={to} onChange={(event) => { setPreset(''); setRange([event.target.value, to]); }} /></label><label className="check">{t('To')} <input type="date" value={to} min={from} onChange={(event) => { setPreset(''); setRange([from, event.target.value]); }} /></label></div>
+        <label className="check">{t('From')} <DateInput value={from} max={to} aria-label={t('From')} onChange={(value) => { if (value) { setPreset(''); setRange([value, to]); } }} /></label><label className="check">{t('To')} <DateInput value={to} min={from} aria-label={t('To')} onChange={(value) => { if (value) { setPreset(''); setRange([from, value]); } }} /></label></div>
       {!data ? <Loading error={error} /> : <div className="stack">
         <dl className="figures" style={{ margin: 0 }}><div><dt>{t('Received')}</dt><dd>{money(data.collected)}</dd></div><div><dt>{t('Spent')}</dt><dd>{money(data.spent)}</dd></div><div><dt>{t('Difference')}</dt><dd>{money(data.collected - data.spent)}</dd></div><div><dt>{t('Customers owe us')}</dt><dd><Link to="/money/unpaid">{money(data.unpaid)}</Link></dd></div><div><dt>{t('We owe suppliers')}</dt><dd><Link to="/purchases">{money(data.to_suppliers)}</Link></dd></div></dl>
         <div className="columns"><MonthChart months={data.months} /><Panel title={t('In this period')}><ul className="rows">{facts.map(([label, value, note]) => <li key={label}><div>{label}{note && <span className="sub">{note}</span>}</div><strong className="num">{value}</strong></li>)}</ul></Panel></div>

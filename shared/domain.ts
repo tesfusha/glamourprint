@@ -127,6 +127,8 @@ export const NOTICES = {
   job_new: ['jobs', 'jobs.view', 'New job: {title}'],
   job_moved: ['jobs', 'jobs.view', '{title} moved to {stage}'],
   job_assigned: ['jobs', 'jobs.view', 'You are assigned to {title}'],
+  job_sent_design: ['jobs', 'jobs.view', 'Sent to design: {title}'],
+  job_deposit_override: ['jobs', 'money.view', 'Design started without 50% deposit: {title}'],
   job_changed: ['jobs', 'jobs.view', 'Job changed: {title}'],
   job_price: ['jobs', 'prices.set', 'Job prices differ from the price list: {title}'],
   job_cancelled: ['jobs', 'jobs.view', 'Job cancelled: {title}'],
@@ -164,6 +166,31 @@ export const TOPICS = {
 } as const satisfies Record<string, { section: Section; needs: Permission; path: string }>;
 export type Topic = keyof typeof TOPICS;
 
+/** Product feature groups and material recipes configured per service. */
+export interface SpecGroup { name: string; choices: string[] }
+export interface RecipeLine { material_id?: number | null; material_name: string; per_qty: number; qty: number; waste_percent?: number }
+export interface ExpectedMaterial { material_id: number | null; name: string; unit: string; qty: number; done: boolean; move_id?: number | null }
+export const DESIGN_BY = ['none', 'gp', 'client'] as const;
+export type DesignBy = (typeof DESIGN_BY)[number];
+export const DESIGN_BY_LABEL: Record<DesignBy, string> = {
+  none: 'No design needed',
+  gp: 'Designed by GP',
+  client: 'Client sends artwork',
+};
+
+/** Combines a line's specs cleanly into readable text for proformas, tickets, and messages. */
+export function formatSpecs(specs?: Record<string, string> | null, designBy?: DesignBy | string): string {
+  const parts = Object.entries(specs ?? {}).filter(([, value]) => value && value.trim()).map(([, value]) => value.trim());
+  if (designBy === 'gp') parts.push('Designed by GP');
+  else if (designBy === 'client') parts.push('Client artwork');
+  return parts.join(', ');
+}
+export function formatItemDescription(base: string, specs?: Record<string, string> | null, designBy?: DesignBy | string): string {
+  const detail = formatSpecs(specs, designBy);
+  if (!detail) return base;
+  return base.toLowerCase().includes(detail.toLowerCase()) ? base : `${base} — ${detail}`;
+}
+
 /** One material in a cost calculation, at the price it had that day. */
 export interface CostLine { material_id: number; name: string; unit: string; qty: number; price: number }
 export interface Costing { materials: CostLine[]; other: number }
@@ -177,6 +204,8 @@ export interface LineItem {
   qty: number;
   unit: string;
   unit_price: number; // santim
+  specs?: Record<string, string>;
+  design_by?: DesignBy;
 }
 
 /** Area-priced work (banners, stickers) is width × height × copies; everything else is a plain quantity. */
@@ -186,6 +215,13 @@ export function billedQuantity(item: LineItem): number {
 }
 export const lineTotal = (item: LineItem) => Math.round(billedQuantity(item) * item.unit_price);
 
+/** Calculates expected materials for a line item from its service recipe. */
+export function calcRecipeQty(line: RecipeLine, billed: number): number {
+  const base = (billed / Math.max(line.per_qty || 1, 0.0001)) * (line.qty || 0);
+  const waste = 1 + Math.max(0, line.waste_percent ?? 0) / 100;
+  return Math.round(base * waste * 1000) / 1000;
+}
+
 export function totals(items: LineItem[], discount: number, vatRate: number) {
   const subtotal = items.reduce((sum, item) => sum + lineTotal(item), 0);
   const appliedDiscount = Math.min(Math.max(0, Math.round(discount || 0)), subtotal);
@@ -193,6 +229,7 @@ export function totals(items: LineItem[], discount: number, vatRate: number) {
   const vat = Math.round((taxable * vatRate) / 100);
   return { subtotal, discount: appliedDiscount, vat, total: taxable + vat };
 }
+export const depositNeeded = (total: number, percent: number) => Math.round((total * Math.max(0, percent)) / 100);
 
 export interface BankAccount { bank: string; holder: string; number: string }
 export interface Settings {
@@ -208,6 +245,8 @@ export interface Settings {
   vat_rate: number;
   valid_days: number;
   deposit_percent: number;
+  design_fee: number; // santim, default fee when designed at GP
+  pickup_hours: string;
   terms: string;
   bank_accounts: BankAccount[];
 }
@@ -225,6 +264,8 @@ export const DEFAULT_SETTINGS: Settings = {
   vat_rate: 15,
   valid_days: 7,
   deposit_percent: 50,
+  design_fee: 50000,
+  pickup_hours: 'Mon–Sat, 8:30 AM – 6:00 PM',
   terms: 'Work starts after design approval and advance payment.\nThe balance is due on delivery.',
   bank_accounts: [],
 };

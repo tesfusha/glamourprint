@@ -2,6 +2,7 @@
 import { can, NOTICES, type Notice, type Permission, type Role, type Section } from '../shared/domain.ts';
 import { all, insert, now, run, type Db, type Row } from './db.ts';
 import type { User } from './http.ts';
+import { emitLive } from './live.ts';
 
 const KEEP_DAYS = 90;
 
@@ -25,22 +26,29 @@ export interface About {
 
 /** Writes one notification per person. The person who made the change hears nothing. */
 export function notify(db: Db, user: User, notice: Notice, about: About) {
-  const [defaultSection, defaultNeeds] = NOTICES[notice];
+  const [defaultSection, defaultNeeds, template] = NOTICES[notice];
   const section = about.section ?? defaultSection;
   const needs = about.needs ?? defaultNeeds;
   const at = now();
   run(db, 'DELETE FROM notifications WHERE created_at < ?', new Date(Date.now() - KEEP_DAYS * 86400000).toISOString());
   const people = all(db, 'SELECT u.id, u.role, t.sections FROM users u LEFT JOIN teams t ON t.id = u.team_id WHERE u.active = 1 AND u.id <> ?', user.id);
+  const directUsers: number[] = [];
+  const passiveUsers: number[] = [];
   for (const person of people) {
     const role = person.role as Role;
     if (!can(role, needs) || about.skip?.includes(person.id)) continue;
     const direct = about.to?.includes(person.id) || (about.ask && can(role, about.ask));
     if (!direct && (about.only || !(JSON.parse(person.sections ?? '[]') as string[]).includes(section))) continue;
+    const vars = { ...about.vars, ...(about.title === undefined ? {} : { title: about.title }) };
     insert(db, 'notifications', {
-      user_id: person.id, section, notice, vars: JSON.stringify({ ...about.vars, ...(about.title === undefined ? {} : { title: about.title }) }),
+      user_id: person.id, section, notice, vars: JSON.stringify(vars),
       detail: (about.detail ?? '').slice(0, 300), link: about.link, direct: direct ? 1 : 0, actor_id: user.id, created_at: at,
     });
+    (direct ? directUsers : passiveUsers).push(person.id);
   }
+  const vars = { ...about.vars, ...(about.title === undefined ? {} : { title: about.title }) };
+  if (directUsers.length) emitLive({ type: 'notice', link: about.link, toast: template, vars }, directUsers);
+  if (passiveUsers.length) emitLive({ type: 'change', link: about.link }, passiveUsers);
 }
 
 const plain = (text: string) => text.toLowerCase();

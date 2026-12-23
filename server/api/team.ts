@@ -19,6 +19,10 @@ export function announceNote(db: Db, user: User, topic: Topic, id: number, note:
   const able = named.filter((person) => can(person.role, needs));
   const told = able.map((person) => person.id as number);
   const about = { title: name, link: `${path}/${id}`, detail: note, section, needs };
+  if (topic === 'job') {
+    run(db, 'INSERT OR IGNORE INTO job_watchers (job_id, user_id) VALUES (?, ?)', id, user.id);
+    for (const userId of told) run(db, 'INSERT OR IGNORE INTO job_watchers (job_id, user_id) VALUES (?, ?)', id, userId);
+  }
   if (told.length) notify(db, user, 'mention', { ...about, to: told, only: true });
   notify(db, user, 'comment', { ...about, skip: told });
   return named.filter((person) => !able.includes(person)).map((person) => person.name);

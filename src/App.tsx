@@ -4,7 +4,7 @@ import { Avatar } from '@/components/base/avatar/avatar';
 import { Kbd } from '@/components/base/kbd/kbd';
 import { ROLES } from '../shared/domain.ts';
 import { lang, setLang, t } from './i18n.ts';
-import { ApiError, get, leave, Link, may, navigate, send, session, setSession, settings, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
+import { ApiError, connectLive, get, leave, Link, may, navigate, send, session, setSession, settings, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
 import { Button, Dialog, Field, LeaveDialog, Page, PasswordInput, remember, remembered, SearchBox, Toasts, Person } from './ui.tsx';
 import { ThemeToggle } from './theme.tsx';
 import { Today } from './pages/Today.tsx';
@@ -171,12 +171,13 @@ function Shell() {
   const rail = small && wide;
   useEffect(() => { setOpen(false); setFinding(false); }, [path]);
   useEffect(() => {
+    const disconnect = connectLive();
     const shortcut = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setFinding(true); } };
     const screen = matchMedia(WIDE);
     const resized = () => setWide(screen.matches);
     window.addEventListener('keydown', shortcut);
     screen.addEventListener('change', resized);
-    return () => { window.removeEventListener('keydown', shortcut); screen.removeEventListener('change', resized); };
+    return () => { disconnect(); window.removeEventListener('keydown', shortcut); screen.removeEventListener('change', resized); };
   }, []);
   const shrink = () => { setSmall(!small); remember('glamour-menu-small', !small); };
   const bar = [...TOP, ...GROUPS.flatMap((group) => group.items)].filter((item) => PHONE_BAR.includes(item.to) && visible(item)).sort((a, b) => PHONE_BAR.indexOf(a.to) - PHONE_BAR.indexOf(b.to)).slice(0, 5);

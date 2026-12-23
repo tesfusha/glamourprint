@@ -108,6 +108,8 @@ export function adminRoutes(route: Route) {
       tin: text(body, 'tin', 'TIN', { max: 30 }), vat_no: text(body, 'vat_no', 'VAT registration number', { max: 30 }),
       phone: text(body, 'phone', 'Phone', { max: 80 }), email: text(body, 'email', 'Email'), address: text(body, 'address', 'Address', { max: 300 }), website: text(body, 'website', 'Website'),
       logo, vat_rate: num(body, 'vat_rate', 'VAT rate', 0, 100), valid_days: Math.round(num(body, 'valid_days', 'Days valid', 1, 365)), deposit_percent: num(body, 'deposit_percent', 'Advance payment', 0, 100),
+      design_fee: body.design_fee == null ? 0 : Math.max(0, Math.round(Number(body.design_fee) || 0)),
+      pickup_hours: text(body, 'pickup_hours', 'Pickup hours', { max: 160 }),
       terms: text(body, 'terms', 'Terms', { max: 2000 }),
       bank_accounts: accounts.map((account) => ({
         bank: text(account, 'bank', 'Bank', { required: true, max: 80 }), holder: text(account, 'holder', 'Account holder', { max: 120 }), number: text(account, 'number', 'Account number', { required: true, max: 60 }),

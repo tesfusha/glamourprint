@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Pencil, Plus, Printer, Save } from '../icons.ts';
-import { addDays, amountInWords, formatDate, money, shownStatus, todayInAddis } from '../../shared/domain.ts';
+import { Check, Copy, Download, Palette, Pencil, Plus, Printer, Save, Send, Trash2 } from '../icons.ts';
+import { addDays, amountInWords, depositNeeded, DESIGN_BY_LABEL, formatDate, formatTime, money, shownStatus, todayInAddis, type DesignBy } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, DateField, Empty, Field, FormDialog, Loading, MessageButtons, Page, Panel, ProformaTag, ReasonDialog, SearchBox, Tabs } from '../ui.tsx';
+import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Dialog, Empty, Field, FormDialog, Loading, MessageButtons, Page, Panel, ProformaTag, ReasonDialog, SearchBox, ShareLinkButton, Tabs } from '../ui.tsx';
 import { useCustomer, usePresetCustomer } from './Customers.tsx';
 import { DocCustomer, DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
@@ -85,14 +85,22 @@ export function ProformaEditor({ id }: { id: number }) {
   );
 }
 
-function AcceptDialog({ proforma, onClose }: { proforma: Row; onClose: () => void }) {
-  const [form, setForm] = useState({ due_date: addDays(todayInAddis(), 5), urgent: false, assigned_to: null as number | null, instructions: '' });
+function AcceptDialog({ proforma, items, onClose }: { proforma: Row; items: Row[]; onClose: () => void }) {
+  const inferred: DesignBy = items.some((i) => i.design_by === 'gp') ? 'gp' : items.some((i) => i.design_by === 'client') ? 'client' : 'none';
+  const [form, setForm] = useState({ due_date: addDays(todayInAddis(), 5), urgent: false, assigned_to: null as number | null, design_by: inferred, artwork_received: false, instructions: '' });
+  const pct = settings().deposit_percent;
+  const advance = depositNeeded(proforma.total, pct);
   return (
     <FormDialog title={t('Open the job')} submit={t('Accept and open job')} onClose={onClose} onSubmit={async () => { const job = await send('POST', `/proformas/${proforma.id}/accept`, form); navigate(`/jobs/${job.id}`); toast(t('Job {number} is open', { number: job.number })); }}>
       <p>{t('The items and price are copied to a new job. The proforma is locked.')}</p>
-      <div className="fields"><DateField label={t('Due date')} required soon value={form.due_date} onChange={(due_date) => setForm({ ...form, due_date })} />
-        <Field label={t('Assigned to')}><StaffSelect value={form.assigned_to} onChange={(assigned_to) => setForm({ ...form, assigned_to })} /></Field>
-        <Field label={t('Instructions for the workshop')} className="full"><textarea rows={3} value={form.instructions} onChange={(event) => setForm({ ...form, instructions: event.target.value })} /></Field></div>
+      {pct > 0 && form.design_by === 'gp' && <div className="notice">{t('Advance payment ({pct}%): {amount} birr is required before starting design.', { pct, amount: money(advance) })}</div>}
+      <div className="fields">
+        <DateField label={t('Due date')} required soon value={form.due_date} onChange={(due_date) => setForm({ ...form, due_date })} />
+        <Field label={t('Send to designer / staff')}><StaffSelect value={form.assigned_to} onChange={(assigned_to) => setForm({ ...form, assigned_to })} /></Field>
+        <Choice label={t('Design')} value={form.design_by} options={(['gp', 'client', 'none'] as DesignBy[]).map((key) => [key, t(DESIGN_BY_LABEL[key])] as [string, string])} onChange={(design_by) => setForm({ ...form, design_by: design_by as DesignBy })} />
+        <Field label={t('Instructions for the workshop')} className="full"><textarea rows={3} value={form.instructions} onChange={(event) => setForm({ ...form, instructions: event.target.value })} /></Field>
+      </div>
+      {form.design_by === 'client' && <label className="check"><input type="checkbox" checked={form.artwork_received} onChange={(event) => setForm({ ...form, artwork_received: event.target.checked })} />{t('Client artwork received')}</label>}
       <label className="check"><input type="checkbox" checked={form.urgent} onChange={(event) => setForm({ ...form, urgent: event.target.checked })} />{t('Urgent')}</label>
     </FormDialog>
   );
@@ -100,7 +108,7 @@ function AcceptDialog({ proforma, onClose }: { proforma: Row; onClose: () => voi
 
 export function ProformaPage({ id }: { id: number }) {
   const { data, error } = useApi(`/proformas/${id}`);
-  const [dialog, setDialog] = useState<'accept' | 'decline' | 'delete' | 'return' | null>(null);
+  const [dialog, setDialog] = useState<'accept' | 'send' | 'decline' | 'delete' | 'return' | null>(null);
   const back = <Link to="/proformas">{t('Proformas')}</Link>;
   if (!data) return <Page title={t('Proforma')} back={back}><Loading error={error} /></Page>;
   const { proforma, items, customer, job, changes, opportunity } = data;
@@ -111,27 +119,33 @@ export function ProformaPage({ id }: { id: number }) {
   const agreed = proforma.approval === 'ok' || !open;
   const decide = may('prices.set') && !agreed;
   const setStatus = (next: string) => send('POST', `/proformas/${id}/status`, { status: next });
-  const message = `${t('Hello')} ${customer.contact_person || customer.name},\n${t('Your proforma {number} for {subject} comes to {total} birr. It is valid until {date}.', { number: proforma.number, subject: proforma.subject, total: money(proforma.total), date: formatDate(proforma.valid_until, lang()) })}\n${company.company_name}, ${company.phone}`;
-  const advance = Math.round((proforma.total * company.deposit_percent) / 100);
+  const advance = depositNeeded(proforma.total, company.deposit_percent);
+  const message = `${t('Hello')} ${customer.contact_person || customer.name},\n${t('Your proforma {number} for {subject} comes to {total} birr. It is valid until {date}.', { number: proforma.number, subject: proforma.subject, total: money(proforma.total), date: formatDate(proforma.valid_until, lang()) })}${company.deposit_percent > 0 ? `\n${t('Advance to start')}: ${money(advance)} ETB (${company.deposit_percent}%).` : ''}\n${company.company_name}, ${company.phone}`;
+  const amMessage = `ሰላም ${customer.contact_person || customer.name}፣\nለ${proforma.subject} የተዘጋጀው ፕሮፎርማ (${proforma.number}) ጠቅላላ ዋጋ ${money(proforma.total)} ብር ነው። እስከ ${formatDate(proforma.valid_until, 'am')} ያገለግላል።${company.deposit_percent > 0 ? `\nለመጀመር ቅድመ ክፍያ (${company.deposit_percent}%): ${money(advance)} ብር።` : ''}\n${company.company_name}፣ ${company.phone}`;
+  const moreItems = [
+    ...(edit ? [{ key: 'dup', label: t('Duplicate'), icon: Copy, run: async () => { const copy = await send('POST', `/proformas/${id}/duplicate`); navigate(`/proformas/${copy.id}/edit`); } }] : []),
+    ...(agreed ? [{ key: 'print', label: t('Print or save PDF'), icon: Printer, run: () => printSheet(`${proforma.number} ${customer.name}`) }] : []),
+    ...(edit && proforma.status === 'sent' ? [{ key: 'decline', label: t('Customer declined'), danger: true, run: () => setDialog('decline') }] : []),
+    ...(edit && proforma.status === 'declined' ? [{ key: 'reopen', label: t('Reopen'), run: () => setStatus('sent') }] : []),
+    ...(edit && proforma.status === 'draft' ? [{ key: 'delete', label: t('Delete draft'), icon: Trash2, danger: true, run: () => setDialog('delete') }] : []),
+  ];
   return (
     <Page title={proforma.subject} back={back} actions={<>
+      <ShareLinkButton path={`/proformas/${id}`} summary={`${proforma.number} — ${proforma.subject}`} />
       {edit && open && <Button icon={Pencil} onClick={() => navigate(`/proformas/${id}/edit`)}>{t('Edit')}</Button>}
-      {edit && <ActionButton icon={Copy} run={async () => { const copy = await send('POST', `/proformas/${id}/duplicate`); navigate(`/proformas/${copy.id}/edit`); }}>{t('Duplicate')}</ActionButton>}
-      {agreed && <Button icon={Printer} onClick={() => printSheet(`${proforma.number} ${customer.name}`)}>{t('Print or save PDF')}</Button>}
       {decide && <><Button onClick={() => setDialog('return')}>{t('Send back')}</Button><ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/proformas/${id}/approve`, { approved: true, updated_at: proforma.updated_at }); toast(t('Prices approved')); }}>{t('Approve prices')}</ActionButton></>}
-      {edit && agreed && proforma.status === 'draft' && <ActionButton kind="primary" icon={Check} run={async () => { await setStatus('sent'); toast(t('Marked as sent')); }}>{t('Mark as sent')}</ActionButton>}
-      {edit && agreed && proforma.status === 'sent' && <Button kind="primary" icon={Check} onClick={() => setDialog('accept')}>{t('Customer accepted')}</Button>}
+      {edit && agreed && proforma.status === 'draft' && <Button kind="primary" icon={Send} onClick={() => setDialog('send')}>{t('Send to customer')}</Button>}
+      {edit && agreed && proforma.status === 'sent' && <Button kind="primary" icon={Check} onClick={() => setDialog('accept')}>{t('Customer approved')}</Button>}
+      {job && <Button kind="primary" icon={Palette} onClick={() => navigate(`/jobs/${job.id}`)}>{t('Open job {number}', { number: job.number })}</Button>}
+      <ActionMenu items={moreItems} />
     </>}>
       <div className="toolbar no-print"><ProformaTag proforma={proforma} /><span className="muted">{proforma.number}</span>
+        {proforma.sent_at && <span className="muted">{t('Sent to customer')}: {formatTime(proforma.sent_at, lang())}{proforma.sent_by_name ? ` · ${proforma.sent_by_name}` : ''}</span>}
         {status === 'expired' && <span>{t('Its last valid day was {date}. Edit the date before accepting it at this price.', { date: formatDate(proforma.valid_until, lang()) })}</span>}
-        {job && <Link to={`/jobs/${job.id}`}>{t('Open job {number}', { number: job.number })}</Link>}
         {proforma.status === 'declined' && proforma.decline_reason && <span>{t('Reason')}: {proforma.decline_reason}</span>}
         <span style={{ flex: 1 }} />
         {opportunity && may('opportunities.view') && <Link to={`/opportunities/${opportunity.id}`}>{t('From opportunity {number}', { number: opportunity.number })}</Link>}
-        {open && agreed && <MessageButtons phone={customer.phone} text={message} />}
-        {edit && proforma.status === 'draft' && <>{agreed && <Button onClick={() => setDialog('accept')}>{t('Customer accepted')}</Button>}<Button kind="quiet" onClick={() => setDialog('delete')}>{t('Delete draft')}</Button></>}
-        {edit && proforma.status === 'sent' && <Button kind="quiet" onClick={() => setDialog('decline')}>{t('Customer declined')}</Button>}
-        {edit && proforma.status === 'declined' && <ActionButton run={() => setStatus('sent')}>{t('Reopen')}</ActionButton>}
+        {open && agreed && <MessageButtons phone={customer.phone} text={message} altText={{ label: 'አማርኛ', text: amMessage }} />}
       </div>
       {!agreed && <section className="panel approval no-print" aria-label={t('Price approval')}>
         <header className="panel-head"><h2>{decide && proforma.approval === 'waiting' ? t('{name} asks you to approve these prices', { name: proforma.created_by_name }) : proforma.approval === 'waiting' ? t('Waiting for the sales manager to approve these prices') : proforma.approval === 'returned' ? t('The prices were sent back') : t('These prices need approval')}</h2>
@@ -159,8 +173,21 @@ export function ProformaPage({ id }: { id: number }) {
         </div>
       </Sheet>
       <div style={{ marginTop: 16 }}><NotesPanel topic="proforma" id={id} /></div>
+      {dialog === 'send' && (
+        <Dialog title={t('Send to customer')} onClose={() => setDialog(null)}>
+          <div className="dialog-body">
+            <p>{t('Send the message below on WhatsApp or copy it for Telegram, then mark it as sent.')}</p>
+            <div className="notice prose">{message}</div>
+            <div className="actions"><MessageButtons phone={customer.phone} text={message} altText={{ label: 'አማርኛ', text: amMessage }} /></div>
+          </div>
+          <footer>
+            <Button onClick={() => setDialog(null)}>{t('Close')}</Button>
+            <ActionButton kind="primary" icon={Check} run={async () => { await setStatus('sent'); setDialog(null); toast(t('Sent to customer')); }}>{t('Mark as sent to customer')}</ActionButton>
+          </footer>
+        </Dialog>
+      )}
       {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: proforma.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/proformas/${id}/approve`, { approved: false, reason, updated_at: proforma.updated_at })} />}
-      {dialog === 'accept' && <AcceptDialog proforma={proforma} onClose={() => setDialog(null)} />}
+      {dialog === 'accept' && <AcceptDialog proforma={proforma} items={items} onClose={() => setDialog(null)} />}
       {dialog === 'decline' && <ReasonDialog title={t('Customer declined')} submit={t('Mark as declined')} required={false} note={t('The reason helps you see why offers are lost')} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/proformas/${id}/status`, { status: 'declined', reason })} />}
       {dialog === 'delete' && <FormDialog danger title={t('Delete this draft?')} submit={t('Delete draft')} onClose={() => setDialog(null)} onSubmit={async () => { await send('DELETE', `/proformas/${id}`); navigate('/proformas', true); }}><p>{t('{number} will be removed for good', { number: proforma.number })}</p></FormDialog>}
     </Page>

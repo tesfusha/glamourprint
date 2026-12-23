@@ -224,7 +224,136 @@ export const MIGRATIONS = [
     SELECT i.material_id, SUM(MAX(i.qty - i.received_qty, 0)) AS qty FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
     WHERE p.cancelled_at IS NULL AND p.approval <> 'rejected' AND i.material_id IS NOT NULL GROUP BY i.material_id;
   `,
+  `
+  ALTER TABLE services ADD COLUMN options TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE services ADD COLUMN recipe TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE services ADD COLUMN design_fee INTEGER NOT NULL DEFAULT 0;
+
+  ALTER TABLE opportunity_items ADD COLUMN specs TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE opportunity_items ADD COLUMN design_by TEXT NOT NULL DEFAULT 'none';
+  ALTER TABLE line_items ADD COLUMN specs TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE line_items ADD COLUMN design_by TEXT NOT NULL DEFAULT 'none';
+
+  ALTER TABLE proformas ADD COLUMN sent_at TEXT;
+  ALTER TABLE proformas ADD COLUMN sent_by INTEGER REFERENCES users(id);
+
+  ALTER TABLE jobs ADD COLUMN design_by TEXT NOT NULL DEFAULT 'none';
+  ALTER TABLE jobs ADD COLUMN artwork_received INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE jobs ADD COLUMN expected_materials TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE jobs ADD COLUMN deposit_override_by INTEGER REFERENCES users(id);
+  ALTER TABLE jobs ADD COLUMN deposit_override_reason TEXT NOT NULL DEFAULT '';
+
+  CREATE TABLE job_watchers (
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (job_id, user_id)
+  );
+  CREATE INDEX job_watchers_user ON job_watchers(user_id);
+  `,
 ];
+
+// Starter feature options & material recipe templates for common Glamour Design & Print products.
+const STARTER_TEMPLATES: Record<string, { options: { name: string; choices: string[] }[]; recipe: { material_name: string; per_qty: number; qty: number; waste_percent: number }[] }> = {
+  'Business cards': {
+    options: [
+      { name: 'Paper weight', choices: ['300g Art Card', '350g Art Card', '250g Matte Card', 'Textured Card'] },
+      { name: 'Lamination', choices: ['Matte laminate', 'Glossy laminate', 'Soft touch', 'None'] },
+      { name: 'Sides', choices: ['Double-sided', 'Single-sided'] },
+      { name: 'Corners', choices: ['Square corners', 'Rounded corners'] },
+    ],
+    recipe: [
+      { material_name: 'Art card 300g', per_qty: 100, qty: 10, waste_percent: 10 },
+      { material_name: 'Matte lamination film', per_qty: 100, qty: 1, waste_percent: 5 },
+    ],
+  },
+  Flyers: {
+    options: [
+      { name: 'Size', choices: ['A5', 'A4', 'A6', 'DL'] },
+      { name: 'Paper weight', choices: ['150g Glossy', '130g Art Paper', '170g Matte', '200g Art Paper'] },
+      { name: 'Sides', choices: ['Double-sided', 'Single-sided'] },
+    ],
+    recipe: [{ material_name: 'Art paper 150g', per_qty: 100, qty: 50, waste_percent: 5 }],
+  },
+  Brochures: {
+    options: [
+      { name: 'Fold', choices: ['Tri-fold', 'Bi-fold', 'Z-fold', 'Flat'] },
+      { name: 'Paper weight', choices: ['170g Art Paper', '200g Art Paper', '250g Matte', '150g Glossy'] },
+      { name: 'Lamination', choices: ['Matte laminate', 'Glossy laminate', 'None'] },
+    ],
+    recipe: [
+      { material_name: 'Art paper 170g', per_qty: 100, qty: 100, waste_percent: 5 },
+      { material_name: 'Matte lamination film', per_qty: 100, qty: 2, waste_percent: 5 },
+    ],
+  },
+  Posters: {
+    options: [
+      { name: 'Size', choices: ['A3', 'A2', 'A1', 'A0'] },
+      { name: 'Paper weight', choices: ['200g Photo Paper', '170g Glossy', '250g Matte'] },
+      { name: 'Finish', choices: ['None', 'Matte laminate', 'Glossy laminate'] },
+    ],
+    recipe: [{ material_name: 'Art paper 200g', per_qty: 1, qty: 1, waste_percent: 5 }],
+  },
+  Banner: {
+    options: [
+      { name: 'Material', choices: ['Frontlit Flex 440g', 'Backlit Flex', 'Mesh Banner'] },
+      { name: 'Finishing', choices: ['Eyelets & hemming', 'Pole pockets', 'Raw cut'] },
+    ],
+    recipe: [{ material_name: 'Flex banner', per_qty: 1, qty: 1, waste_percent: 5 }],
+  },
+  Sticker: {
+    options: [
+      { name: 'Material', choices: ['Vinyl Glossy', 'Vinyl Matte', 'Transparent Vinyl', 'Paper Sticker'] },
+      { name: 'Cutting', choices: ['Die-cut', 'Kiss-cut', 'Straight cut'] },
+      { name: 'Lamination', choices: ['None', 'Matte laminate', 'Glossy laminate'] },
+    ],
+    recipe: [{ material_name: 'Vinyl sticker', per_qty: 1, qty: 1, waste_percent: 8 }],
+  },
+  'Roll-up banner': {
+    options: [
+      { name: 'Size', choices: ['85 × 200 cm', '100 × 200 cm', '120 × 200 cm'] },
+      { name: 'Stand', choices: ['Standard aluminium', 'Broadbase heavy-duty', 'Print only (refill)'] },
+    ],
+    recipe: [
+      { material_name: 'Roll-up stand', per_qty: 1, qty: 1, waste_percent: 0 },
+      { material_name: 'PP synthetic paper', per_qty: 1, qty: 1.7, waste_percent: 5 },
+    ],
+  },
+  Letterhead: {
+    options: [
+      { name: 'Paper weight', choices: ['100g Bond', '80g Bond', '120g Bond'] },
+      { name: 'Colour', choices: ['Full colour (CMYK)', '1–2 spot colours'] },
+    ],
+    recipe: [{ material_name: 'Bond paper 100g', per_qty: 100, qty: 100, waste_percent: 3 }],
+  },
+  Envelope: {
+    options: [
+      { name: 'Size', choices: ['DL (standard)', 'A5 (C5)', 'A4 (C4)'] },
+      { name: 'Paper weight', choices: ['120g Offset', '100g Offset', '150g Kraft'] },
+    ],
+    recipe: [{ material_name: 'Envelope', per_qty: 1, qty: 1, waste_percent: 5 }],
+  },
+  Packaging: {
+    options: [
+      { name: 'Material', choices: ['350g Ivory Board', '300g Kraft Board', 'Corrugated Box'] },
+      { name: 'Finish', choices: ['Matte laminate', 'Glossy laminate', 'UV spot', 'None'] },
+    ],
+    recipe: [{ material_name: 'Art card 350g', per_qty: 1, qty: 1, waste_percent: 8 }],
+  },
+  'Promotional items': {
+    options: [
+      { name: 'Item', choices: ['Ceramic mug', 'T-shirt (cotton)', 'Cap', 'Pen', 'Tote bag', 'Keychain'] },
+      { name: 'Printing method', choices: ['Sublimation', 'Heat press (DTF)', 'Screen print', 'UV print', 'Embroidery'] },
+    ],
+    recipe: [],
+  },
+};
+
+export function seedServiceTemplates(db: Db) {
+  const put = db.prepare("UPDATE services SET options = ?, recipe = ? WHERE name = ? AND (options = '[]' OR options IS NULL)");
+  for (const [name, template] of Object.entries(STARTER_TEMPLATES)) {
+    put.run(JSON.stringify(template.options), JSON.stringify(template.recipe), name);
+  }
+}
 
 // Names come from the services listed on glamourdesignprint.com. Prices start empty for the owner to fill in.
 const STARTER_SERVICES: [string, string, string][] = [
@@ -265,6 +394,9 @@ export function openDb(file: string): Db {
       if (v === 0) {
         const add = db.prepare('INSERT INTO services (name, category, unit) VALUES (?, ?, ?)');
         for (const service of STARTER_SERVICES) add.run(...service);
+      }
+      if (v === MIGRATIONS.length - 1) {
+        seedServiceTemplates(db);
       }
       if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error(`Database upgrade ${v + 1} would break links between records. Nothing was changed.`);
       db.exec(`PRAGMA user_version = ${v + 1}`);
