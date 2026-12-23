@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Pencil, Plus, Printer, Save } from 'lucide-react';
+import { Check, Copy, Download, Pencil, Plus, Printer, Save } from '../icons.ts';
 import { addDays, amountInWords, formatDate, money, shownStatus, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';

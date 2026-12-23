@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Pencil, Save } from 'lucide-react';
+import { Pencil, Save } from '../icons.ts';
 import { formatDate, money } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { leave, Link, may, params, send, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';

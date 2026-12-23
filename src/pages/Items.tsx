@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from '../icons.ts';
 import { lineTotal, money, totals, UNITS, type LineItem } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
 import { may, settings, useApi, type Row } from '../lib.tsx';

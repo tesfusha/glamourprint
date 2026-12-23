@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Pencil, Plus, Upload } from 'lucide-react';
+import { Download, Pencil, Plus, Upload } from '../icons.ts';
 import { formatDate, MATERIAL_CATEGORIES, money, quantity } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, Link, may, navigate, params, send, toast, useApi, useDebounced, type Row } from '../lib.tsx';

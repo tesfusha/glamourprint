@@ -1,5 +1,6 @@
 // Amharic text for the interface. The key is the English sentence. `npm test` fails if one is missing.
 export const am: Record<string, string> = {
+  Theme: 'ገጽታ', 'Light mode': 'ብርሃናማ ገጽታ', 'Dark mode': 'ጨለማ ገጽታ',
   '1 day here': 'እዚህ 1 ቀን', '1 day late': '1 ቀን ዘግይቷል', '1 job': '1 ሥራ', '90 days': '90 ቀናት',
   'A delivered job cannot be cancelled': 'የተረከበ ሥራ መሰረዝ አይቻልም', 'Accept and open job': 'ተቀብለህ ሥራ ክፈት', Accepted: 'ተቀባይነት ያገኘ', 'Account closed': 'አካውንቱ ተዘግቷል', 'Account holder': 'የሂሳብ ባለቤት', 'Account number': 'የሂሳብ ቁጥር',
   'Accounts customers pay into': 'ደንበኞች የሚከፍሉባቸው ሂሳቦች', Activity: 'እንቅስቃሴ', Add: 'ጨምር', 'Add a note': 'ማስታወሻ ጨምር', 'Add account': 'ሂሳብ ጨምር', 'Add at least one item': 'ቢያንስ አንድ ዕቃ ይጨምሩ', 'Add item': 'ዕቃ ጨምር',

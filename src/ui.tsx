@@ -1,5 +1,9 @@
 import { cloneElement, isValidElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ChevronDown, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, Plus, Search, X, type LucideIcon } from 'lucide-react';
+import { ChevronDown, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, Plus, Search, X, type Icon } from './icons.ts';
+import { Avatar } from '@/components/base/avatar/avatar';
+import { Chip, type ChipColor } from '@/components/base/badges/chip';
+import { Button as BoardButton, ButtonLink } from '@/components/base/buttons/button';
+import { PillTab, PillTabList } from '@/components/base/tabs/pill-tab';
 import { addDays, APPROVAL_LABEL, ethiopianDate, formatDate, money, OPEN_STAGES, OPPORTUNITY_LABEL, phoneDigits, PROFORMA_LABEL, PURCHASE_LABEL, shownStatus, STAGE_LABEL, STAGES, todayInAddis, type Approval, type OpportunityStatus, type PurchaseStatus, type Stage } from '../shared/domain.ts';
 import { lang, t } from './i18n.ts';
 import { params, toast, useApi, useDebounced, type ApiError, type Row } from './lib.tsx';
@@ -31,8 +35,14 @@ export function Empty({ children, action }: { children: ReactNode; action?: Reac
 export function Loading({ error }: { error?: ApiError | null }) {
   return error ? <div className="notice bad" role="alert">{error.message}</div> : <div className="loading" role="status">{t('Loading…')}</div>;
 }
-export function Button({ icon: Icon, kind = 'plain', children, ...rest }: { icon?: LucideIcon; kind?: 'primary' | 'plain' | 'quiet' | 'danger' } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" {...rest} className={`button ${kind} ${rest.className ?? ''}`}>{Icon && <Icon size={16} aria-hidden />}{children && <span>{children}</span>}</button>;
+// How each kind of button looks in BoardUI. Ink reads better than white on the company gold.
+const BUTTON = {
+  primary: ['primary', 'text-on-accent'], plain: ['secondary', ''], danger: ['danger', ''],
+  quiet: ['secondary', 'border-transparent bg-transparent text-text-secondary shadow-none hover:border-transparent hover:bg-background-secondary-hover hover:text-text-primary'],
+} as const;
+export function Button({ icon, kind = 'plain', children, className = '', ...rest }: { icon?: Icon; kind?: keyof typeof BUTTON } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  const [variant, look] = BUTTON[kind];
+  return <BoardButton {...rest} variant={variant} leadingIcon={icon} className={`button ${kind} gap-1 ${look} ${className}`}>{children}</BoardButton>;
 }
 /** A button that runs a request, blocks double clicks and reports a failure. */
 export function ActionButton({ run, ...rest }: { run: () => Promise<unknown> } & Omit<Parameters<typeof Button>[0], 'onClick'>) {
@@ -44,11 +54,11 @@ export function ActionButton({ run, ...rest }: { run: () => Promise<unknown> } &
     }} />
   );
 }
-export function Tabs({ value, options, onChange, label }: { value: string; options: [string, ReactNode][]; onChange: (value: string) => void; label: string }) {
+export function Tabs({ value, options, onChange, label }: { value: string; options: [key: string, text: ReactNode, icon?: Icon][]; onChange: (value: string) => void; label: string }) {
   return (
-    <div className="tabs" role="group" aria-label={label}>
-      {options.map(([key, text]) => <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}>{text}</button>)}
-    </div>
+    <PillTabList className="tabs" aria-label={label}>
+      {options.map(([key, text, icon]) => <PillTab key={key} variant="gray" icon={icon} isSelected={value === key} onSelect={() => onChange(key)}>{text}</PillTab>)}
+    </PillTabList>
   );
 }
 export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
@@ -60,6 +70,9 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
 }
 
 // ---------------------------------------------------------------- status
+export const Tag = ({ color = 'neutral', children }: { color?: ChipColor; children: ReactNode }) => <Chip className="tag" color={color}>{children}</Chip>;
+export const Urgent = () => <Tag color="rose">{t('Urgent')}</Tag>;
+export const Person = ({ name }: { name: string }) => <span className="person"><Avatar size="sm" initials={[...name.trim()][0]?.toUpperCase()} aria-hidden /> {name}</span>;
 /** The printer's colour bar: one patch per stage, inked as the job moves forward. */
 export function ColourBar({ stage, cancelled }: { stage: Stage; cancelled?: boolean }) {
   const reached = cancelled ? -1 : STAGES.indexOf(stage);
@@ -72,19 +85,20 @@ export function StageTag({ job }: { job: Row }) {
 export function StageFill({ job }: { job: Row }) {
   return job.cancelled_at ? <span className="stage-fill fill-cancelled">{t('Cancelled')}</span> : <span className={`stage-fill fill-${job.stage}`}>{t(STAGE_LABEL[job.stage as Stage])}</span>;
 }
+const PROFORMA_TAG: Record<ReturnType<typeof shownStatus>, ChipColor> = { draft: 'neutral', sent: 'blue', accepted: 'lime', declined: 'rose', expired: 'yellow' };
 /** A proforma whose price nobody agreed to yet says so before anything else. */
 export function ProformaTag({ proforma }: { proforma: Row }) {
   const status = shownStatus(proforma as { status: 'sent'; valid_until: string });
   const approval = (proforma.approval ?? 'ok') as Approval;
   const waits = approval !== 'ok' && (status === 'draft' || status === 'sent' || status === 'expired');
   if (waits && status === 'draft') return <ApprovalTag approval={approval} />;
-  return <><span className={`tag tag-${status}`}>{t(PROFORMA_LABEL[status])}</span>{waits && <> <ApprovalTag approval={approval} /></>}</>;
+  return <><Tag color={PROFORMA_TAG[status]}>{t(PROFORMA_LABEL[status])}</Tag>{waits && <> <ApprovalTag approval={approval} /></>}</>;
 }
-const ApprovalTag = ({ approval }: { approval: Exclude<Approval, 'ok'> }) => <span className={`tag ${approval === 'returned' ? 'tag-declined' : 'tag-low'}`}>{t(APPROVAL_LABEL[approval])}</span>;
-const OPPORTUNITY_TAG: Record<OpportunityStatus, string> = { new: 'tag-low', priced: 'tag-ok', quoted: 'tag-sent', lost: '' };
-export const OpportunityTag = ({ status }: { status: OpportunityStatus }) => <span className={`tag ${OPPORTUNITY_TAG[status]}`}>{t(OPPORTUNITY_LABEL[status])}</span>;
-const PURCHASE_TAG: Record<PurchaseStatus, string> = { waiting: 'tag-low', rejected: 'tag-declined', ordered: 'tag-sent', part: 'tag-low', received: 'tag-ok', cancelled: '' };
-export const PurchaseTag = ({ status }: { status: PurchaseStatus }) => <span className={`tag ${PURCHASE_TAG[status]}`}>{t(PURCHASE_LABEL[status])}</span>;
+const ApprovalTag = ({ approval }: { approval: Exclude<Approval, 'ok'> }) => <Tag color={approval === 'returned' ? 'rose' : 'yellow'}>{t(APPROVAL_LABEL[approval])}</Tag>;
+const OPPORTUNITY_TAG: Record<OpportunityStatus, ChipColor> = { new: 'yellow', priced: 'lime', quoted: 'blue', lost: 'neutral' };
+export const OpportunityTag = ({ status }: { status: OpportunityStatus }) => <Tag color={OPPORTUNITY_TAG[status]}>{t(OPPORTUNITY_LABEL[status])}</Tag>;
+const PURCHASE_TAG: Record<PurchaseStatus, ChipColor> = { waiting: 'yellow', rejected: 'rose', ordered: 'blue', part: 'orange', received: 'lime', cancelled: 'neutral' };
+export const PurchaseTag = ({ status }: { status: PurchaseStatus }) => <Tag color={PURCHASE_TAG[status]}>{t(PURCHASE_LABEL[status])}</Tag>;
 
 // ---------------------------------------------------------------- groups that open and close
 /** Reads and saves a small choice in this browser. */
@@ -223,7 +237,7 @@ export function FileInput({ onPick, id, ...rest }: { onPick: (file: File | undef
   const own = useId();
   return (
     <span className="file"><input {...rest} id={id ?? own} type="file" onChange={(event) => { const file = event.target.files?.[0]; setName(file?.name ?? ''); onPick(file); }} />
-      <label className="button plain" htmlFor={id ?? own}><FileUp size={16} aria-hidden /> <span>{t('Choose a file')}</span></label><span className="muted">{name || t('No file chosen')}</span></span>
+      <label className="file-button" htmlFor={id ?? own}><FileUp size={16} aria-hidden /> <span>{t('Choose a file')}</span></label><span className="muted">{name || t('No file chosen')}</span></span>
   );
 }
 
@@ -369,7 +383,7 @@ export function MessageButtons({ phone, text }: { phone: string; text: string })
   const digits = phoneDigits(phone ?? '');
   return (
     <>
-      {digits.length >= 9 && <a className="button plain" href={`https://wa.me/${digits}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><MessageCircle size={16} aria-hidden /><span>WhatsApp</span></a>}
+      {digits.length >= 9 && <ButtonLink variant="secondary" className="button gap-1" leadingIcon={MessageCircle} href={`https://wa.me/${digits}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">WhatsApp</ButtonLink>}
       <ActionButton icon={Copy} run={async () => { await navigator.clipboard.writeText(text); toast(t('Message copied')); }}>{t('Copy message')}</ActionButton>
     </>
   );

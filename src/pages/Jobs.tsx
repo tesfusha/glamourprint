@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Columns3, List, Package, Pencil, Plus, Printer, Save } from 'lucide-react';
+import { ArrowRight, Columns3, List, Package, Pencil, Plus, Printer, Save } from '../icons.ts';
 import { addDays, billedQuantity, daysBetween, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, STAGE_LABEL, STAGES, todayInAddis, type LineItem, type Stage } from '../../shared/domain.ts';
 import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, get, Link, may, navigate, params, send, session, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, DateField, Empty, Field, FormDialog, Loading, MessageButtons, Page, Panel, ReasonDialog, remember, remembered, SearchBox, StageFill, Tabs } from '../ui.tsx';
+import { ActionButton, Button, checkFields, DateField, Empty, Field, FormDialog, Loading, MessageButtons, Page, Panel, ReasonDialog, remember, remembered, SearchBox, StageFill, Tabs, Person, Urgent } from '../ui.tsx';
 import { useCustomer, usePresetCustomer } from './Customers.tsx';
 import { DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
@@ -47,7 +47,7 @@ function JobCard({ job, move, drag }: { job: Row; move: (job: Row, to: Stage) =>
     <article className="job-card" draggable={may('jobs.move')} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', job.number); drag(job); }} onDragEnd={() => drag(null)}>
       <Link to={`/jobs/${job.id}`} draggable={false}>{job.title}</Link>
       <div className="small">{job.customer_name}</div>
-      <div className="line"><Due day={job.due_date} />{job.urgent ? <span className="tag tag-urgent">{t('Urgent')}</span> : <span className="muted">{job.assignee}</span>}</div>
+      <div className="line"><Due day={job.due_date} />{job.urgent ? <Urgent /> : job.assignee && <Person name={job.assignee} />}</div>
       {job.balance > 0 && job.stage === 'ready' && <div className="line"><span className="bad-text">{t('Owes {amount}', { amount: money(job.balance) })}</span></div>}
       <div className="line">{days > 0 && <span className="muted">{days === 1 ? t('1 day here') : t('{n} days here', { n: days })}</span>}{next && may('jobs.move') && <ActionButton kind="quiet" icon={ArrowRight} run={() => move(job, next)}>{t(STAGE_LABEL[next])}</ActionButton>}</div>
     </article>
@@ -64,8 +64,8 @@ function JobTable({ rows, show, move }: { rows: Row[]; show: string; move: (job:
       <tbody>{rows.map((job) => {
         const next = nextStage(job.stage);
         return (
-          <tr key={job.id} style={patch(job)}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <span className="tag tag-urgent">{t('Urgent')}</span> : null}<span className="sub">{job.number}</span></td><td><StageFill job={job} /></td><td>{job.customer_name}</td><td>{day(job)}</td>
-            <td>{job.assignee ?? <span className="muted">{t('Nobody yet')}</span>}</td>{may('money.view') && <td className="num">{job.balance ? money(job.balance) : <span className="muted">{job.cancelled_at ? '—' : t('Paid')}</span>}</td>}
+          <tr key={job.id} style={patch(job)}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <Urgent /> : null}<span className="sub">{job.number}</span></td><td><StageFill job={job} /></td><td>{job.customer_name}</td><td>{day(job)}</td>
+            <td>{job.assignee ? <Person name={job.assignee} /> : <span className="muted">{t('Nobody yet')}</span>}</td>{may('money.view') && <td className="num">{job.balance ? money(job.balance) : <span className="muted">{job.cancelled_at ? '—' : t('Paid')}</span>}</td>}
             {open && may('jobs.move') && <td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}>{next && <ActionButton kind="quiet" icon={ArrowRight} run={() => move(job, next)}>{t(STAGE_LABEL[next])}</ActionButton>}</div></td>}</tr>
         );
       })}</tbody></table>
@@ -91,7 +91,7 @@ export function JobsPage() {
     <Page wide title={t('Jobs')} actions={create}>
       <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Number, customer or job')} /><Tabs label={t('Show')} value={show} onChange={setShow} options={[['open', t('In progress')], ['delivered', t('Delivered')], ['cancelled', t('Cancelled')]]} />
         <label className="check"><input type="checkbox" checked={mine} onChange={(event) => setMine(event.target.checked)} />{t('Only my jobs')}</label>
-        {show === 'open' && <div className="tabs view" role="group" aria-label={t('View')}><button type="button" aria-pressed={view === 'board'} onClick={() => choose('board')}><Columns3 size={16} aria-hidden /> {t('Board')}</button><button type="button" aria-pressed={view === 'list'} onClick={() => choose('list')}><List size={16} aria-hidden /> {t('List')}</button></div>}</div>
+        {show === 'open' && <div className="view"><Tabs label={t('View')} value={view} onChange={choose} options={[['board', t('Board'), Columns3], ['list', t('List'), List]]} /></div>}</div>
       {data && show === 'open' && view === 'list' && rows.length > 0 && <div className="stage-filter" role="group" aria-label={t('Stage')}>{OPEN_STAGES.map((name) => <button key={name} type="button" className={`fill-${name}`} aria-pressed={stage === name} onClick={() => setStage(stage === name ? null : name)}>{t(STAGE_LABEL[name])} <span className="num">{rows.filter((job) => job.stage === name).length}</span></button>)}{stage && <Button kind="quiet" onClick={() => setStage(null)}>{t('Show all stages')}</Button>}</div>}
       {!data ? <Loading error={error} /> : show === 'open' && !rows.length && !q && !mine ? (
         <Panel><Empty action={create}>{t('No open jobs. Accept a proforma, or open a job for a walk-in customer.')}</Empty></Panel>
@@ -102,7 +102,7 @@ export function JobsPage() {
             <section key={stage} className={`lane ${over === stage && dragged?.stage !== stage ? 'over' : ''}`} aria-label={t(STAGE_LABEL[stage])}
               onDragOver={(event) => { if (dragged) { event.preventDefault(); setOver(stage); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(null); }}
               onDrop={(event) => { event.preventDefault(); setOver(null); if (dragged) move(dragged, stage).catch((problem) => toast(problem.message)); setDragged(null); }}>
-              <div className={`patch ink-${stage}`} /><header><h2>{t(STAGE_LABEL[stage])}</h2><span className="num">{jobs.length}</span></header>
+              <header><h2 className={`stage-fill fill-${stage}`}>{t(STAGE_LABEL[stage])}</h2><span className="num">{jobs.length}</span></header>
               {jobs.map((job) => <JobCard key={job.id} job={job} move={move} drag={setDragged} />)}
             </section>
           );
@@ -199,30 +199,30 @@ export function JobPage({ id }: { id: number }) {
       {!open && <div className="notice bad">{t('Cancelled on {date}.', { date: formatDate(job.cancelled_at, lang()) })} {job.cancel_reason} {may('jobs.edit') && <ActionButton run={() => send('POST', `/jobs/${id}/cancel`, { cancelled: false })}>{t('Restore job')}</ActionButton>}</div>}
       <section className="job-head" style={patch(job)} aria-label={t('At a glance')}><div><span className="muted">{t('Stage')}</span><StageFill job={job} /></div>
         <div><span className="muted">{t('Due date')}</span><strong><Due day={job.due_date} done={!open || job.stage === 'delivered'} /></strong></div><div><span className="muted">{t('Assigned to')}</span><strong>{job.assignee ?? t('Nobody yet')}</strong></div>
-        {may('money.view') && open && <div><span className="muted">{t('Balance due')}</span><strong className={`num ${job.balance > 0 ? 'bad-text' : ''}`}>{job.balance > 0 ? money(job.balance) : t('Paid')}</strong></div>}{job.urgent && open ? <div><span className="tag tag-urgent">{t('Urgent')}</span></div> : null}</section>
+        {may('money.view') && open && <div><span className="muted">{t('Balance due')}</span><strong className={`num ${job.balance > 0 ? 'bad-text' : ''}`}>{job.balance > 0 ? money(job.balance) : t('Paid')}</strong></div>}{job.urgent && open ? <div><Urgent /></div> : null}</section>
       <div className="stepper" role="group" aria-label={t('Stage')}>{STAGES.map((stage, index) => <button key={stage} type="button" className={`${open && index <= reached ? 'reached' : ''} ${index === reached ? `now ${open ? `fill-${stage}` : ''}` : ''}`} aria-current={index === reached ? 'step' : undefined} disabled={!open || index === reached || !may('jobs.move')} style={{ '--patch': stage === 'delivered' ? 'var(--ready)' : `var(--${stage})` } as React.CSSProperties} onClick={() => move(job, stage).catch((problem) => toast(problem.message))}>{t(STAGE_LABEL[stage])}</button>)}</div>
       <div className="columns">
         <div className="stack">
           <Panel title={t('Work to do')}><table className="table"><tbody>{items.map((item: Row, index: number) => <tr key={index}><td><strong>{item.description}</strong>{item.width && item.height && <span className="sub">{quantity(item.width)} × {quantity(item.height)} m × {quantity(item.qty)}</span>}</td><td className="num">{quantity(item.width && item.height ? billedQuantity(item as LineItem) : item.qty)} {t(item.unit)}</td>{item.line_total !== undefined && <td className="num">{money(item.line_total)}</td>}</tr>)}</tbody></table>
-            {(job.instructions || job.artwork) && <div className="panel-body stack" style={{ borderTop: '1px solid var(--line)' }}>{job.instructions && <div><h3>{t('Instructions for the workshop')}</h3><p className="prose">{job.instructions}</p></div>}{job.artwork && <div><h3>{t('Where the artwork is')}</h3><p className="prose">{/^https?:\/\/\S+$/.test(job.artwork) ? <a href={job.artwork} target="_blank" rel="noreferrer">{job.artwork}</a> : job.artwork}</p></div>}</div>}</Panel>
+            {(job.instructions || job.artwork) && <div className="panel-body stack">{job.instructions && <div><h3>{t('Instructions for the workshop')}</h3><p className="prose">{job.instructions}</p></div>}{job.artwork && <div><h3>{t('Where the artwork is')}</h3><p className="prose">{/^https?:\/\/\S+$/.test(job.artwork) ? <a href={job.artwork} target="_blank" rel="noreferrer">{job.artwork}</a> : job.artwork}</p></div>}</div>}</Panel>
           <Panel title={t('Material used')} side={open && may('stock.use') && <Button kind="quiet" icon={Package} onClick={() => setDialog('use')}>{t('Use material')}</Button>}>{materials.length ? <table className="table"><tbody>{materials.map((row: Row) => <tr key={row.material_id}><td><Link to={`/stock/${row.material_id}`}>{row.name}</Link>{row.wasted > 0 && <span className="sub">{t('{n} wasted', { n: `${quantity(row.wasted)} ${t(row.unit)}` })}</span>}</td><td className="num">{quantity(row.used)} {t(row.unit)}</td>{row.cost !== undefined && <td className="num">{money(row.cost)}</td>}</tr>)}</tbody></table> : <Empty>{t('Record paper, flex and ink here, and stock goes down by the same amount')}</Empty>}</Panel>
           <Panel title={t('History')}>
             <NoteForm topic="job" id={id} />
-            <ul className="timeline" style={{ borderTop: '1px solid var(--line)' }}>{events.map((event: Row) => <li key={event.id}>{event.to_stage && <strong className="moved" style={patch({ stage: event.to_stage })}>{event.from_stage ? t('Moved to {stage}', { stage: t(STAGE_LABEL[event.to_stage as Stage]) }) : t('Job opened')}</strong>}{event.note && <NoteText>{event.note}</NoteText>}<p className="small muted">{formatTime(event.created_at, lang())} · {event.user_name}</p></li>)}</ul></Panel>
+            <ul className="timeline">{events.map((event: Row) => <li key={event.id}>{event.to_stage && <strong className="moved" style={patch({ stage: event.to_stage })}>{event.from_stage ? t('Moved to {stage}', { stage: t(STAGE_LABEL[event.to_stage as Stage]) }) : t('Job opened')}</strong>}{event.note && <NoteText>{event.note}</NoteText>}<p className="small muted">{formatTime(event.created_at, lang())} · {event.user_name}</p></li>)}</ul></Panel>
         </div>
         <div className="stack">
           {may('money.view') && <Panel title={t('Payment')}><div className="panel-body stack"><Sum sum={job}><div><span className="muted">{t('Paid')}</span><span className="num">{money(job.paid)}</span></div><div style={{ fontWeight: 600 }}><span>{t('Balance due')}</span><span className={`num ${job.balance > 0 ? 'bad-text' : ''}`}>{money(job.balance)}</span></div></Sum>
             {open && job.balance > 0 && may('payments.record') && <Button kind={next ? 'plain' : 'primary'} onClick={() => setDialog('pay')}>{t('Record payment')}</Button>}
             {!open && job.paid > 0 && may('payments.void') && <Button onClick={() => setDialog('refund')}>{t('Record refund')}</Button>}</div>
-            {payments.length > 0 && <ul className="rows" style={{ borderTop: '1px solid var(--line)' }}>{payments.map((row: Row) => <li key={row.id}><div><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{formatDate(row.paid_on, lang())} · {t(row.method)}</span></div><div className="side num" style={row.voided_at ? { textDecoration: 'line-through' } : undefined}>{money(row.amount)}</div></li>)}</ul>}</Panel>}
+            {payments.length > 0 && <ul className="rows">{payments.map((row: Row) => <li key={row.id}><div><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{formatDate(row.paid_on, lang())} · {t(row.method)}</span></div><div className="side num" style={row.voided_at ? { textDecoration: 'line-through' } : undefined}>{money(row.amount)}</div></li>)}</ul>}</Panel>}
           <Panel title={t('Details')}><dl className="facts panel-body">
             <dt>{t('Customer')}</dt><dd>{may('customers.view') ? <Link to={`/customers/${job.customer_id}`}>{job.customer_name}</Link> : job.customer_name}</dd>
             {job.customer_phone && <><dt>{t('Phone')}</dt><dd><a href={`tel:${job.customer_phone}`}>{job.customer_phone}</a></dd></>}
-            <dt>{t('Due date')}</dt><dd><Due day={job.due_date} done={!open || job.stage === 'delivered'} /> {job.urgent ? <span className="tag tag-urgent">{t('Urgent')}</span> : null}</dd>
+            <dt>{t('Due date')}</dt><dd><Due day={job.due_date} done={!open || job.stage === 'delivered'} /> {job.urgent ? <Urgent /> : null}</dd>
             <dt>{t('Number')}</dt><dd>{job.number}</dd>
             {job.proforma_number && may('proformas.view') && <><dt>{t('Proforma')}</dt><dd><Link to={`/proformas/${job.proforma_id}`}>{job.proforma_number}</Link></dd></>}
             {may('costs') && cost > 0 && <><dt>{t('Material cost')}</dt><dd className="num" style={{ textAlign: 'left' }}>{money(cost)}</dd><dt>{t('Left after material')}</dt><dd className="num" style={{ textAlign: 'left' }}>{money(job.subtotal - job.discount - cost)}</dd></>}</dl>
-            <div className="panel-body" style={{ paddingTop: 0 }}><Field label={t('Assigned to')}>{open && may('jobs.move') ? <StaffSelect value={job.assigned_to} onChange={(assigned_to) => send('POST', `/jobs/${id}/assign`, { assigned_to }).catch((problem) => toast(problem.message))} /> : <span>{job.assignee ?? t('Nobody yet')}</span>}</Field></div></Panel>
+            <div className="panel-body"><Field label={t('Assigned to')}>{open && may('jobs.move') ? <StaffSelect value={job.assigned_to} onChange={(assigned_to) => send('POST', `/jobs/${id}/assign`, { assigned_to }).catch((problem) => toast(problem.message))} /> : <span>{job.assignee ?? t('Nobody yet')}</span>}</Field></div></Panel>
           {open && message && may('customers.view') && <Panel title={t('Tell the customer')}><div className="panel-body stack"><p className="prose muted">{message}</p><div className="actions"><MessageButtons phone={job.customer_phone} text={message} /></div></div></Panel>}
           {open && job.stage !== 'delivered' && may('jobs.edit') && <Button kind="quiet" onClick={() => setDialog('cancel')}>{t('Cancel this job')}</Button>}
         </div>

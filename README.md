@@ -43,6 +43,8 @@ Upload the logo in Settings too. Until then it loads from the website and needs 
 
 Pages are grouped as Sales, Buying & stock, Finance and Settings. One group is open at a time, and **Collapse all** closes it. The button beside the logo shrinks the menu to icons. The Stock and Price list tables also open and close by category. Each browser remembers its own choices.
 
+The sun and moon at the bottom of the menu switch between light and dark. Each browser remembers its own choice, and papers always print on white.
+
 ## Filling in forms
 
 - Fields marked * are needed. A problem shows under its own field and goes away once it is fixed.
@@ -120,6 +122,8 @@ If the admin's password is lost, another admin account can set a new one under S
 ## For developers
 
 Express 5 and SQLite (`node:sqlite`) on the server, React 19 and Vite in the browser, TypeScript throughout. Node runs the server's TypeScript directly.
+
+The look is [BoardUI](https://github.com/BoardUI/boardui) (MIT) on Tailwind CSS 4. Its files are in `src/boardui`, unchanged. `src/styles.css` starts with the company gold that replaces BoardUI's blue, then styles the ERP's own forms, tables and printed papers with BoardUI's colours and sizes. Icons are Remix Icon, listed in `src/icons.ts`.
 
 | Command | What it does |
 |---|---|

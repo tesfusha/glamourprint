@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Plus, Printer } from 'lucide-react';
+import { Download, Plus, Printer } from '../icons.ts';
 import { amountInWords, EXPENSE_CATEGORIES, formatDate, money, PAYMENT_METHODS, STAGE_LABEL, todayInAddis, type Stage } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, Link, may, params, send, toast, useApi, useDebounced, type Row } from '../lib.tsx';

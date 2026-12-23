@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileText, Pencil, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { FileText, Pencil, Plus, Save, Send, Trash2 } from '../icons.ts';
 import { billedQuantity, costOf, formatDate, formatTime, lineTotal, money, quantity, SOURCES, totals, type CostLine, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';

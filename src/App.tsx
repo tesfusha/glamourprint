@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { BarChart3, Bell, Boxes, CircleDollarSign, Building2, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Sparkles, Tags, UsersRound, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type LucideIcon } from 'lucide-react';
+import { BarChart3, Bell, Boxes, CircleDollarSign, Building2, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Sparkles, Tags, UsersRound, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type Icon } from './icons.ts';
+import { Avatar } from '@/components/base/avatar/avatar';
+import { Kbd } from '@/components/base/kbd/kbd';
 import { ROLES } from '../shared/domain.ts';
 import { lang, setLang, t } from './i18n.ts';
 import { ApiError, get, leave, Link, may, navigate, send, session, setSession, settings, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
-import { Button, Dialog, Field, LeaveDialog, Page, PasswordInput, remember, remembered, SearchBox, Toasts } from './ui.tsx';
+import { Button, Dialog, Field, LeaveDialog, Page, PasswordInput, remember, remembered, SearchBox, Toasts, Person } from './ui.tsx';
+import { ThemeToggle } from './theme.tsx';
 import { Today } from './pages/Today.tsx';
 import { CustomerPage, CustomersPage } from './pages/Customers.tsx';
 import { NotificationsPage, useNews } from './pages/Notifications.tsx';
@@ -68,7 +71,7 @@ function Gate({ state, done }: { state: Session; done: () => void }) {
         {error && <div className="notice bad" role="alert">{error}</div>}
         {state.demo ? (
           <><p className="muted">{t('Choose who you want to be. Each role sees different pages. All records are invented.')}</p>
-            <div className="demo-users">{state.demo.map((user) => <Button key={user.id} disabled={busy} onClick={() => enter('/demo-login', { id: user.id })}>{user.name} <span className="muted">· {t(ROLES[user.role])}</span></Button>)}</div></>
+            <div className="demo-users">{state.demo.map((user) => <Button key={user.id} disabled={busy} onClick={() => enter('/demo-login', { id: user.id })}><Person name={user.name} /> <span className="muted">{t(ROLES[user.role])}</span></Button>)}</div></>
         ) : (
           <form onSubmit={submit}>
             {setup && <p className="muted">{t('This account controls staff, prices and settings. You can add everyone else after signing in.')}</p>}
@@ -80,13 +83,13 @@ function Gate({ state, done }: { state: Session; done: () => void }) {
           </form>
         )}
       </div>
-      <div style={{ display: 'grid' }}><LanguageButton className="lang" /></div>
+      <div className="prefs"><ThemeToggle /><LanguageButton /></div>
     </div></div>
   );
 }
 
-interface Item { to: string; label: string; icon: LucideIcon; show?: () => boolean; also?: string }
-interface Group { key: string; label: string; icon: LucideIcon; items: Item[] }
+interface Item { to: string; label: string; icon: Icon; show?: () => boolean; also?: string }
+interface Group { key: string; label: string; icon: Icon; items: Item[] }
 const TOP: Item[] = [{ to: '/', label: 'Today', icon: House }, { to: '/notifications', label: 'Notifications', icon: Bell }, { to: '/jobs', label: 'Jobs', icon: ClipboardList }];
 const GROUPS: Group[] = [
   { key: 'sales', label: 'Sales', icon: Handshake, items: [
@@ -135,7 +138,7 @@ function MainMenu({ path, rail, news }: { path: string; rail: boolean; news: num
   const choose = (key: string | null) => { setOpen(key); remember('glamour-menu-open', key); };
   useEffect(() => { if (here) choose(here); }, [here, path]);
   const link = (item: Item, label?: string) => (
-    <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined} title={rail && label === undefined ? t(item.label) : undefined} onClick={() => { if (rail) (document.activeElement as HTMLElement | null)?.blur(); }}><item.icon size={18} aria-hidden /> <span>{t(label ?? item.label)}</span>{item.to === '/notifications' && news > 0 && <Badge n={news} />}</Link>
+    <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined} title={rail && label === undefined ? t(item.label) : undefined} onClick={() => { if (rail) (document.activeElement as HTMLElement | null)?.blur(); }}><item.icon size={20} aria-hidden /> <span>{t(label ?? item.label)}</span>{item.to === '/notifications' && news > 0 && <Badge n={news} />}</Link>
   );
   return (
     <nav className="nav" aria-label={t('Main menu')}>
@@ -147,7 +150,7 @@ function MainMenu({ path, rail, news }: { path: string; rail: boolean; news: num
         const expanded = open === group.key;
         return (
           <div key={group.key} className={`nav-group ${expanded ? 'open' : ''} ${here === group.key ? 'here' : ''}`}>
-            <button type="button" aria-expanded={rail ? undefined : expanded} aria-haspopup={rail ? 'true' : undefined} aria-label={t(group.label)} onClick={() => { if (!rail) choose(expanded ? null : group.key); }}><group.icon size={18} aria-hidden /> <span>{t(group.label)}</span><ChevronDown className="chevron" size={16} aria-hidden /></button>
+            <button type="button" aria-expanded={rail ? undefined : expanded} aria-haspopup={rail ? 'true' : undefined} aria-label={t(group.label)} onClick={() => { if (!rail) choose(expanded ? null : group.key); }}><group.icon size={20} aria-hidden /> <span>{t(group.label)}</span><ChevronDown className="chevron" size={20} aria-hidden /></button>
             {(expanded || rail) && <div className="nav-items"><div className="nav-title">{t(group.label)}</div>{group.items.map((item) => link(item, item.label))}</div>}
           </div>
         );
@@ -182,18 +185,18 @@ function Shell() {
     <div className={rail ? 'shell small-menu' : 'shell'}>
       <aside className={open ? 'sidebar open' : 'sidebar'}>
         <div className="brand"><Link to="/" aria-label={t('Today')}>{rail ? <img src="/icon.svg" alt="" /> : <Logo />}</Link>
-          <button type="button" className="icon-button shrink" aria-label={rail ? t('Expand menu') : t('Shrink menu')} title={rail ? t('Expand menu') : t('Shrink menu')} onClick={shrink}>{rail ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button></div>
-        <button type="button" className="find" aria-label={t('Find')} title={rail ? `${t('Find')} (Ctrl K)` : undefined} onClick={() => setFinding(true)}><Search size={16} aria-hidden /> <span>{t('Find')}</span><kbd>Ctrl K</kbd></button>
+          <button type="button" className="icon-button shrink" aria-label={rail ? t('Expand menu') : t('Shrink menu')} title={rail ? t('Expand menu') : t('Shrink menu')} onClick={shrink}>{rail ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}</button></div>
+        <button type="button" className="find" aria-label={t('Find')} title={rail ? `${t('Find')} (Ctrl K)` : undefined} onClick={() => setFinding(true)}><Search size={20} aria-hidden /> <span>{t('Find')}</span><Kbd>Ctrl K</Kbd></button>
         <MainMenu path={path} rail={rail} news={news} />
         <div className="who">
-          <div className="name"><strong>{user!.name}</strong>{t(ROLES[user!.role])}</div>
-          <LanguageButton />
-          <button type="button" aria-label={signOut} title={rail ? `${user!.name}: ${signOut}` : undefined} onClick={() => leave(async () => { await send('POST', '/logout'); navigate('/', true); window.dispatchEvent(new Event('session-changed')); })}><LogOut size={16} aria-hidden /> <span>{signOut}</span></button>
+          <div className="prefs"><ThemeToggle /><LanguageButton /></div>
+          <button type="button" aria-label={signOut} title={rail ? `${user!.name}: ${signOut}` : undefined} onClick={() => leave(async () => { await send('POST', '/logout'); navigate('/', true); window.dispatchEvent(new Event('session-changed')); })}><LogOut size={20} aria-hidden /> <span>{signOut}</span></button>
+          <div className="me" title={rail ? `${user!.name}, ${t(ROLES[user!.role])}` : undefined}><Avatar initials={[...user!.name][0]?.toUpperCase()} aria-hidden /><div className="name"><strong>{user!.name}</strong>{t(ROLES[user!.role])}</div></div>
         </div>
       </aside>
       {open && <button type="button" className="scrim" aria-label={t('Close menu')} onClick={() => setOpen(false)} />}
       <main>
-        <div className="topbar"><Link to="/" aria-label={t('Today')}><Logo /></Link><div>
+        <div className="topbar"><Link to="/" className="logo" aria-label={t('Today')}><Logo /></Link><div>
           <Link to="/notifications" className="icon-button bell" aria-label={news ? `${t('Notifications')}, ${t('{n} new', { n: news })}` : t('Notifications')}><Bell size={20} aria-hidden />{news > 0 && <span className="badge" aria-hidden>{news > 99 ? '99+' : news}</span>}</Link>
           <button type="button" className="icon-button" aria-label={t('Search')} onClick={() => setFinding(true)}><Search size={20} /></button>
           <button type="button" className="icon-button" aria-label={t('Open menu')} aria-expanded={open} onClick={() => setOpen(true)}><Menu size={20} /></button>

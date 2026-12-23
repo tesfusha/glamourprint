@@ -1,8 +1,8 @@
-import { CheckCircle2, Circle, Phone } from 'lucide-react';
+import { CheckCircle2, Circle, Phone } from '../icons.ts';
 import { daysBetween, formatDate, money, OPEN_STAGES, quantity, STAGE_LABEL, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, send, session, toast, useApi, type Row } from '../lib.tsx';
-import { ActionButton, ColourBar, Empty, Loading, Page, Panel, ProformaTag, PurchaseTag } from '../ui.tsx';
+import { ActionButton, ColourBar, Empty, Loading, Page, Panel, ProformaTag, PurchaseTag, Tag, Urgent } from '../ui.tsx';
 
 export function Due({ day, done }: { day: string; done?: boolean }) {
   const left = daysBetween(todayInAddis(), day);
@@ -13,7 +13,7 @@ export function Due({ day, done }: { day: string; done?: boolean }) {
 function JobRows({ rows }: { rows: Row[] }) {
   return (
     <ul className="rows">{rows.map((job) => (
-      <li key={job.id}><div><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <span className="tag tag-urgent">{t('Urgent')}</span> : null}<span className="sub">{job.customer_name} · {job.number}</span></div>
+      <li key={job.id}><div><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <Urgent /> : null}<span className="sub">{job.customer_name} · {job.number}</span></div>
         <div className="side"><Due day={job.due_date} /><span className="sub"><ColourBar stage={job.stage} /></span></div></li>
     ))}</ul>
   );
@@ -45,7 +45,7 @@ export function Today() {
         })}
       </nav>
       {data.todo.length > 0 && <Panel title={t('Waiting for you')} className="todo"><ul className="rows">{data.todo.map((row: Row) => <li key={row.kind + row.link}><div><Link to={row.link}>{row.title}</Link><span className="sub">{row.detail}</span></div>
-        <div className="side"><span className="tag tag-low">{t(TODO[row.kind])}</span>{row.day && <span className="sub"><Due day={row.day} /></span>}</div></li>)}</ul></Panel>}
+        <div className="side"><Tag color="yellow">{t(TODO[row.kind])}</Tag>{row.day && <span className="sub"><Due day={row.day} /></span>}</div></li>)}</ul></Panel>}
       {may('money.view') && (
         <dl className="figures">
           <div><dt>{t('Received today')}</dt><dd>{money(data.collected_today)}</dd></div>

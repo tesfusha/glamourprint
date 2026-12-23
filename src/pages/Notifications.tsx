@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, ChevronDown, CheckCheck } from 'lucide-react';
+import { AtSign, ChevronDown, CheckCheck } from '../icons.ts';
 import { formatTime, NOTICES, SECTIONS, type Notice, type Section } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, send, toast, useApi, type Row } from '../lib.tsx';

@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { AtSign } from 'lucide-react';
+import { AtSign } from '../icons.ts';
 import { can, formatTime, TOPICS, type Topic } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { send, session, toast, useApi, type Row } from '../lib.tsx';

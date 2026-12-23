@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download } from '../icons.ts';
 import { addDays, money, quantity, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, Link, useApi, type Row } from '../lib.tsx';
@@ -9,13 +9,14 @@ const compact = (santim: number) => { const birr = santim / 100; return birr >= 
 const monthName = (day: string, month: 'short' | 'long') => new Intl.DateTimeFormat(lang() === 'am' ? 'am-ET-u-ca-gregory' : 'en-GB', { month, ...(month === 'long' ? { year: 'numeric' } : {}), timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 function niceTop(value: number) { const base = 10 ** Math.floor(Math.log10(Math.max(value, 1))); return [1, 2, 2.5, 4, 5, 10].map((step) => step * base).find((step) => step >= value) ?? value; }
 
-// Gold and blue pass the colour-blind separation check on white (validated pair).
-const IN = '#b58900';
-const OUT = '#2f6db5';
+// Gold and blue pass the colour-blind separation check, with their own steps for dark mode.
+const IN = 'var(--chart-in)';
+const OUT = 'var(--chart-out)';
 function MonthChart({ months }: { months: Row[] }) {
   const [active, setActive] = useState(months.length - 1);
   const [table, setTable] = useState(false);
-  const W = 720, H = 236, left = 48, bottom = 26, top = 12;
+  const W = innerWidth < 560 ? 340 : 720, H = 236, // narrower on a phone, so the labels keep their size
+    left = 48, bottom = 26, top = 12;
   const max = niceTop(Math.max(...months.flatMap((row) => [row.collected, row.spent]), 100));
   const y = (value: number) => top + (H - top - bottom) * (1 - Math.max(value, 0) / max);
   const band = (W - left) / months.length;

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download } from '../icons.ts';
 import { t } from '../i18n.ts';
 import { downloadCsv, parseCsv, send, type Row } from '../lib.tsx';
 import { Button, Dialog, Field, FileInput, FormDialog } from '../ui.tsx';

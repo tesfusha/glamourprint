@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Database, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Database, Pencil, Plus, Trash2 } from '../icons.ts';
 import { formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type Role, type Section, type Settings } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
