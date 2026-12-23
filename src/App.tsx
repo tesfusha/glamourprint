@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { BarChart3, Boxes, Building2, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Tags, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type LucideIcon } from 'lucide-react';
+import { BarChart3, Bell, Boxes, CircleDollarSign, Building2, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Sparkles, Tags, UsersRound, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type LucideIcon } from 'lucide-react';
 import { ROLES } from '../shared/domain.ts';
 import { lang, setLang, t } from './i18n.ts';
 import { ApiError, get, leave, Link, may, navigate, send, session, setSession, settings, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
 import { Button, Dialog, Field, LeaveDialog, Page, PasswordInput, remember, remembered, SearchBox, Toasts } from './ui.tsx';
 import { Today } from './pages/Today.tsx';
 import { CustomerPage, CustomersPage } from './pages/Customers.tsx';
+import { NotificationsPage, useNews } from './pages/Notifications.tsx';
+import { OpportunitiesPage, OpportunityEditor, OpportunityPage } from './pages/Opportunities.tsx';
+import { ResourcesPage } from './pages/Resources.tsx';
 import { ProformaEditor, ProformaPage, ProformasPage } from './pages/Proformas.tsx';
 import { JobEditor, JobPage, JobsPage, JobTicket } from './pages/Jobs.tsx';
 import { MaterialPage, StockPage } from './pages/Stock.tsx';
@@ -61,7 +64,7 @@ function Gate({ state, done }: { state: Session; done: () => void }) {
     <div className="gate"><div>
       <div className="gate-logo"><Logo /></div>
       <div className="gate-card">
-        <h1>{state.demo ? t('Try the sample system') : setup ? t('Create the owner account') : t('Sign in')}</h1>
+        <h1>{state.demo ? t('Try the sample system') : setup ? t('Create the admin account') : t('Sign in')}</h1>
         {error && <div className="notice bad" role="alert">{error}</div>}
         {state.demo ? (
           <><p className="muted">{t('Choose who you want to be. Each role sees different pages. All records are invented.')}</p>
@@ -84,9 +87,10 @@ function Gate({ state, done }: { state: Session; done: () => void }) {
 
 interface Item { to: string; label: string; icon: LucideIcon; show?: () => boolean; also?: string }
 interface Group { key: string; label: string; icon: LucideIcon; items: Item[] }
-const TOP: Item[] = [{ to: '/', label: 'Today', icon: House }, { to: '/jobs', label: 'Jobs', icon: ClipboardList }];
+const TOP: Item[] = [{ to: '/', label: 'Today', icon: House }, { to: '/notifications', label: 'Notifications', icon: Bell }, { to: '/jobs', label: 'Jobs', icon: ClipboardList }];
 const GROUPS: Group[] = [
   { key: 'sales', label: 'Sales', icon: Handshake, items: [
+    { to: '/opportunities', label: 'Opportunities', icon: Sparkles, show: () => may('opportunities.view') },
     { to: '/proformas', label: 'Proformas', icon: FileText, show: () => may('proformas.view') },
     { to: '/customers', label: 'Customers', icon: Users, show: () => may('customers.view') },
   ] },
@@ -94,6 +98,7 @@ const GROUPS: Group[] = [
     { to: '/purchases', label: 'Purchases', icon: ShoppingCart, show: () => may('purchases.view') },
     { to: '/suppliers', label: 'Suppliers', icon: Truck, show: () => may('purchases.view') },
     { to: '/stock', label: 'Stock', icon: Boxes },
+    { to: '/resources', label: 'Resource prices', icon: CircleDollarSign, show: () => may('costs') },
   ] },
   { key: 'finance', label: 'Finance', icon: Wallet, items: [
     { to: '/money/unpaid', label: 'Unpaid jobs', icon: Clock, show: () => may('money.view'), also: '/money' },
@@ -105,12 +110,14 @@ const GROUPS: Group[] = [
     { to: '/settings/company', label: 'Company', icon: Building2, show: () => may('admin'), also: '/settings' },
     { to: '/settings/prices', label: 'Price list', icon: Tags, show: () => may('admin') },
     { to: '/settings/staff', label: 'Staff', icon: UserCog, show: () => may('admin') },
+    { to: '/settings/teams', label: 'Teams', icon: UsersRound, show: () => may('admin') },
     { to: '/settings/history', label: 'Activity', icon: History, show: () => may('admin') },
     { to: '/settings/backup', label: 'Backup', icon: DatabaseBackup, show: () => may('admin') },
     { to: '/settings/account', label: 'My account', icon: UserRound },
   ] },
 ];
-const PHONE_BAR = ['/', '/jobs', '/proformas', '/customers', '/purchases', '/stock'];
+// The first five a person may open sit at the bottom of a phone; the bell is at the top.
+const PHONE_BAR = ['/', '/jobs', '/opportunities', '/proformas', '/customers', '/stock', '/purchases'];
 const visible = (item: Item) => item.show?.() ?? true;
 /** `also` covers pages that belong to an item but live at another address, such as one receipt. */
 function isCurrent({ to, also }: Item, path: string) {
@@ -118,15 +125,17 @@ function isCurrent({ to, also }: Item, path: string) {
   return also === '/payments' ? path.startsWith('/payments/') : path === also;
 }
 
+const Badge = ({ n }: { n: number }) => <span className="badge" aria-label={t('{n} new', { n })}>{n > 99 ? '99+' : n}</span>;
+
 /** Categories like Eco-Plus: one open at a time, following the page you are on. The whole menu can shrink to icons. */
-function MainMenu({ path, rail }: { path: string; rail: boolean }) {
+function MainMenu({ path, rail, news }: { path: string; rail: boolean; news: number }) {
   const groups = GROUPS.map((group) => ({ ...group, items: group.items.filter(visible) })).filter((group) => group.items.length);
   const here = groups.find((group) => group.items.some((item) => isCurrent(item, path)))?.key;
   const [open, setOpen] = useState<string | null>(() => here ?? remembered('glamour-menu-open', 'sales'));
   const choose = (key: string | null) => { setOpen(key); remember('glamour-menu-open', key); };
   useEffect(() => { if (here) choose(here); }, [here, path]);
   const link = (item: Item, label?: string) => (
-    <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined} title={rail && label === undefined ? t(item.label) : undefined} onClick={() => { if (rail) (document.activeElement as HTMLElement | null)?.blur(); }}><item.icon size={18} aria-hidden /> <span>{t(label ?? item.label)}</span></Link>
+    <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined} title={rail && label === undefined ? t(item.label) : undefined} onClick={() => { if (rail) (document.activeElement as HTMLElement | null)?.blur(); }}><item.icon size={18} aria-hidden /> <span>{t(label ?? item.label)}</span>{item.to === '/notifications' && news > 0 && <Badge n={news} />}</Link>
   );
   return (
     <nav className="nav" aria-label={t('Main menu')}>
@@ -155,6 +164,7 @@ function Shell() {
   const [small, setSmall] = useState(() => remembered('glamour-menu-small', false));
   const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
   const { user, demo } = session();
+  const news = useNews(path);
   const rail = small && wide;
   useEffect(() => { setOpen(false); setFinding(false); }, [path]);
   useEffect(() => {
@@ -166,9 +176,7 @@ function Shell() {
     return () => { window.removeEventListener('keydown', shortcut); screen.removeEventListener('change', resized); };
   }, []);
   const shrink = () => { setSmall(!small); remember('glamour-menu-small', !small); };
-  const phone = [...TOP, ...GROUPS.flatMap((group) => group.items)].filter((item) => PHONE_BAR.includes(item.to) && visible(item)).sort((a, b) => PHONE_BAR.indexOf(a.to) - PHONE_BAR.indexOf(b.to));
-  // Five fit on a phone. People who sell reach purchases from the menu instead.
-  const bar = phone.length > 5 ? phone.filter((item) => item.to !== '/purchases') : phone;
+  const bar = [...TOP, ...GROUPS.flatMap((group) => group.items)].filter((item) => PHONE_BAR.includes(item.to) && visible(item)).sort((a, b) => PHONE_BAR.indexOf(a.to) - PHONE_BAR.indexOf(b.to)).slice(0, 5);
   const signOut = demo ? t('Switch person') : t('Sign out');
   return (
     <div className={rail ? 'shell small-menu' : 'shell'}>
@@ -176,7 +184,7 @@ function Shell() {
         <div className="brand"><Link to="/" aria-label={t('Today')}>{rail ? <img src="/icon.svg" alt="" /> : <Logo />}</Link>
           <button type="button" className="icon-button shrink" aria-label={rail ? t('Expand menu') : t('Shrink menu')} title={rail ? t('Expand menu') : t('Shrink menu')} onClick={shrink}>{rail ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button></div>
         <button type="button" className="find" aria-label={t('Find')} title={rail ? `${t('Find')} (Ctrl K)` : undefined} onClick={() => setFinding(true)}><Search size={16} aria-hidden /> <span>{t('Find')}</span><kbd>Ctrl K</kbd></button>
-        <MainMenu path={path} rail={rail} />
+        <MainMenu path={path} rail={rail} news={news} />
         <div className="who">
           <div className="name"><strong>{user!.name}</strong>{t(ROLES[user!.role])}</div>
           <LanguageButton />
@@ -186,6 +194,7 @@ function Shell() {
       {open && <button type="button" className="scrim" aria-label={t('Close menu')} onClick={() => setOpen(false)} />}
       <main>
         <div className="topbar"><Link to="/" aria-label={t('Today')}><Logo /></Link><div>
+          <Link to="/notifications" className="icon-button bell" aria-label={news ? `${t('Notifications')}, ${t('{n} new', { n: news })}` : t('Notifications')}><Bell size={20} aria-hidden />{news > 0 && <span className="badge" aria-hidden>{news > 99 ? '99+' : news}</span>}</Link>
           <button type="button" className="icon-button" aria-label={t('Search')} onClick={() => setFinding(true)}><Search size={20} /></button>
           <button type="button" className="icon-button" aria-label={t('Open menu')} aria-expanded={open} onClick={() => setOpen(true)}><Menu size={20} /></button>
         </div></div>
@@ -205,6 +214,13 @@ function Routes({ path }: { path: string }) {
   const missing = <Page title={t('Page not found')}><p>{t('This page does not exist, or your account cannot open it')}</p></Page>;
   switch (section) {
     case '': return <Today />;
+    case 'notifications': return <NotificationsPage />;
+    case 'opportunities':
+      if (!may('opportunities.view')) return missing;
+      if (!id) return <OpportunitiesPage />;
+      if (id === 'new' || action === 'edit') return may('opportunities.edit') ? <OpportunityEditor key={number} id={number} /> : missing;
+      return number ? <OpportunityPage key={number} id={number} /> : missing;
+    case 'resources': return may('costs') ? <ResourcesPage /> : missing;
     case 'customers': if (!may('customers.view')) return missing; return !id ? <CustomersPage /> : number ? <CustomerPage key={number} id={number} /> : missing;
     case 'proformas':
       if (!may('proformas.view')) return missing;

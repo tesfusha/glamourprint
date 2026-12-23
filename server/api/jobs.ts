@@ -1,7 +1,9 @@
 import { can, money, STAGE_LABEL, STAGES, type Stage } from '../../shared/domain.ts';
 import { all, insert, log, nextNumber, now, one, update, type Db, type Row } from '../db.ts';
 import { bad, choice, day, found, HttpError, like, rowId, text, type Route, type User } from '../http.ts';
-import { activeCustomer, loadItems, priceFields, readItems, refuseStale, saveItems } from './proformas.ts';
+import { notify } from '../notify.ts';
+import { customerFor } from './customers.ts';
+import { loadItems, offList, priceFields, readItems, refuseStale, saveItems } from './proformas.ts';
 
 const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'balance', 'unit_price', 'line_total', 'unit_cost'];
 /** Workshop staff see the work, never the prices. */
@@ -22,6 +24,14 @@ function readDetails(db: Db, body: Row) {
     title: text(body, 'title', 'Job title', { required: true, max: 200 }), due_date: day(body, 'due_date', 'Due date'), urgent: body.urgent ? 1 : 0, assigned_to,
     instructions: text(body, 'instructions', 'Instructions', { max: 4000 }), artwork: text(body, 'artwork', 'Artwork location', { max: 500 }),
   };
+}
+
+/** A walk-in customer is standing at the counter, so other prices do not stop a job. The people who set prices are told. */
+function reportPrices(db: Db, user: User, id: number, title: string, number: string, special: boolean) {
+  if (special && !can(user.role, 'prices.set')) notify(db, user, 'job_price', { title, link: `/jobs/${id}`, detail: number, ask: 'prices.set', only: true });
+}
+function announceAssigned(db: Db, user: User, id: number, title: string, number: string, assigned_to: number | null) {
+  if (assigned_to) notify(db, user, 'job_assigned', { title, link: `/jobs/${id}`, detail: number, to: [assigned_to], only: true });
 }
 
 export function jobRoutes(route: Route) {
@@ -57,7 +67,7 @@ export function jobRoutes(route: Route) {
   });
 
   route('post', '/jobs', 'jobs.edit', ({ db, user, body }) => {
-    const customer_id = activeCustomer(db, body);
+    const customer_id = customerFor(db, user, body);
     const details = readDetails(db, body);
     const items = readItems(body);
     const prices = priceFields(body, items);
@@ -67,6 +77,9 @@ export function jobRoutes(route: Route) {
     saveItems(db, 'job_id', id, items);
     insert(db, 'job_events', { job_id: id, to_stage: 'design', user_id: user.id, created_at: at });
     log(db, user.id, `Opened job ${number} for ${money(prices.total)} birr`, `/jobs/${id}`);
+    notify(db, user, 'job_new', { title: details.title, link: `/jobs/${id}`, detail: number, skip: [details.assigned_to ?? 0] });
+    announceAssigned(db, user, id, details.title, number, details.assigned_to);
+    reportPrices(db, user, id, details.title, number, offList(db, items).length > 0 || prices.discount > 0);
     return { id, number };
   });
 
@@ -84,7 +97,11 @@ export function jobRoutes(route: Route) {
     if (prices.total !== job.total) {
       insert(db, 'job_events', { job_id: id, note: 'Items or price changed', user_id: user.id, created_at: now() });
       log(db, user.id, `Changed job ${job.number} from ${money(job.total)} to ${money(prices.total)} birr`, `/jobs/${id}`);
+      reportPrices(db, user, id, details.title, job.number, offList(db, items).length > 0 || prices.discount > 0);
     } else log(db, user.id, `Edited job ${job.number}`, `/jobs/${id}`);
+    const newPerson = details.assigned_to !== job.assigned_to ? details.assigned_to : null;
+    notify(db, user, 'job_changed', { title: details.title, link: `/jobs/${id}`, detail: job.number, to: [details.assigned_to], skip: [newPerson ?? 0] });
+    announceAssigned(db, user, id, details.title, job.number, newPerson);
     return { id };
   });
 
@@ -94,7 +111,7 @@ export function jobRoutes(route: Route) {
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
     if (body.from && body.from !== job.stage) throw new HttpError(409, 'This job has already moved to {stage}', { vars: { stage: STAGE_LABEL[job.stage as Stage] } });
     if (to === job.stage) return { id };
-    if (job.stage === 'delivered' && !can(user.role, 'jobs.edit')) bad('Only the owner or front desk can reopen a delivered job');
+    if (job.stage === 'delivered' && !can(user.role, 'jobs.edit')) bad('Only the admin, sales manager or front desk can reopen a delivered job');
     const balance = one(db, 'SELECT balance FROM job_money WHERE job_id = ?', id)!.balance;
     if (to === 'delivered' && balance > 0) {
       if (!can(user.role, 'money.view')) bad('This job is not fully paid. Ask the front desk before handing it over.');
@@ -104,11 +121,9 @@ export function jobRoutes(route: Route) {
     update(db, 'jobs', id, { stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
     insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
     log(db, user.id, `Moved job ${job.number} to ${STAGE_LABEL[to]}${to === 'delivered' && balance > 0 ? ` with ${money(balance)} birr unpaid` : ''}`, `/jobs/${id}`);
+    // The front desk calls the customer at these two points, so whoever opened the job is told personally.
+    notify(db, user, 'job_moved', { title: job.title, link: `/jobs/${id}`, vars: { stage: STAGE_LABEL[to] }, detail: job.number, to: [...(to === 'approval' || to === 'ready' ? [job.created_by] : []), job.assigned_to] });
     return { id };
-  });
-  route('post', '/jobs/:id/note', 'jobs.move', ({ db, user, body, id }) => {
-    loadJob(db, id);
-    return { id: insert(db, 'job_events', { job_id: id, note: text(body, 'note', 'Note', { required: true, max: 1000 }), user_id: user.id, created_at: now() }) };
   });
   route('post', '/jobs/:id/assign', 'jobs.move', ({ db, user, body, id }) => {
     const job = loadJob(db, id);
@@ -116,6 +131,7 @@ export function jobRoutes(route: Route) {
     if (staff?.id === job.assigned_to) return { id };
     update(db, 'jobs', id, { assigned_to: staff?.id ?? null, updated_at: now() });
     insert(db, 'job_events', { job_id: id, note: staff ? `Assigned to ${staff.name}` : 'No longer assigned', user_id: user.id, created_at: now() });
+    announceAssigned(db, user, id, job.title, job.number, staff?.id ?? null);
     return { id };
   });
   route('post', '/jobs/:id/cancel', 'jobs.edit', ({ db, user, body, id }) => {
@@ -125,6 +141,7 @@ export function jobRoutes(route: Route) {
       update(db, 'jobs', id, { cancelled_at: null, cancel_reason: '', updated_at: now() });
       insert(db, 'job_events', { job_id: id, note: 'Job restored', user_id: user.id, created_at: now() });
       log(db, user.id, `Restored job ${job.number}`, `/jobs/${id}`);
+      notify(db, user, 'job_restored', { title: job.title, link: `/jobs/${id}`, detail: job.number, to: [job.assigned_to] });
       return { id };
     }
     if (job.stage === 'delivered') bad('A delivered job cannot be cancelled');
@@ -133,6 +150,7 @@ export function jobRoutes(route: Route) {
     update(db, 'jobs', id, { cancelled_at: now(), cancel_reason: reason, updated_at: now() });
     insert(db, 'job_events', { job_id: id, note: `Job cancelled: ${reason}`, user_id: user.id, created_at: now() });
     log(db, user.id, `Cancelled job ${job.number}: ${reason}`, `/jobs/${id}`);
+    notify(db, user, 'job_cancelled', { title: job.title, link: `/jobs/${id}`, detail: reason, to: [job.assigned_to, job.created_by] });
     return { id };
   });
 }

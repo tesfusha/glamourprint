@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, PackageCheck, Pencil, Plus, Printer, Save, Trash2, TriangleAlert } from 'lucide-react';
+import { Check, Download, PackageCheck, Pencil, Plus, Printer, Save, Trash2, TriangleAlert } from 'lucide-react';
 import { EXPENSE_CATEGORIES, formatDate, lineTotal, money, PAYMENT_METHODS, quantity, todayInAddis, totals, UNITS, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, Choice, DateField, Empty, Field, FormDialog, Loading, MessageButtons, MoneyInput, NumberInput, Page, Panel, Picker, PurchaseTag, ReasonDialog, SearchBox, Select, Tabs } from '../ui.tsx';
 import { DocCustomer, DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
+import { NotesPanel } from './Notes.tsx';
 import { MaterialDialog } from './Stock.tsx';
 import { SupplierPicker, type Chosen } from './Suppliers.tsx';
 import { Due } from './Today.tsx';
@@ -20,12 +21,12 @@ export function PurchasesPage() {
       <Button icon={Download} disabled={!data?.rows.length} onClick={() => downloadCsv('purchases', ['Number', 'Date', 'Supplier', 'Products', 'Status', 'Supplier invoice', ...(costs ? ['Before VAT (birr)', 'VAT (birr)', 'Total (birr)', 'Left to pay (birr)'] : [])], data!.rows.map((row: Row) => [row.number, row.ordered_on, row.supplier_name, row.products, row.status, row.invoice_no, ...(costs ? [row.subtotal / 100, row.vat / 100, row.total / 100, row.balance / 100] : [])]))}>{t('Export')}</Button>
       {edit && <Button icon={TriangleAlert} onClick={() => navigate('/purchases/new?low=1')}>{t('Order low stock')}</Button>}
       {edit && <Button kind="primary" icon={Plus} onClick={() => navigate('/purchases/new')}>{t('New purchase')}</Button>}</>}>
-      {data && <dl className="figures"><div><dt>{t('On its way')}</dt><dd>{data.open.n}{data.open.late > 0 && <small className="bad-text"> · {t('{n} late', { n: data.open.late })}</small>}</dd></div>
+      {data && <dl className="figures">{data.waiting > 0 && <div><dt>{t('Waiting for approval')}</dt><dd><button type="button" className="link" onClick={() => setShow('approval')}>{data.waiting}</button></dd></div>}<div><dt>{t('On its way')}</dt><dd>{data.open.n}{data.open.late > 0 && <small className="bad-text"> · {t('{n} late', { n: data.open.late })}</small>}</dd></div>
         {costs && <><div><dt>{t('Left to pay suppliers')}</dt><dd>{money(data.to_pay)}</dd></div><div><dt>{t('Bought this month')}</dt><dd>{money(data.month)}</dd></div></>}</dl>}
-      <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Number, supplier or product')} /><Tabs label={t('Show')} value={show} onChange={setShow} options={[['', t('All')], ['open', t('On its way')], ...(costs ? [['unpaid', t('To pay')] as [string, string]] : []), ['cancelled', t('Cancelled')]]} /></div>
+      <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Number, supplier or product')} /><Tabs label={t('Show')} value={show} onChange={setShow} options={[['', t('All')], ['approval', t('Needs approval')], ['open', t('On its way')], ...(costs ? [['unpaid', t('To pay')] as [string, string]] : []), ['cancelled', t('Cancelled')]]} /></div>
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <table className="table stackable"><thead><tr><th>{t('Products')}</th><th>{t('Status')}</th><th>{t('Supplier')}</th>{costs && <><th className="num">{t('Total')}</th><th className="num">{t('Left to pay')}</th></>}</tr></thead>
         <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/purchases/${row.id}`}>{row.products}{row.lines > 3 && ` +${row.lines - 3}`}</Link><span className="sub">{row.number} · {formatDate(row.ordered_on, lang())}</span></td>
-          <td><PurchaseTag status={row.status} />{row.expected_on && ['ordered', 'part'].includes(row.status) && <span className="sub"><Due day={row.expected_on} /></span>}</td><td>{row.supplier_name}</td>{costs && <><td className="num hide-small">{money(row.total)}</td><td className="num" style={{ gridColumn: 2 }}>{row.balance ? <strong>{money(row.balance)}</strong> : <span className="muted">{row.status === 'cancelled' ? '—' : t('Paid')}</span>}</td></>}</tr>)}</tbody></table>
+          <td><PurchaseTag status={row.status} />{row.expected_on && ['ordered', 'part'].includes(row.status) && <span className="sub"><Due day={row.expected_on} /></span>}</td><td>{row.supplier_name}</td>{costs && <><td className="num hide-small">{money(row.total)}</td><td className="num" style={{ gridColumn: 2 }}>{row.balance ? <strong>{money(row.balance)}</strong> : <span className="muted">{['cancelled', 'waiting', 'rejected'].includes(row.status) ? '—' : t('Paid')}</span>}</td></>}</tr>)}</tbody></table>
         : <Empty action={!q && !show && edit && <Button kind="primary" icon={Plus} onClick={() => navigate('/purchases/new')}>{t('New purchase')}</Button>}>{q || show ? t('No purchase matches') : t('No purchases yet. Record what you order or buy, and stock goes up when it arrives.')}</Empty>}
         {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}</Panel>}
     </Page>
@@ -61,6 +62,7 @@ function EditorForm({ id, saved, low, supplierId }: { id: number; saved: Row | n
   const [payment, setPayment] = useState({ method: 'Cash', reference: '' });
   const [adding, setAdding] = useState<string | null>(null);
   const [problem, setProblem] = useState('');
+  const approver = may('purchases.approve');
   const fields = useRef<HTMLDivElement>(null);
   const unsaved = useUnsaved({ supplier: supplier?.id, form, here, paid, payment, lines: lines.map(({ hint, source, key, ...line }) => line) });
   useEffect(() => { if (supplierId) get(`/suppliers/${supplierId}`).then(({ supplier: row }) => { unsaved.expect(); setSupplier({ id: row.id, name: row.name, phone: row.phone }); }, () => {}); }, [supplierId]);
@@ -88,7 +90,7 @@ function EditorForm({ id, saved, low, supplierId }: { id: number; saved: Row | n
     try {
       const body = { ...form, vat_rate: form.vat_rate ?? 0, supplier_id: supplier.id, items, updated_at: version, received: here, payment: paid ? payment : null };
       const result = await send(id ? 'PUT' : 'POST', id ? `/purchases/${id}` : '/purchases', body);
-      toast(t('Purchase saved'));
+      toast(result.approval === 'waiting' ? t('Saved. The admin was asked to approve it.') : t('Purchase saved'));
       unsaved.saved();
       navigate(`/purchases/${result.id}`, true);
     } catch (failure) { setProblem((failure as Error).message); window.scrollTo(0, 0); }
@@ -114,9 +116,10 @@ function EditorForm({ id, saved, low, supplierId }: { id: number; saved: Row | n
               <div className="amount">{money(lineTotal({ ...line, qty: line.qty ?? 0, unit_price: line.unit_price ?? 0 } as LineItem))}</div>
               <button type="button" className="icon-button remove" disabled={line.received_qty > 0} aria-label={t('Remove {name}', { name: line.description })} onClick={() => setLines(lines.filter((other) => other.key !== line.key))}><Trash2 size={18} aria-hidden /></button></div>)}</div>}
           <div className="add-item"><div className="grow"><Field className="cell" label={t('Add a product')}><Picker path="/materials" aria-label={t('Add a product')} placeholder={t('Add a product')} problem={lines.length ? '' : t('Add at least one product')} sub={(row) => [`${quantity(row.quantity)} ${t(row.unit)}`, row.supplier].filter(Boolean).join(' · ')} onPick={(row) => add(fromMaterial(row))}
-            extras={[{ label: (q) => t('Add “{name}” as a new stock product', { name: q }), run: setAdding }, { label: (q) => t('Buy “{name}” without keeping it in stock', { name: q }), run: (q) => add({ key: ++lineKey, material_id: null, description: q, unit: 'pcs', qty: null, unit_price: null, received_qty: 0 }) }]} /></Field></div></div></Panel>
+            extras={[...(may('stock.manage') ? [{ label: (q: string) => t('Add “{name}” as a new stock product', { name: q }), run: setAdding }] : []), { label: (q) => t('Buy “{name}” without keeping it in stock', { name: q }), run: (q) => add({ key: ++lineKey, material_id: null, description: q, unit: 'pcs', qty: null, unit_price: null, received_qty: 0 }) }]} /></Field></div></div></Panel>
         <div className="columns"><Panel><div className="panel-body stack">
-          {!id && <><label className="check"><input type="checkbox" checked={here} onChange={(event) => setHere(event.target.checked)} /><span>{t('The goods are here: add them to stock now')}</span></label>
+          {!approver && <p className="muted">{id ? t('A bigger order, another supplier or a new product goes back to the admin for approval.') : t('The admin approves this purchase before goods are received or paid.')}</p>}
+          {!id && approver && <><label className="check"><input type="checkbox" checked={here} onChange={(event) => setHere(event.target.checked)} /><span>{t('The goods are here: add them to stock now')}</span></label>
             <label className="check"><input type="checkbox" checked={paid} onChange={(event) => setPaid(event.target.checked)} /><span>{t('Paid in full: record it as an expense')}</span></label>
             {paid && <div className="fields"><Choice label={t('Paid by')} value={payment.method} options={PAYMENT_METHODS} onChange={(method) => setPayment({ ...payment, method })} />{payment.method !== 'Cash' && <Field label={t('Transaction or slip number')}><input value={payment.reference} onChange={(event) => setPayment({ ...payment, reference: event.target.value })} /></Field>}</div>}</>}
           <Field label={t('Notes')} hint={t('Printed on the purchase order')}><textarea rows={3} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></Field></div></Panel>
@@ -168,21 +171,27 @@ function ReturnDialog({ purchase, item, onClose }: { purchase: Row; item: Row; o
 
 export function PurchasePage({ id }: { id: number }) {
   const { data, error } = useApi(`/purchases/${id}`);
-  const [dialog, setDialog] = useState<'receive' | 'pay' | 'cancel' | Row | null>(null);
+  const [dialog, setDialog] = useState<'receive' | 'pay' | 'cancel' | 'reject' | Row | null>(null);
   const [voiding, setVoiding] = useState<Row | null>(null);
   const back = <Link to="/purchases">{t('Purchases')}</Link>;
   if (!data) return <Page title={t('Purchase')} back={back}><Loading error={error} /></Page>;
   const { purchase, supplier, items, moves, payments } = data;
   const costs = may('costs');
   const edit = may('purchases.edit') && !purchase.cancelled_at;
-  const open = ['ordered', 'part'].includes(purchase.status);
+  const agreed = purchase.approval === 'ok' || Boolean(purchase.cancelled_at);
+  const open = agreed && ['ordered', 'part'].includes(purchase.status);
+  const decide = may('purchases.approve') && !agreed;
+  const approve = async () => { await send('POST', `/purchases/${id}/approve`, { approved: true, updated_at: purchase.updated_at }); toast(t('Purchase approved')); };
   const order = `${t('Hello')} ${supplier.contact_person || supplier.name},\n${t('We would like to order ({number}):', { number: purchase.number })}\n${items.filter((item: Row) => item.qty > item.received_qty).map((item: Row) => `• ${item.description}: ${quantity(item.qty - item.received_qty)} ${t(item.unit)}`).join('\n')}\n${settings().company_name}, ${settings().phone}`;
   return (
     <Page title={purchase.number} back={back} actions={<>
       {edit && <Button icon={Pencil} onClick={() => navigate(`/purchases/${id}/edit`)}>{t('Edit')}</Button>}
-      {costs && <Button icon={Printer} onClick={() => navigate(`/purchases/${id}/print`)}>{t('Print order')}</Button>}
+      {costs && agreed && <Button icon={Printer} onClick={() => navigate(`/purchases/${id}/print`)}>{t('Print order')}</Button>}
+      {decide && <>{purchase.approval === 'waiting' && <Button onClick={() => setDialog('reject')}>{t('Do not approve')}</Button>}<ActionButton kind="primary" icon={Check} run={approve}>{t('Approve purchase')}</ActionButton></>}
       {open && may('stock.receive') && <Button kind="primary" icon={PackageCheck} onClick={() => setDialog('receive')}>{t('Receive goods')}</Button>}</>}>
       {purchase.cancelled_at && <div className="notice bad">{t('Cancelled on {date}.', { date: formatDate(purchase.cancelled_at, lang()) })} {purchase.cancel_reason}</div>}
+      {!agreed && (purchase.approval === 'waiting' ? <div className="notice">{decide ? t('{name} asks you to approve this purchase. Goods cannot be received or paid before that.', { name: purchase.created_by_name }) : t('Waiting for the admin to approve this purchase. Goods cannot be received or paid before that.')}</div>
+        : <div className="notice bad"><strong>{t('Not approved by {name}', { name: purchase.approved_by_name })}:</strong> {purchase.approval_note} {may('purchases.edit') && !decide && t('Edit the purchase to ask again, or cancel it.')}</div>)}
       <div className="columns"><div className="stack">
         <Panel title={t('Products')} side={<PurchaseTag status={purchase.status} />}><table className="table stackable"><thead><tr><th>{t('Product')}</th><th className="num">{t('Arrived')}</th>{costs && <><th className="num">{t('Price before VAT')}</th><th className="num">{t('Amount')}</th></>}<th /></tr></thead>
           <tbody>{items.map((item: Row) => <tr key={item.id}><td>{item.material_id ? <Link to={`/stock/${item.material_id}`}>{item.description}</Link> : item.description}<span className="sub">{item.material_id ? t('{n} in stock', { n: `${quantity(item.in_stock)} ${t(item.unit)}` }) : t('Not kept in stock')}</span></td>
@@ -190,18 +199,20 @@ export function PurchasePage({ id }: { id: number }) {
             <td style={{ gridColumn: '1 / -1' }}>{edit && item.received_qty > 0 && may('stock.manage') ? <div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" onClick={() => setDialog(item)}>{t('Send back')}</Button></div> : null}</td></tr>)}</tbody></table></Panel>
         {moves.length > 0 && <Panel title={t('Goods received')}><ul className="rows">{moves.map((row: Row) => <li key={row.id}><div><Link to={`/stock/${row.material_id}`}>{row.name}</Link><span className="sub">{formatDate(row.created_at, lang())} · {row.user_name}{row.qty < 0 && ` · ${row.note}`}</span></div><div className="side num">{row.qty < 0 && <span className="muted">{t('Sent back')} </span>}{row.qty > 0 ? '+' : '−'}{quantity(Math.abs(row.qty))} {t(row.unit)}</div></li>)}</ul></Panel>}
         {purchase.notes && <Panel title={t('Notes')}><p className="panel-body prose">{purchase.notes}</p></Panel>}
+        <NotesPanel topic="purchase" id={id} />
       </div><div className="stack">
         {costs && <Panel title={t('Payment')}><div className="panel-body sum"><div><span className="muted">{t('Subtotal')}</span><span className="num">{money(purchase.subtotal)}</span></div>{purchase.vat > 0 && <div><span className="muted">{t('VAT')} {purchase.vat_rate}%</span><span className="num">{money(purchase.vat)}</span></div>}
-          <div className="grand"><span>{t('Total (birr)')}</span><span className="num">{money(purchase.total)}</span></div><div><span className="muted">{t('Paid')}</span><span className="num">{money(purchase.paid)}</span></div><div><strong>{t('Left to pay')}</strong><strong className={`num ${purchase.balance ? 'bad-text' : ''}`}>{money(purchase.balance)}</strong></div>
-          {purchase.balance > 0 && may('expenses') && <Button kind={open ? 'plain' : 'primary'} onClick={() => setDialog('pay')}>{t('Pay the supplier')}</Button>}</div>
-          {payments.length > 0 && <ul className="rows" style={{ borderTop: '1px solid var(--line)' }}>{payments.map((row: Row) => <li key={row.id}><div style={row.voided_at ? { textDecoration: 'line-through' } : undefined}>{money(row.amount)}<span className="sub">{formatDate(row.spent_on, lang())} · {t(row.method)}{row.reference && ` · ${row.reference}`}</span></div>{!row.voided_at && <Button kind="quiet" onClick={() => setVoiding(row)}>{t('Void')}</Button>}</li>)}</ul>}</Panel>}
+          <div className="grand"><span>{t('Total (birr)')}</span><span className="num">{money(purchase.total)}</span></div>{agreed && <><div><span className="muted">{t('Paid')}</span><span className="num">{money(purchase.paid)}</span></div><div><strong>{t('Left to pay')}</strong><strong className={`num ${purchase.balance ? 'bad-text' : ''}`}>{money(purchase.balance)}</strong></div></>}
+          {purchase.balance > 0 && agreed && may('expenses') && <Button kind={open ? 'plain' : 'primary'} onClick={() => setDialog('pay')}>{t('Pay the supplier')}</Button>}</div>
+          {payments.length > 0 && <ul className="rows" style={{ borderTop: '1px solid var(--line)' }}>{payments.map((row: Row) => <li key={row.id}><div style={row.voided_at ? { textDecoration: 'line-through' } : undefined}>{money(row.amount)}<span className="sub">{formatDate(row.spent_on, lang())} · {t(row.method)}{row.reference && ` · ${row.reference}`}</span></div>{!row.voided_at && may('expenses') && <Button kind="quiet" onClick={() => setVoiding(row)}>{t('Void')}</Button>}</li>)}</ul>}</Panel>}
         <Panel title={t('Details')}><dl className="facts panel-body"><dt>{t('Supplier')}</dt><dd><Link to={`/suppliers/${supplier.id}`}>{supplier.name}</Link></dd>{supplier.phone && <><dt>{t('Phone')}</dt><dd><a href={`tel:${supplier.phone}`}>{supplier.phone}</a></dd></>}<dt>{t('Date')}</dt><dd>{formatDate(purchase.ordered_on, lang())}</dd>
-          {purchase.expected_on && <><dt>{t('Expected on')}</dt><dd><Due day={purchase.expected_on} done={!open} /></dd></>}{purchase.invoice_no && <><dt>{t('Supplier invoice')}</dt><dd>{purchase.invoice_no}</dd></>}</dl></Panel>
+          {purchase.expected_on && <><dt>{t('Expected on')}</dt><dd><Due day={purchase.expected_on} done={!open} /></dd></>}{purchase.invoice_no && <><dt>{t('Supplier invoice')}</dt><dd>{purchase.invoice_no}</dd></>}{purchase.created_by_name && <><dt>{t('Asked by')}</dt><dd>{purchase.created_by_name}</dd></>}{purchase.approval === 'ok' && purchase.approved_by_name && <><dt>{t('Approved by')}</dt><dd>{purchase.approved_by_name}</dd></>}</dl></Panel>
         {open && <Panel title={t('Send the order')}><div className="panel-body actions"><MessageButtons phone={supplier.phone} text={order} /></div></Panel>}
-        {edit && purchase.status === 'ordered' && <div><Button kind="quiet" onClick={() => setDialog('cancel')}>{t('Cancel this purchase')}</Button></div>}
+        {edit && ['waiting', 'rejected', 'ordered'].includes(purchase.status) && <div><Button kind="quiet" onClick={() => setDialog('cancel')}>{t('Cancel this purchase')}</Button></div>}
       </div></div>
       {dialog === 'receive' && <ReceiveDialog purchase={purchase} items={items} onClose={() => setDialog(null)} />}
       {dialog === 'pay' && <PayDialog purchase={purchase} supplier={supplier} onClose={() => setDialog(null)} />}
+      {dialog === 'reject' && <ReasonDialog title={t('Do not approve this purchase?')} submit={t('Do not approve')} note={t('Say what to change. {name} is told right away.', { name: purchase.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/purchases/${id}/approve`, { approved: false, reason, updated_at: purchase.updated_at })} />}
       {dialog === 'cancel' && <ReasonDialog title={t('Cancel this purchase?')} submit={t('Cancel the purchase')} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/purchases/${id}/cancel`, { reason })} />}
       {dialog && typeof dialog === 'object' && <ReturnDialog purchase={purchase} item={dialog} onClose={() => setDialog(null)} />}
       {voiding && <ReasonDialog title={t('Void this expense?')} submit={t('Void expense')} note={`${voiding.description}, ${money(voiding.amount)} ${t('birr')}`} onClose={() => setVoiding(null)} onSubmit={(reason) => send('POST', `/expenses/${voiding.id}/void`, { reason })} />}

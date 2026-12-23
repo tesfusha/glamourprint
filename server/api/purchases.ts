@@ -1,6 +1,7 @@
 import { can, EXPENSE_CATEGORIES, lineTotal, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, phoneDigits, quantity, todayInAddis, totals, UNITS } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
+import { notify } from '../notify.ts';
 import { loadMaterial, move, round } from './stock.ts';
 
 const MONEY_KEYS = ['unit_price', 'line_total', 'subtotal', 'vat', 'vat_rate', 'total', 'paid', 'balance', 'spent', 'bank_details'];
@@ -68,8 +69,16 @@ function moveGoods(db: Db, user: User, purchase: Row, item: Row, change: number,
   // Without a price, the stock keeps its current average cost.
   move(db, user, loadMaterial(db, item.material_id), 'in', change, { unit_cost: cost || undefined, purchase_id: purchase.id, note });
 }
-function receive(db: Db, user: User, purchase: Row, lines: Row[] | null) {
+/** Goods and money move only on a purchase somebody approved. */
+function refuseUnapproved(purchase: Row) {
   if (purchase.cancelled_at) bad('This purchase is cancelled');
+  if (purchase.approval !== 'ok') bad('This purchase is not approved yet');
+}
+const named = (purchase: Row) => `${purchase.supplier_name}, ${purchase.number}`;
+const askApproval = (db: Db, user: User, purchase: Row) => notify(db, user, 'purchase_approval', { title: named(purchase), link: `/purchases/${purchase.id}`, detail: purchase.products, ask: 'purchases.approve' });
+
+function receive(db: Db, user: User, purchase: Row, lines: Row[] | null) {
+  refuseUnapproved(purchase);
   const items = all(db, 'SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY position', purchase.id);
   let count = 0;
   for (const item of items) {
@@ -84,10 +93,12 @@ function receive(db: Db, user: User, purchase: Row, lines: Row[] | null) {
   if (!count) bad('Enter how much arrived');
   update(db, 'purchases', purchase.id, { updated_at: now() });
   log(db, user.id, `Received goods on ${purchase.number} from ${purchase.supplier_name}`, `/purchases/${purchase.id}`);
+  notify(db, user, 'purchase_received', { title: named(purchase), link: `/purchases/${purchase.id}`, detail: purchase.products, to: [purchase.created_by] });
 }
 /** A supplier payment is an expense tied to its purchase, so money spent is only ever recorded once. */
 function pay(db: Db, user: User, purchase: Row, body: Row) {
-  if (purchase.cancelled_at) bad('This purchase is cancelled');
+  if (!can(user.role, 'expenses')) throw new HttpError(403, 'Your account cannot do this');
+  refuseUnapproved(purchase);
   const value = amount(body, 'amount', 'Amount', 1);
   if (value > purchase.balance) bad('Only {balance} birr is left to pay on this purchase', { balance: money(purchase.balance) });
   const method = choice(body, 'method', 'payment method', PAYMENT_METHODS);
@@ -101,6 +112,7 @@ function pay(db: Db, user: User, purchase: Row, body: Row) {
     amount: value, method, reference, purchase_id: purchase.id, user_id: user.id, created_at: now(),
   });
   log(db, user.id, `Paid ${money(value)} birr (${method}) to ${purchase.supplier_name} for ${purchase.number}`, `/purchases/${purchase.id}`);
+  notify(db, user, 'purchase_paid', { title: named(purchase), link: `/purchases/${purchase.id}`, detail: `${money(value)}, ${method}` });
 }
 
 export function purchaseRoutes(route: Route) {
@@ -113,7 +125,7 @@ export function purchaseRoutes(route: Route) {
           (SELECT COUNT(*) FROM materials m WHERE m.supplier_id = s.id AND m.active = 1) AS materials
         FROM suppliers s LEFT JOIN (
           SELECT p.supplier_id, COUNT(*) AS orders, SUM(x.status IN ('ordered', 'part')) AS open, SUM(p.total) AS spent, SUM(x.balance) AS balance, MAX(p.ordered_on) AS last_on
-          FROM purchases p JOIN purchase_state x ON x.purchase_id = p.id WHERE p.cancelled_at IS NULL GROUP BY p.supplier_id
+          FROM purchases p JOIN purchase_state x ON x.purchase_id = p.id WHERE x.counted GROUP BY p.supplier_id
         ) t ON t.supplier_id = s.id
         WHERE s.archived = ? AND (s.name LIKE ? ESCAPE '\\' OR s.contact_person LIKE ? ESCAPE '\\' OR s.supplies LIKE ? ESCAPE '\\' OR (? <> '' AND s.phone_digits LIKE ?))
         ORDER BY s.name COLLATE NOCASE LIMIT 1000`, query.show === 'archived' ? 1 : 0, like(q), like(q), like(q), digits, `%${digits}%`).map((row) => supplierRow(row, user)),
@@ -141,7 +153,7 @@ export function purchaseRoutes(route: Route) {
   });
   route('post', '/suppliers/:id/archive', 'purchases.edit', ({ db, user, body, id }) => {
     const supplier = loadSupplier(db, id);
-    const busy = one(db, "SELECT 1 FROM purchases p JOIN purchase_state x ON x.purchase_id = p.id WHERE p.supplier_id = ? AND (x.status IN ('ordered', 'part') OR x.balance > 0) LIMIT 1", id);
+    const busy = one(db, "SELECT 1 FROM purchases p JOIN purchase_state x ON x.purchase_id = p.id WHERE p.supplier_id = ? AND (x.status IN ('waiting', 'ordered', 'part') OR x.balance > 0) LIMIT 1", id);
     if (body.archived && busy) bad('This supplier still has a purchase to receive or pay');
     update(db, 'suppliers', id, { archived: body.archived ? 1 : 0 });
     log(db, user.id, `${body.archived ? 'Archived' : 'Restored'} supplier ${supplier.name}`, `/suppliers/${id}`);
@@ -169,7 +181,7 @@ export function purchaseRoutes(route: Route) {
 
   // ---------------------------------------------------------------- Purchases
   route('get', '/purchases', 'purchases.view', ({ db, user, query }) => {
-    const filter: Record<string, string> = { open: "AND x.status IN ('ordered', 'part')", unpaid: can(user.role, 'costs') ? 'AND x.balance > 0' : '', cancelled: "AND x.status = 'cancelled'" };
+    const filter: Record<string, string> = { open: "AND x.status IN ('ordered', 'part')", unpaid: can(user.role, 'costs') ? 'AND x.balance > 0' : '', cancelled: "AND x.status = 'cancelled'", approval: "AND p.approval = 'waiting' AND p.cancelled_at IS NULL" };
     const where = `WHERE (p.number LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\' OR p.invoice_no LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM purchase_items i WHERE i.purchase_id = p.id AND i.description LIKE ? ESCAPE '\\'))
       ${filter[String(query.show ?? '')] ?? "AND x.status <> 'cancelled'"}`;
     const args = [like(query.q), like(query.q), like(query.q), like(query.q)];
@@ -177,15 +189,16 @@ export function purchaseRoutes(route: Route) {
     return {
       rows: all(db, `${PURCHASE_LIST} ${where} ORDER BY p.ordered_on DESC, p.id DESC LIMIT 300`, ...args).map((row) => hideMoney(row, user)),
       count: one(db, `SELECT COUNT(*) AS n FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id ${where}`, ...args)!.n,
+      waiting: one(db, "SELECT COUNT(*) AS n FROM purchases WHERE approval = 'waiting' AND cancelled_at IS NULL")!.n,
       open: one(db, "SELECT COUNT(*) AS n, COALESCE(SUM(p.expected_on < ?), 0) AS late FROM purchases p JOIN purchase_state x ON x.purchase_id = p.id WHERE x.status IN ('ordered', 'part')", today),
       ...(can(user.role, 'costs') ? {
         to_pay: one(db, 'SELECT COALESCE(SUM(balance), 0) AS n FROM purchase_state')!.n,
-        month: one(db, 'SELECT COALESCE(SUM(total), 0) AS n FROM purchases WHERE cancelled_at IS NULL AND ordered_on >= ?', `${today.slice(0, 7)}-01`)!.n,
+        month: one(db, 'SELECT COALESCE(SUM(p.total), 0) AS n FROM purchases p JOIN purchase_state x ON x.purchase_id = p.id WHERE x.counted AND p.ordered_on >= ?', `${today.slice(0, 7)}-01`)!.n,
       } : {}),
     };
   });
   route('get', '/purchases/:id', 'purchases.view', ({ db, user, id }) => ({
-    purchase: hideMoney(loadPurchase(db, id), user),
+    purchase: { ...hideMoney(loadPurchase(db, id), user), ...one(db, 'SELECT u.name AS created_by_name, a.name AS approved_by_name FROM purchases p LEFT JOIN users u ON u.id = p.created_by LEFT JOIN users a ON a.id = p.approved_by WHERE p.id = ?', id) },
     supplier: supplierRow(one(db, 'SELECT s.* FROM suppliers s JOIN purchases p ON p.supplier_id = s.id WHERE p.id = ?', id)!, user),
     items: all(db, `SELECT i.*, m.quantity AS in_stock FROM purchase_items i LEFT JOIN materials m ON m.id = i.material_id WHERE i.purchase_id = ? ORDER BY i.position`, id).map((row) => hideMoney(row, user)),
     moves: all(db, `SELECT v.id, v.qty, v.note, v.created_at, m.name, m.unit, m.id AS material_id, u.name AS user_name FROM stock_moves v JOIN materials m ON m.id = v.material_id LEFT JOIN users u ON u.id = v.user_id
@@ -195,14 +208,20 @@ export function purchaseRoutes(route: Route) {
 
   route('post', '/purchases', 'purchases.edit', ({ db, user, body }) => {
     const { supplier, items, values } = readPurchase(db, body);
+    const approver = can(user.role, 'purchases.approve');
+    if (!approver && (body.received === true || body.payment)) bad('The admin approves a purchase before goods are received or paid');
     const number = nextNumber(db, 'PO');
-    const id = insert(db, 'purchases', { number, ...values, created_by: user.id, created_at: now(), updated_at: now() });
+    const approval = approver ? { approval: 'ok', approved_by: user.id, approved_at: now() } : { approval: 'waiting' };
+    const id = insert(db, 'purchases', { number, ...values, ...approval, created_by: user.id, created_at: now(), updated_at: now() });
     items.forEach((item, position) => insert(db, 'purchase_items', { purchase_id: id, position, ...item.values }));
     log(db, user.id, `Opened purchase ${number} from ${supplier.name}`, `/purchases/${id}`);
+    const purchase = loadPurchase(db, id);
+    if (approver) notify(db, user, 'purchase_new', { title: named(purchase), link: `/purchases/${id}`, detail: purchase.products });
+    else askApproval(db, user, purchase);
     // Bought at the counter: goods and money change hands on the spot.
     if (body.received === true) receive(db, user, loadPurchase(db, id), null);
     if (body.payment) pay(db, user, loadPurchase(db, id), { category: EXPENSE_CATEGORIES[0], ...body.payment, amount: values.total, spent_on: values.ordered_on });
-    return { id, number };
+    return { id, number, approval: approval.approval };
   });
   route('put', '/purchases/:id', 'purchases.edit', ({ db, user, body, id }) => {
     const purchase = loadPurchase(db, id);
@@ -225,8 +244,28 @@ export function purchaseRoutes(route: Route) {
       if (kept.includes(item.id)) update(db, 'purchase_items', item.id, { position, ...item.values });
       else insert(db, 'purchase_items', { purchase_id: id, position, ...item.values });
     });
-    update(db, 'purchases', id, { ...values, updated_at: now() });
+    // Spending more, another supplier or another product is a new decision. Dates, notes and smaller orders are not.
+    const bigger = values.total > purchase.total || supplier.id !== purchase.supplier_id || items.some(({ values: item }) => !before.some((old) => old.material_id === item.material_id && old.description === item.description));
+    const approver = can(user.role, 'purchases.approve');
+    const approval = approver ? { approval: 'ok', approval_note: '', ...(purchase.approval === 'ok' ? {} : { approved_by: user.id, approved_at: now() }) }
+      : bigger || purchase.approval === 'rejected' ? { approval: 'waiting', approval_note: '', approved_by: null, approved_at: null } : { approval: purchase.approval };
+    update(db, 'purchases', id, { ...values, ...approval, updated_at: now() });
     log(db, user.id, `Edited purchase ${purchase.number} from ${supplier.name}`, `/purchases/${id}`);
+    const saved = loadPurchase(db, id);
+    if (approval.approval === 'waiting') askApproval(db, user, saved);
+    else notify(db, user, purchase.approval === 'ok' ? 'purchase_changed' : 'purchase_approved', { title: named(saved), link: `/purchases/${id}`, detail: saved.products, to: [purchase.created_by] });
+    return { id, approval: approval.approval };
+  });
+  route('post', '/purchases/:id/approve', 'purchases.approve', ({ db, user, body, id }) => {
+    const purchase = loadPurchase(db, id);
+    if (purchase.cancelled_at) bad('This purchase is cancelled');
+    if (purchase.approval === 'ok') return { id };
+    if (body.updated_at !== purchase.updated_at) throw new HttpError(409, 'Someone else changed this purchase while you were reading it. Check it again before you decide.');
+    const approved = body.approved === true;
+    const reason = approved ? '' : text(body, 'reason', 'Reason', { required: true, max: 300 });
+    update(db, 'purchases', id, { approval: approved ? 'ok' : 'rejected', approval_note: reason, approved_by: user.id, approved_at: now(), updated_at: now() });
+    log(db, user.id, approved ? `Approved purchase ${purchase.number} from ${purchase.supplier_name}` : `Did not approve purchase ${purchase.number}: ${reason}`, `/purchases/${id}`);
+    notify(db, user, approved ? 'purchase_approved' : 'purchase_rejected', { title: named(purchase), link: `/purchases/${id}`, detail: reason || purchase.products, to: [purchase.created_by] });
     return { id };
   });
   route('post', '/purchases/:id/receive', 'stock.receive', ({ db, user, body, id }) => {
@@ -245,6 +284,7 @@ export function purchaseRoutes(route: Route) {
     moveGoods(db, user, purchase, item, -qty, reason);
     update(db, 'purchases', id, { updated_at: now() });
     log(db, user.id, `Sent back ${quantity(qty)} ${item.unit} of ${item.description} on ${purchase.number}: ${reason}`, `/purchases/${id}`);
+    notify(db, user, 'purchase_returned', { title: `${item.description}, ${purchase.number}`, link: `/purchases/${id}`, detail: reason });
     return { id };
   });
   route('post', '/purchases/:id/pay', 'expenses', ({ db, user, body, id }) => {
@@ -254,11 +294,12 @@ export function purchaseRoutes(route: Route) {
   route('post', '/purchases/:id/cancel', 'purchases.edit', ({ db, user, body, id }) => {
     const purchase = loadPurchase(db, id);
     if (purchase.cancelled_at) return { id };
-    if (purchase.status !== 'ordered') bad('Some goods have arrived. Send them back before cancelling.');
+    if (!['waiting', 'rejected', 'ordered'].includes(purchase.status)) bad('Some goods have arrived. Send them back before cancelling.');
     if (purchase.paid) bad('Void the payments on this purchase before cancelling');
     const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
     update(db, 'purchases', id, { cancelled_at: now(), cancel_reason: reason, updated_at: now() });
     log(db, user.id, `Cancelled purchase ${purchase.number}: ${reason}`, `/purchases/${id}`);
+    notify(db, user, 'purchase_cancelled', { title: named(purchase), link: `/purchases/${id}`, detail: reason, to: [purchase.created_by] });
     return { id };
   });
 }

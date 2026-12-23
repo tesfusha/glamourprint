@@ -6,11 +6,12 @@ import { Logo } from '../App.tsx';
 // Printed papers go to customers and government offices, so their labels are always bilingual.
 export const Two = ({ en, am }: { en: string; am: string }) => <>{en} <span className="am" lang="am">{am}</span></>;
 
-export function Sheet({ title, am, number, children, short, sign }: { title: string; am: string; number: string; children: ReactNode; short?: boolean; sign?: [ReactNode, ReactNode] }) {
+export function Sheet({ title, am, number, children, short, sign, stamp }: { title: string; am: string; number: string; children: ReactNode; short?: boolean; sign?: [ReactNode, ReactNode]; stamp?: ReactNode }) {
   const company = settings();
   return (
     <div className="pasteboard"><article className={short ? 'sheet short' : 'sheet'} lang="en">
       {['tl', 'tr', 'bl', 'br'].map((corner) => <span key={corner} className={`crop ${corner}`} aria-hidden />)}
+      {stamp && <div className="doc-stamp">{stamp}</div>}
       <header className="doc-head"><div className="doc-logo"><Logo /></div><div className="doc-title"><h2>{title}</h2><div className="am" lang="am">{am}</div><div className="no">{number}</div></div></header>
       {children}
       {sign && <div className="doc-sign"><div>{sign[0]}</div><div>{sign[1]}</div></div>}

@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react';
 import { Database, Pencil, Plus, Trash2 } from 'lucide-react';
-import { formatDate, money, ROLES, SERVICE_CATEGORIES, UNITS, type BankAccount, type Role, type Settings } from '../../shared/domain.ts';
+import { formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type Role, type Section, type Settings } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, Choice, Empty, Field, FileInput, FormDialog, GroupRow, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups } from '../ui.tsx';
+import { ActionButton, Button, checkFields, Choice, Choices, Empty, Field, FileInput, FormDialog, GroupRow, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups } from '../ui.tsx';
 
 /** Each page has its own place in the menu. Everyone has an account page; the rest is for the owner. */
 export function SettingsPage({ tab }: { tab: string }) {
   const pages: Record<string, [string, () => React.ReactNode]> = {
-    ...(may('admin') ? { company: [t('Company'), Company], prices: [t('Price list'), Prices], staff: [t('Staff'), Staff], history: [t('Activity'), Activity], backup: [t('Backup'), Backup] } : {}), account: [t('My account'), Account],
+    ...(may('admin') ? { company: [t('Company'), Company], prices: [t('Price list'), Prices], staff: [t('Staff'), Staff], teams: [t('Teams'), Teams], history: [t('Activity'), Activity], backup: [t('Backup'), Backup] } : {}), account: [t('My account'), Account],
   };
   const [title, Content] = pages[tab] ?? Object.values(pages)[0];
   return <Page title={title}><Content /></Page>;
@@ -76,18 +76,20 @@ function Prices() {
 }
 
 const ROLE_HELP: Record<Role, string> = {
-  owner: 'Sees and changes everything', sales: 'Customers, proformas, jobs and receiving payments. No reports or expenses.',
+  owner: 'Sees and changes everything, and approves purchases', manager: 'Everything sales does, and also sees costs, sets prices and approves changed proformas.',
+  sales: 'Customers, opportunities, proformas, jobs and receiving payments. No costs, reports or expenses.',
   production: 'Jobs and stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
 };
-function StaffDialog({ person, onClose }: { person?: Row; onClose: () => void }) {
-  const [form, setForm] = useState({ name: person?.name ?? '', username: person?.username ?? '', phone: person?.phone ?? '', role: (person?.role ?? 'sales') as Role, active: person ? Boolean(person.active) : true, password: '' });
+function StaffDialog({ person, teams, onClose }: { person?: Row; teams: Row[]; onClose: () => void }) {
+  const [form, setForm] = useState({ name: person?.name ?? '', username: person?.username ?? '', phone: person?.phone ?? '', role: (person?.role ?? 'sales') as Role, team_id: (person?.team_id ?? null) as number | null, active: person ? Boolean(person.active) : true, password: '' });
   const field = (key: 'name' | 'username' | 'phone' | 'password') => ({ value: form[key], onChange: (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value }) });
   return (
     <FormDialog wide title={person ? t('Edit staff member') : t('New staff member')} submit={t('Save')} onClose={onClose} onSubmit={async () => { await send(person ? 'PUT' : 'POST', person ? `/staff/${person.id}` : '/staff', form); toast(t('Staff saved')); }}><div className="fields">
       <Field label={t('Name')}><input required autoFocus {...field('name')} /></Field><Field label={t('Phone')}><input type="tel" {...field('phone')} /></Field>
       <Field label={t('Username')}><input required disabled={Boolean(person)} autoCapitalize="none" autoComplete="off" {...field('username')} /></Field>
       <Field label={person ? t('New password') : t('Password')} hint={person ? t('Leave empty to keep the current one') : t('At least 8 characters')}><PasswordInput required={!person} minLength={8} autoComplete="new-password" {...field('password')} /></Field>
-      <Choice label={t('Role')} value={form.role} options={Object.entries(ROLES).map(([key, label]) => [key, t(label), t(ROLE_HELP[key as Role])] as const)} onChange={(role) => setForm({ ...form, role: role as Role })} /></div>
+      <Field label={t('Team')} className="full" hint={t('Decides which changes this person is notified about')}><Select required value={form.team_id ? String(form.team_id) : ''} empty={t('Choose a team')} options={teams.map((team) => [String(team.id), t(team.name)])} onChange={(value) => setForm({ ...form, team_id: value ? Number(value) : null })} /></Field>
+      <Choice label={t('What they may do')} value={form.role} options={Object.entries(ROLES).map(([key, label]) => [key, t(label), t(ROLE_HELP[key as Role])] as const)} onChange={(role) => setForm({ ...form, role: role as Role })} /></div>
       {person && <label className="check"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />{t('Can sign in')}</label>}</FormDialog>
   );
 }
@@ -97,15 +99,43 @@ function Staff() {
   if (!data) return <Loading error={error} />;
   return (
     <Panel title={t('Staff')} side={<Button icon={Plus} onClick={() => setDialog(true)}>{t('New staff member')}</Button>}>
-      <table className="table stackable"><thead><tr><th>{t('Name')}</th><th>{t('Role')}</th><th /></tr></thead><tbody>{data.rows.map((row: Row) => <tr key={row.id}><td>{row.name}<span className="sub">{row.username}{!row.active && ` · ${t('Account closed')}`}</span></td><td>{t(ROLES[row.role as Role])}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>)}</tbody></table>
-      {dialog && <StaffDialog person={dialog === true ? undefined : dialog} onClose={() => setDialog(null)} />}
+      <table className="table stackable"><thead><tr><th>{t('Name')}</th><th>{t('Role')}</th><th>{t('Team')}</th><th /></tr></thead><tbody>{data.rows.map((row: Row) => <tr key={row.id}><td>{row.name}<span className="sub">{row.username}{!row.active && ` · ${t('Account closed')}`}</span></td><td>{t(ROLES[row.role as Role])}</td><td>{row.team ? t(row.team) : <span className="muted">{t('No team')}</span>}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>)}</tbody></table>
+      {dialog && <StaffDialog person={dialog === true ? undefined : dialog} teams={data.teams} onClose={() => setDialog(null)} />}
+    </Panel>
+  );
+}
+function TeamDialog({ team, people, onClose }: { team?: Row; people: Row[]; onClose: () => void }) {
+  const [form, setForm] = useState({ name: team?.name ?? '', sections: (team?.sections ?? []) as string[], members: (team?.members ?? []).map((person: Row) => String(person.id)) as string[] });
+  return (
+    <FormDialog wide title={team ? t('Edit team') : t('New team')} submit={t('Save team')} onClose={onClose} onSubmit={async () => { await send(team ? 'PUT' : 'POST', team ? `/teams/${team.id}` : '/teams', { ...form, members: form.members.map(Number) }); toast(t('Team saved')); }}><div className="fields">
+      <Field label={t('Team name')} className="full"><input required autoFocus placeholder={t('For example: Delivery')} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
+      <Choices label={t('Gets notified about')} value={form.sections} options={Object.entries(SECTIONS).map(([key, label]) => [key, t(label)] as const)} onChange={(sections) => setForm({ ...form, sections })} />
+      <Choices label={t('People in this team')} value={form.members} options={people.map((person) => [String(person.id), person.name, t(ROLES[person.role as Role])] as const)} onChange={(members) => setForm({ ...form, members })} />
+      <p className="hint full">{t('A person is in one team at a time. What they may open still depends on their role, so prices never reach someone who may not see them.')}</p></div></FormDialog>
+  );
+}
+function Teams() {
+  const { data, error } = useApi('/teams');
+  const [dialog, setDialog] = useState<Row | true | null>(null);
+  const [removing, setRemoving] = useState<Row | null>(null);
+  if (!data) return <Loading error={error} />;
+  const rest = data.people.filter((person: Row) => !person.team_id);
+  return (
+    <Panel title={t('Teams')} side={<Button icon={Plus} onClick={() => setDialog(true)}>{t('New team')}</Button>}>
+      <table className="table stackable"><thead><tr><th>{t('Team')}</th><th>{t('Gets notified about')}</th><th /></tr></thead><tbody>{data.rows.map((team: Row) => <tr key={team.id}>
+        <td><strong>{t(team.name)}</strong><span className="sub">{team.members.map((person: Row) => person.name).join(', ') || t('Nobody yet')}</span></td>
+        <td>{team.sections.map((section: Section) => t(SECTIONS[section])).join(', ') || <span className="muted">{t('Only what is meant for them')}</span>}</td>
+        <td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}>{!team.members.length && <Button kind="quiet" icon={Trash2} onClick={() => setRemoving(team)}>{t('Delete')}</Button>}<Button kind="quiet" icon={Pencil} onClick={() => setDialog(team)}>{t('Edit')}</Button></div></td></tr>)}</tbody></table>
+      {rest.length > 0 && <p className="panel-note">{t('Not in a team: {names}', { names: rest.map((person: Row) => person.name).join(', ') })}</p>}
+      {dialog && <TeamDialog team={dialog === true ? undefined : dialog} people={data.people} onClose={() => setDialog(null)} />}
+      {removing && <FormDialog danger title={t('Delete this team?')} submit={t('Delete team')} onClose={() => setRemoving(null)} onSubmit={() => send('DELETE', `/teams/${removing.id}`)}><p>{t('{name} has no people, so nobody loses anything', { name: t(removing.name) })}</p></FormDialog>}
     </Panel>
   );
 }
 function Activity() {
   const [q, setQ] = useState('');
   const { data, error } = useApi(`/activity${params({ q: useDebounced(q) })}`);
-  return <><div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Person or action')} /></div>{!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <ul className="rows">{data.rows.map((row: Row) => <li key={row.id}><div>{row.link ? <Link to={row.link}>{row.summary}</Link> : row.summary}<span className="sub">{row.user_name}</span></div><span className="side muted small">{formatDate(row.created_at, lang())}, {new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Addis_Ababa' }).format(new Date(row.created_at))}</span></li>)}</ul> : <Empty>{t('Nothing found')}</Empty>}</Panel>}</>;
+  return <><div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Person or action')} /></div>{!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <ul className="rows">{data.rows.map((row: Row) => <li key={row.id}><div>{row.link ? <Link to={row.link}>{row.summary}</Link> : row.summary}<span className="sub">{row.user_name}</span></div><span className="side muted small">{formatTime(row.created_at, lang())}</span></li>)}</ul> : <Empty>{t('Nothing found')}</Empty>}</Panel>}</>;
 }
 function Backup() {
   return (

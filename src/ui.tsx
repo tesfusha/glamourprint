@@ -1,6 +1,6 @@
 import { cloneElement, isValidElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ChevronDown, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, Plus, Search, X, type LucideIcon } from 'lucide-react';
-import { addDays, ethiopianDate, formatDate, money, OPEN_STAGES, phoneDigits, PROFORMA_LABEL, PURCHASE_LABEL, shownStatus, STAGE_LABEL, STAGES, todayInAddis, type PurchaseStatus, type Stage } from '../shared/domain.ts';
+import { addDays, APPROVAL_LABEL, ethiopianDate, formatDate, money, OPEN_STAGES, OPPORTUNITY_LABEL, phoneDigits, PROFORMA_LABEL, PURCHASE_LABEL, shownStatus, STAGE_LABEL, STAGES, todayInAddis, type Approval, type OpportunityStatus, type PurchaseStatus, type Stage } from '../shared/domain.ts';
 import { lang, t } from './i18n.ts';
 import { params, toast, useApi, useDebounced, type ApiError, type Row } from './lib.tsx';
 
@@ -68,11 +68,22 @@ export function ColourBar({ stage, cancelled }: { stage: Stage; cancelled?: bool
 export function StageTag({ job }: { job: Row }) {
   return <span className="stage-tag"><ColourBar stage={job.stage} cancelled={Boolean(job.cancelled_at)} />{job.cancelled_at ? t('Cancelled') : t(STAGE_LABEL[job.stage as Stage])}</span>;
 }
+/** The stage as a filled patch in its own ink. */
+export function StageFill({ job }: { job: Row }) {
+  return job.cancelled_at ? <span className="stage-fill fill-cancelled">{t('Cancelled')}</span> : <span className={`stage-fill fill-${job.stage}`}>{t(STAGE_LABEL[job.stage as Stage])}</span>;
+}
+/** A proforma whose price nobody agreed to yet says so before anything else. */
 export function ProformaTag({ proforma }: { proforma: Row }) {
   const status = shownStatus(proforma as { status: 'sent'; valid_until: string });
-  return <span className={`tag tag-${status}`}>{t(PROFORMA_LABEL[status])}</span>;
+  const approval = (proforma.approval ?? 'ok') as Approval;
+  const waits = approval !== 'ok' && (status === 'draft' || status === 'sent' || status === 'expired');
+  if (waits && status === 'draft') return <ApprovalTag approval={approval} />;
+  return <><span className={`tag tag-${status}`}>{t(PROFORMA_LABEL[status])}</span>{waits && <> <ApprovalTag approval={approval} /></>}</>;
 }
-const PURCHASE_TAG: Record<PurchaseStatus, string> = { ordered: 'tag-sent', part: 'tag-low', received: 'tag-ok', cancelled: '' };
+const ApprovalTag = ({ approval }: { approval: Exclude<Approval, 'ok'> }) => <span className={`tag ${approval === 'returned' ? 'tag-declined' : 'tag-low'}`}>{t(APPROVAL_LABEL[approval])}</span>;
+const OPPORTUNITY_TAG: Record<OpportunityStatus, string> = { new: 'tag-low', priced: 'tag-ok', quoted: 'tag-sent', lost: '' };
+export const OpportunityTag = ({ status }: { status: OpportunityStatus }) => <span className={`tag ${OPPORTUNITY_TAG[status]}`}>{t(OPPORTUNITY_LABEL[status])}</span>;
+const PURCHASE_TAG: Record<PurchaseStatus, string> = { waiting: 'tag-low', rejected: 'tag-declined', ordered: 'tag-sent', part: 'tag-low', received: 'tag-ok', cancelled: '' };
 export const PurchaseTag = ({ status }: { status: PurchaseStatus }) => <span className={`tag ${PURCHASE_TAG[status]}`}>{t(PURCHASE_LABEL[status])}</span>;
 
 // ---------------------------------------------------------------- groups that open and close
@@ -233,7 +244,7 @@ export function Combo({ text, onText, options, open, onOpen, free, busy, note, p
   return (
     <div className="combo">
       <input {...rest} ref={input} role="combobox" aria-expanded={shown} aria-controls={id} aria-autocomplete="list" aria-activedescendant={shown && active >= 0 ? `${id}-${active}` : undefined} autoComplete="off" value={text}
-        onChange={(event) => { onText(event.target.value); onOpen(true); }} onClick={() => onOpen(true)} onBlur={() => onOpen(false)}
+        onChange={(event) => { onText(event.target.value); onOpen(true); }} onClick={() => onOpen(true)} onBlur={(event) => { onOpen(false); rest.onBlur?.(event); }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown') { event.preventDefault(); if (shown) step(Math.min(active + 1, options.length - 1)); else onOpen(true); }
           else if (event.key === 'ArrowUp' && shown) { event.preventDefault(); step(Math.max(active - 1, first)); }
@@ -250,7 +261,9 @@ export function Combo({ text, onText, options, open, onOpen, free, busy, note, p
   );
 }
 /** Finds a saved record. The first ones show straight away; typing narrows them down. */
-export function Picker({ path, title = (row) => row.name, sub, onPick, extras = [], ...rest }: {
+export function Picker({ path, title = (row) => row.name, sub, onPick, onLeave, extras = [], ...rest }: {
+  /** Called when something was typed but nothing was picked. */
+  onLeave?: (typed: string) => void;
   path: string; title?: (row: Row) => string; sub: (row: Row) => string; onPick: (row: Row) => void; extras?: { label: (q: string) => string; run: (q: string) => void }[]; problem?: string;
 } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'title'>) {
   const [q, setQ] = useState('');
@@ -263,7 +276,7 @@ export function Picker({ path, title = (row) => row.name, sub, onPick, extras = 
     ...rows.slice(0, 8).map((row) => ({ key: row.id, text: title(row), sub: sub(row), pick: () => { onPick(row); setQ(''); } })),
     ...(settled ? extras.map((extra, index) => ({ key: `extra-${index}`, text: extra.label(typed), add: true, pick: () => { extra.run(typed); setQ(''); } })) : []),
   ];
-  return <Combo {...rest} text={q} onText={setQ} options={options} open={open} onOpen={setOpen} busy={!data || settled !== typed} note={!data ? t('Loading…') : !rows.length ? t('No match') : rows.length > 8 ? t('Type to find more') : undefined} />;
+  return <Combo {...rest} onBlur={() => { if (typed) onLeave?.(typed); }} text={q} onText={setQ} options={options} open={open} onOpen={setOpen} busy={!data || settled !== typed} note={!data ? t('Loading…') : !rows.length ? t('No match') : rows.length > 8 ? t('Type to find more') : undefined} />;
 }
 export function Picked({ name, detail, onChange }: { name: string; detail?: string; onChange?: () => void }) {
   return <div className="picked"><span><strong>{name}</strong>{detail && <span className="muted"> · {detail}</span>}</span>{onChange && <Button kind="quiet" onClick={onChange}>{t('Change')}</Button>}</div>;

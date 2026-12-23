@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { lineTotal, money, totals, UNITS, type LineItem } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
-import { settings, useApi, type Row } from '../lib.tsx';
+import { may, settings, useApi, type Row } from '../lib.tsx';
 import { Button, Combo, Field, MoneyInput, NumberInput, Panel, Select } from '../ui.tsx';
 
 export interface DraftItem { key: number; service_id: number | null; description: string; width: number | null; height: number | null; qty: number | null; unit: string; unit_price: number | null }
@@ -27,9 +27,13 @@ function ServiceInput({ services, value, onChange, ...field }: { services: Row[]
   return <Combo {...field} free placeholder={t('Service or description')} text={value} onText={onChange} options={options} open={open} onOpen={setOpen} />;
 }
 
-export function ItemsPanel({ value, onChange }: { value: Pricing; onChange: (value: Pricing) => void }) {
+/** With `prices` off, only what is wanted is asked. With `approval` on, prices off the list say what happens next. */
+export function ItemsPanel({ value, onChange, prices = true, approval }: { value: Pricing; onChange: (value: Pricing) => void; prices?: boolean; approval?: boolean }) {
   const { data } = useApi('/services');
   const services: Row[] = (data?.rows ?? []).filter((row: Row) => row.active);
+  const listPrice = (item: DraftItem) => { const service = services.find((row) => row.id === item.service_id); return service && service.price > 0 && service.unit === item.unit ? (service.price as number) : null; };
+  const special = value.items.some((item) => (item.description.trim() || item.unit_price) && listPrice(item) !== (item.unit_price ?? 0)) || Boolean(value.discount);
+  const columns = prices ? 'item' : 'item plain';
   const set = (key: number, change: Partial<DraftItem>) => onChange({ ...value, items: value.items.map((item) => (item.key === key ? { ...item, ...change } : item)) });
   // Choosing a name from the price list fills in its unit and price; typing anything else keeps what is there.
   const describe = (item: DraftItem, description: string) => {
@@ -39,37 +43,39 @@ export function ItemsPanel({ value, onChange }: { value: Pricing; onChange: (val
   return (
     <Panel title={t('Items')}>
       <div className="items">
-        <div className="item head" aria-hidden><span>{t('Description')}</span><span>{t('Size in metres (W × H)')}</span><span className="num">{t('Quantity')}</span><span>{t('Unit')}</span><span className="num">{t('Unit price')}</span><span className="num">{t('Amount')}</span><span /></div>
+        <div className={`${columns} head`} aria-hidden><span>{t('Description')}</span><span>{t('Size in metres (W × H)')}</span><span className="num">{t('Quantity')}</span><span>{t('Unit')}</span>{prices && <><span className="num">{t('Unit price')}</span><span className="num">{t('Amount')}</span></>}<span /></div>
         {value.items.map((item, index) => {
           // Untouched extra lines are left out on save, so only lines in use are checked.
           const needed = value.items.length === 1 || Boolean(item.description.trim() || item.unit_price);
+          const listed = listPrice(item);
           const label = (name: string) => `${t(name)}, ${t('item {n}', { n: index + 1 })}`;
           return (
-            <div className="item" key={item.key}>
+            <div className={columns} key={item.key}>
               <Field className="cell wide-cell" label={t('Description')}><ServiceInput aria-label={label('Description')} required={needed} services={services} value={item.description} onChange={(description) => describe(item, description)} /></Field>
               <Field className="cell" label={t('Size in metres (W × H)')}>{item.unit === 'm²' ? <div className="size"><NumberInput aria-label={label('Width')} required={needed} positive value={item.width} onChange={(width) => set(item.key, { width })} /><span aria-hidden>×</span><NumberInput aria-label={label('Height')} required={needed} positive value={item.height} onChange={(height) => set(item.key, { height })} /></div> : <div className="muted none">—</div>}</Field>
               <Field className="cell" label={t('Quantity')}><NumberInput aria-label={label('Quantity')} required={needed} positive value={item.qty} onChange={(qty) => set(item.key, { qty })} /></Field>
               <Field className="cell" label={t('Unit')}><Select aria-label={label('Unit')} value={item.unit} options={UNITS} onChange={(unit) => set(item.key, { unit })} /></Field>
-              <Field className="cell" label={t('Unit price')}><MoneyInput aria-label={label('Unit price')} placeholder="0.00" value={item.unit_price} onChange={(unit_price) => set(item.key, { unit_price })} /></Field>
-              <div className="amount">{money(lineTotal(complete(item)))}</div>
+              {prices && <><Field className="cell" label={t('Unit price')} hint={listed !== null && listed !== item.unit_price ? t('List price {n}', { n: money(listed) }) : undefined}><MoneyInput aria-label={label('Unit price')} placeholder="0.00" value={item.unit_price} onChange={(unit_price) => set(item.key, { unit_price })} /></Field>
+                <div className="amount">{money(lineTotal(complete(item)))}</div></>}
               <button type="button" className="icon-button remove" aria-label={t('Remove item {n}', { n: index + 1 })} disabled={value.items.length === 1} onClick={() => onChange({ ...value, items: value.items.filter((other) => other.key !== item.key) })}><Trash2 size={18} aria-hidden /></button>
             </div>
           );
         })}
       </div>
       <div className="add-item"><Button icon={Plus} onClick={() => onChange({ ...value, items: [...value.items, blankItem()] })}>{t('Add item')}</Button></div>
+      {approval && prices && data && special && !may('prices.set') && <p className="panel-note">{t('These prices or the discount differ from the price list. The sales manager approves them before you can send the proforma.')}</p>}
     </Panel>
   );
 }
 
-export function TotalsPanel({ value, onChange }: { value: Pricing; onChange: (value: Pricing) => void }) {
+export function TotalsPanel({ value, onChange, children }: { value: Pricing; onChange: (value: Pricing) => void; children?: React.ReactNode }) {
   const sum = totals(value.items.map(complete), value.discount ?? 0, value.vat_rate);
   const rate = settings().vat_rate || 15;
   return (
     <Panel title={t('Total')}><div className="panel-body stack">
       <Field label={t('Discount (birr)')}><MoneyInput placeholder="0.00" value={value.discount} onChange={(discount) => onChange({ ...value, discount })} /></Field>
       <label className="check"><input type="checkbox" checked={value.vat_rate > 0} onChange={(event) => onChange({ ...value, vat_rate: event.target.checked ? rate : 0 })} />{t('Add {n}% VAT', { n: value.vat_rate || rate })}</label>
-      <Sum sum={{ ...sum, vat_rate: value.vat_rate }} />
+      <Sum sum={{ ...sum, vat_rate: value.vat_rate }}>{children}</Sum>
     </div></Panel>
   );
 }

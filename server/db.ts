@@ -1,13 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DEFAULT_SETTINGS, todayInAddis, type Settings } from '../shared/domain.ts';
 
 export type Db = DatabaseSync;
 export type Row = Record<string, any>;
 
 // Each entry upgrades the database by one version. Add new entries at the end; never edit old ones.
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -145,6 +145,85 @@ const MIGRATIONS = [
     SELECT i.material_id, SUM(MAX(i.qty - i.received_qty, 0)) AS qty FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
     WHERE p.cancelled_at IS NULL AND i.material_id IS NOT NULL GROUP BY i.material_id;
   `,
+  // Teams, notifications, notes, opportunities, resource prices and approvals.
+  // The users table is rebuilt because its old list of roles had no sales manager. Roles are now checked by the server only.
+  `
+  CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, sections TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
+  INSERT INTO teams (id, name, sections, created_at) VALUES
+    (1, 'Management', '["sales","jobs","stock","purchases","money"]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    (2, 'Sales & front desk', '["sales","jobs"]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    (3, 'Design & production', '["jobs","stock"]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    (4, 'Finance', '["purchases","money"]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+  CREATE TABLE users_next (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE COLLATE NOCASE, role TEXT NOT NULL, team_id INTEGER REFERENCES teams(id),
+    phone TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+  );
+  INSERT INTO users_next (id, name, username, role, team_id, phone, password_hash, active, created_at)
+    SELECT id, name, username, role, CASE role WHEN 'owner' THEN 1 WHEN 'sales' THEN 2 WHEN 'production' THEN 3 ELSE 4 END, phone, password_hash, active, created_at FROM users;
+  DROP TABLE users;
+  ALTER TABLE users_next RENAME TO users;
+
+  CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, section TEXT NOT NULL, notice TEXT NOT NULL, vars TEXT NOT NULL DEFAULT '{}',
+    detail TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', direct INTEGER NOT NULL DEFAULT 0, actor_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL, read_at TEXT
+  );
+  CREATE INDEX notifications_user ON notifications(user_id, read_at);
+  CREATE INDEX notifications_age ON notifications(created_at);
+  CREATE TABLE comments (
+    id INTEGER PRIMARY KEY, topic TEXT NOT NULL, topic_id INTEGER NOT NULL, note TEXT NOT NULL, user_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE INDEX comments_topic ON comments(topic, topic_id);
+
+  CREATE TABLE opportunities (
+    id INTEGER PRIMARY KEY, number TEXT NOT NULL UNIQUE, customer_id INTEGER NOT NULL REFERENCES customers(id), title TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', needed_on TEXT,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','priced','quoted','lost')),
+    subtotal INTEGER NOT NULL DEFAULT 0, discount INTEGER NOT NULL DEFAULT 0, vat_rate REAL NOT NULL, vat INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+    price_note TEXT NOT NULL DEFAULT '', priced_by INTEGER REFERENCES users(id), priced_at TEXT, proforma_id INTEGER REFERENCES proformas(id) ON DELETE SET NULL,
+    lost_reason TEXT NOT NULL DEFAULT '', created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+  CREATE INDEX opportunities_customer ON opportunities(customer_id);
+  CREATE INDEX opportunities_proforma ON opportunities(proforma_id);
+  CREATE TABLE opportunity_items (
+    id INTEGER PRIMARY KEY, opportunity_id INTEGER NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE, position INTEGER NOT NULL, service_id INTEGER REFERENCES services(id),
+    description TEXT NOT NULL, width REAL, height REAL, qty REAL NOT NULL, unit TEXT NOT NULL, unit_price INTEGER NOT NULL DEFAULT 0, line_total INTEGER NOT NULL DEFAULT 0,
+    costing TEXT NOT NULL DEFAULT '{"materials":[],"other":0}'
+  );
+  CREATE INDEX opportunity_items_owner ON opportunity_items(opportunity_id);
+
+  ALTER TABLE materials ADD COLUMN price INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE materials ADD COLUMN priced_at TEXT;
+  UPDATE materials SET price = unit_cost;
+  CREATE TABLE material_prices (
+    id INTEGER PRIMARY KEY, material_id INTEGER NOT NULL REFERENCES materials(id), old_price INTEGER NOT NULL, price INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE INDEX material_prices_material ON material_prices(material_id);
+
+  ALTER TABLE proformas ADD COLUMN approval TEXT NOT NULL DEFAULT 'ok' CHECK (approval IN ('ok','needed','waiting','returned'));
+  ALTER TABLE proformas ADD COLUMN approval_note TEXT NOT NULL DEFAULT '';
+  ALTER TABLE proformas ADD COLUMN approved_by INTEGER REFERENCES users(id);
+  ALTER TABLE proformas ADD COLUMN approved_at TEXT;
+  ALTER TABLE purchases ADD COLUMN approval TEXT NOT NULL DEFAULT 'ok' CHECK (approval IN ('ok','waiting','rejected'));
+  ALTER TABLE purchases ADD COLUMN approval_note TEXT NOT NULL DEFAULT '';
+  ALTER TABLE purchases ADD COLUMN approved_by INTEGER REFERENCES users(id);
+  ALTER TABLE purchases ADD COLUMN approved_at TEXT;
+
+  DROP VIEW purchase_state;
+  DROP VIEW on_order;
+  -- counted marks purchases that belong in totals: approved, or with goods already here.
+  CREATE VIEW purchase_state AS
+    SELECT p.id AS purchase_id, COALESCE(e.paid, 0) AS paid, p.cancelled_at IS NULL AND (p.approval = 'ok' OR i.received > 0) AS counted,
+      CASE WHEN p.cancelled_at IS NULL AND (p.approval = 'ok' OR i.received > 0) THEN p.total - COALESCE(e.paid, 0) ELSE 0 END AS balance,
+      CASE WHEN p.cancelled_at IS NOT NULL THEN 'cancelled' WHEN p.approval <> 'ok' AND i.received <= 0 THEN p.approval
+        WHEN i.received <= 0 THEN 'ordered' WHEN i.missing > 0 THEN 'part' ELSE 'received' END AS status
+    FROM purchases p
+    JOIN (SELECT purchase_id, SUM(received_qty) AS received, SUM(MAX(qty - received_qty, 0)) AS missing FROM purchase_items GROUP BY purchase_id) i ON i.purchase_id = p.id
+    LEFT JOIN (SELECT purchase_id, SUM(amount) AS paid FROM expenses WHERE voided_at IS NULL AND purchase_id IS NOT NULL GROUP BY purchase_id) e ON e.purchase_id = p.id;
+  CREATE VIEW on_order AS
+    SELECT i.material_id, SUM(MAX(i.qty - i.received_qty, 0)) AS qty FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
+    WHERE p.cancelled_at IS NULL AND p.approval <> 'rejected' AND i.material_id IS NOT NULL GROUP BY i.material_id;
+  `,
 ];
 
 // Names come from the services listed on glamourdesignprint.com. Prices start empty for the owner to fill in.
@@ -172,6 +251,14 @@ export function openDb(file: string): Db {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 4000;');
   const version = Number(db.prepare('PRAGMA user_version').get()!.user_version);
+  // A copy from just before an upgrade, in case it has to be undone.
+  if (version > 0 && version < MIGRATIONS.length && file !== ':memory:') {
+    const copy = join(dirname(file), 'backups', `before-version-${MIGRATIONS.length}.db`);
+    mkdirSync(dirname(copy), { recursive: true });
+    if (!existsSync(copy)) db.prepare('VACUUM INTO ?').run(copy);
+  }
+  // Rebuilding a table others point to needs the checks off; they are run once over everything before saving.
+  if (version < MIGRATIONS.length) db.exec('PRAGMA foreign_keys = OFF');
   for (let v = version; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]);
@@ -179,9 +266,11 @@ export function openDb(file: string): Db {
         const add = db.prepare('INSERT INTO services (name, category, unit) VALUES (?, ?, ?)');
         for (const service of STARTER_SERVICES) add.run(...service);
       }
+      if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error(`Database upgrade ${v + 1} would break links between records. Nothing was changed.`);
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });
   }
+  db.exec('PRAGMA foreign_keys = ON');
   return db;
 }
 
@@ -213,7 +302,7 @@ export function update(db: Db, table: string, id: number, row: Row) {
 }
 
 /** PF-2026-0001, PF-2026-0002 … restarting each year. Call inside a transaction. */
-export function nextNumber(db: Db, prefix: 'PF' | 'JO' | 'RC' | 'PO'): string {
+export function nextNumber(db: Db, prefix: 'OP' | 'PF' | 'JO' | 'RC' | 'PO'): string {
   const name = `${prefix}-${todayInAddis().slice(0, 4)}`;
   const row = one(db, 'INSERT INTO counters (name, value) VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET value = value + 1 RETURNING value', name)!;
   return `${name}-${String(row.value).padStart(4, '0')}`;

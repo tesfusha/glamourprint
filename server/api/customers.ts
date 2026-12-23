@@ -1,6 +1,7 @@
-import { CONTACT_KINDS, phoneDigits, todayInAddis } from '../../shared/domain.ts';
+import { can, CONTACT_KINDS, phoneDigits, todayInAddis } from '../../shared/domain.ts';
 import { all, insert, log, now, one, run, update, type Db, type Row } from '../db.ts';
-import { bad, choice, day, found, HttpError, like, text, type Route } from '../http.ts';
+import { bad, choice, day, found, HttpError, like, rowId, text, type Route, type User } from '../http.ts';
+import { notify } from '../notify.ts';
 
 const read = (body: Row) => {
   const phone = text(body, 'phone', 'Phone', { max: 40 });
@@ -21,8 +22,24 @@ const samePhone = (db: Db, digits: string, exceptId = 0) =>
 function refuseDuplicate(db: Db, body: Row, digits: string, exceptId = 0) {
   const match = samePhone(db, digits, exceptId);
   if (match && !body.allow_duplicate) {
-    throw new HttpError(409, '{name} already uses this phone number', { code: 'duplicate', id: match.id, vars: { name: match.name } });
+    throw new HttpError(409, '{name} already uses this phone number', { code: 'duplicate', id: match.id, name: match.name, vars: { name: match.name } });
   }
+}
+
+function add(db: Db, user: User, body: Row): number {
+  const values = read(body);
+  refuseDuplicate(db, body, values.phone_digits);
+  const id = insert(db, 'customers', { ...values, created_at: now(), created_by: user.id });
+  log(db, user.id, `Added customer ${values.name}`, `/customers/${id}`);
+  notify(db, user, 'customer_new', { title: values.name, link: `/customers/${id}` });
+  return id;
+}
+/** The customer on an opportunity, proforma or job. A new one is saved together with it, or not at all. */
+export function customerFor(db: Db, user: User, body: Row): number {
+  if (body.new_customer && typeof body.new_customer === 'object') return add(db, user, body.new_customer);
+  const id = rowId(body, 'customer_id', 'customer');
+  if (!one(db, 'SELECT 1 FROM customers WHERE id = ? AND archived = 0', id)) bad('Choose a valid {label}', { label: 'customer' });
+  return id;
 }
 
 export function customerRoutes(route: Route) {
@@ -42,28 +59,24 @@ export function customerRoutes(route: Route) {
     };
   });
 
-  route('get', '/customers/:id', 'customers.view', ({ db, id }) => ({
+  route('get', '/customers/:id', 'customers.view', ({ db, user, id }) => ({
     customer: found(one(db, 'SELECT * FROM customers WHERE id = ?', id), 'This customer'),
     contacts: all(db, 'SELECT k.*, u.name AS user_name FROM contacts k LEFT JOIN users u ON u.id = k.user_id WHERE customer_id = ? ORDER BY k.id DESC', id),
+    opportunities: can(user.role, 'opportunities.view') ? all(db, 'SELECT id, number, title, status, needed_on FROM opportunities WHERE customer_id = ? ORDER BY id DESC', id) : [],
     proformas: all(db, 'SELECT id, number, subject, status, issue_date, valid_until, total FROM proformas WHERE customer_id = ? ORDER BY id DESC', id),
     jobs: all(db, `SELECT j.id, j.number, j.title, j.stage, j.due_date, j.total, j.cancelled_at, j.created_at, m.paid, m.balance
       FROM jobs j JOIN job_money m ON m.job_id = j.id WHERE j.customer_id = ? ORDER BY j.id DESC`, id),
     payments: all(db, `SELECT p.*, j.number AS job_number FROM payments p JOIN jobs j ON j.id = p.job_id WHERE j.customer_id = ? AND p.voided_at IS NULL ORDER BY p.paid_on DESC, p.id DESC`, id),
   }));
 
-  route('post', '/customers', 'customers.edit', ({ db, user, body }) => {
-    const values = read(body);
-    refuseDuplicate(db, body, values.phone_digits);
-    const id = insert(db, 'customers', { ...values, created_at: now(), created_by: user.id });
-    log(db, user.id, `Added customer ${values.name}`, `/customers/${id}`);
-    return { id };
-  });
+  route('post', '/customers', 'customers.edit', ({ db, user, body }) => ({ id: add(db, user, body) }));
   route('put', '/customers/:id', 'customers.edit', ({ db, user, body, id }) => {
     found(one(db, 'SELECT id FROM customers WHERE id = ?', id), 'This customer');
     const values = read(body);
     refuseDuplicate(db, body, values.phone_digits, id);
     update(db, 'customers', id, values);
     log(db, user.id, `Edited customer ${values.name}`, `/customers/${id}`);
+    notify(db, user, 'customer_changed', { title: values.name, link: `/customers/${id}` });
     return { id };
   });
   route('post', '/customers/:id/archive', 'customers.edit', ({ db, user, body, id }) => {

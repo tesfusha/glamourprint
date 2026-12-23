@@ -3,17 +3,19 @@ import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { can } from '../shared/domain.ts';
+import { can, ROLES } from '../shared/domain.ts';
 import { all, getSettings, insert, log, now, one, transaction, update, type Db } from './db.ts';
 import { checkPassword, createLogin, endSession, hashPassword, hasUsers, newPassword, sessionUser, startSession } from './auth.ts';
 import { HttpError, text, type Route, type User } from './http.ts';
 import { customerRoutes } from './api/customers.ts';
+import { opportunityRoutes } from './api/opportunities.ts';
 import { proformaRoutes } from './api/proformas.ts';
 import { jobRoutes } from './api/jobs.ts';
 import { stockRoutes } from './api/stock.ts';
 import { moneyRoutes } from './api/money.ts';
 import { purchaseRoutes } from './api/purchases.ts';
 import { adminRoutes, readUsername } from './api/admin.ts';
+import { teamRoutes } from './api/team.ts';
 
 const isLocal = (req: Request) =>
   !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
@@ -59,7 +61,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
       user: user ?? null,
       settings: user ? { company_name, logo, ...rest } : { company_name, logo },
       needs_code: !isLocal(req),
-      demo: options.demo ? all(db, 'SELECT id, name, role FROM users ORDER BY id') : null,
+      demo: options.demo ? all(db, "SELECT id, name, role FROM users ORDER BY instr('owner manager sales production finance', role), id") : null,
     });
   });
   api.post('/setup', (req, res) => {
@@ -69,8 +71,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
     const name = text(req.body, 'name', 'Name', { required: true, max: 120 });
     const username = readUsername(req.body);
     const id = transaction(db, () => {
-      const userId = insert(db, 'users', { name, username, role: 'owner', password_hash: hashPassword(newPassword(req.body.password)), created_at: now() });
-      log(db, userId, `Set up the system and added ${name} as Owner`);
+      const userId = insert(db, 'users', { name, username, role: 'owner', team_id: one(db, 'SELECT id FROM teams ORDER BY id LIMIT 1')?.id ?? null, password_hash: hashPassword(newPassword(req.body.password)), created_at: now() });
+      log(db, userId, `Set up the system and added ${name} as ${ROLES.owner}`);
       return userId;
     });
     signIn(req, res, { id, name, username, role: 'owner' });
@@ -126,12 +128,14 @@ export function createApp(db: Db, options: AppOptions = {}) {
     });
   };
   customerRoutes(route);
+  opportunityRoutes(route);
   proformaRoutes(route);
   jobRoutes(route);
   stockRoutes(route);
   purchaseRoutes(route);
   moneyRoutes(route);
   adminRoutes(route);
+  teamRoutes(route);
 
   api.use(() => { throw new HttpError(404, 'Page not found'); });
   api.use((error: any, _req: Request, res: Response, _next: unknown) => {

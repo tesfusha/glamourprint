@@ -35,8 +35,8 @@ export async function send(method: 'POST' | 'PUT' | 'DELETE', path: string, body
   return result;
 }
 
-/** Loads data and keeps it current: after any save, when the window regains focus, and every 45 seconds. */
-export function useApi(path: string | null): { data: Row | null; error: ApiError | null; reload: () => void } {
+/** Loads data and keeps it current: after any save, when the window regains focus, and every 45 seconds unless told otherwise. */
+export function useApi(path: string | null, every = 45_000): { data: Row | null; error: ApiError | null; reload: () => void } {
   const [state, setState] = useState<{ path: string | null; data: Row | null; error: ApiError | null }>({ path: null, data: null, error: null });
   const latest = useRef(0);
   const reload = useCallback(() => {
@@ -50,11 +50,11 @@ export function useApi(path: string | null): { data: Row | null; error: ApiError
   useEffect(() => {
     reload();
     const visible = () => { if (!document.hidden) reload(); };
-    const timer = setInterval(visible, 45_000);
+    const timer = setInterval(visible, every);
     window.addEventListener('data-changed', reload);
     window.addEventListener('focus', visible);
     return () => { latest.current++; clearInterval(timer); window.removeEventListener('data-changed', reload); window.removeEventListener('focus', visible); };
-  }, [reload]);
+  }, [reload, every]);
   // While a filter changes, the previous rows of the same list stay visible instead of flashing empty.
   const sameList = state.path?.split('?')[0] === path?.split('?')[0];
   return { data: sameList ? state.data : null, error: sameList ? state.error : null, reload };

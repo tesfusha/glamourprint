@@ -1,7 +1,7 @@
 import { addDays, can, ROLES, todayInAddis, type Role, type Settings } from '../../shared/domain.ts';
-import { all, getSettings, insert, log, now, one, run, saveSettings, update, type Row } from '../db.ts';
+import { all, getSettings, insert, log, now, one, run, saveSettings, update, type Db, type Row } from '../db.ts';
 import { hashPassword, newPassword } from '../auth.ts';
-import { bad, choice, found, like, num, text, type Route } from '../http.ts';
+import { bad, choice, found, like, num, rowId, text, type Route } from '../http.ts';
 import { hideMoney, JOB_LIST } from './jobs.ts';
 
 const ROLE_KEYS = Object.keys(ROLES) as Role[];
@@ -25,6 +25,19 @@ export function adminRoutes(route: Route) {
       arriving: all(db, `SELECT p.id, p.number, p.expected_on, s.name AS supplier_name, x.status FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id
         WHERE x.status IN ('ordered', 'part') ORDER BY p.expected_on IS NULL, p.expected_on LIMIT 8`),
     };
+    // What this person has to do before somebody else can go on.
+    const todo: Row[] = [];
+    if (can(user.role, 'prices.set')) {
+      todo.push(...all(db, `SELECT 'price' AS kind, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'new' ORDER BY o.needed_on IS NULL, o.needed_on, o.id LIMIT 20`));
+      todo.push(...all(db, `SELECT 'approve_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, c.name || ' · ' || p.number AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id WHERE p.approval = 'waiting' AND p.status IN ('draft', 'sent') ORDER BY p.id LIMIT 20`));
+    }
+    if (can(user.role, 'purchases.approve')) todo.push(...all(db, `SELECT 'approve_purchase' AS kind, '/purchases/' || p.id AS link, s.name AS title, p.number AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'waiting' AND p.cancelled_at IS NULL ORDER BY p.id LIMIT 20`));
+    if (can(user.role, 'opportunities.edit')) {
+      todo.push(...all(db, `SELECT 'quote' AS kind, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'priced' AND o.created_by = ? ORDER BY o.priced_at LIMIT 20`, user.id));
+      todo.push(...all(db, `SELECT 'fix_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, p.approval_note AS detail FROM proformas p WHERE p.approval = 'returned' AND p.status IN ('draft', 'sent') AND p.created_by = ? ORDER BY p.id LIMIT 20`, user.id));
+    }
+    if (can(user.role, 'purchases.edit')) todo.push(...all(db, `SELECT 'fix_purchase' AS kind, '/purchases/' || p.id AS link, s.name || ', ' || p.number AS title, p.approval_note AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'rejected' AND p.cancelled_at IS NULL AND p.created_by = ? ORDER BY p.id LIMIT 20`, user.id));
+    result.todo = todo;
     if (can(user.role, 'proformas.view')) {
       result.waiting = all(db, `SELECT p.id, p.number, p.subject, p.valid_until, p.total, p.status, c.name AS customer_name, c.phone AS customer_phone FROM proformas p JOIN customers c ON c.id = p.customer_id
         WHERE p.status = 'sent' ORDER BY p.valid_until LIMIT 8`);
@@ -69,6 +82,10 @@ export function adminRoutes(route: Route) {
       rows.push(...all(db, `SELECT 'Proforma' AS kind, '/proformas/' || p.id AS link, p.number || ' · ' || p.subject AS title, c.name AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id
         WHERE p.number LIKE ? ESCAPE '\\' OR p.subject LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' ORDER BY p.id DESC LIMIT 6`, like(q), like(q), like(q)));
     }
+    if (can(user.role, 'opportunities.view')) {
+      rows.push(...all(db, `SELECT 'Opportunity' AS kind, '/opportunities/' || o.id AS link, o.number || ' · ' || o.title AS title, c.name AS detail FROM opportunities o JOIN customers c ON c.id = o.customer_id
+        WHERE o.number LIKE ? ESCAPE '\\' OR o.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' ORDER BY o.id DESC LIMIT 6`, like(q), like(q), like(q)));
+    }
     rows.push(...all(db, `SELECT 'Material' AS kind, '/stock/' || id AS link, name AS title, location AS detail FROM materials WHERE active = 1 AND name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 6`, like(q)));
     if (can(user.role, 'purchases.view')) {
       rows.push(...all(db, `SELECT 'Supplier' AS kind, '/suppliers/' || id AS link, name AS title, phone AS detail FROM suppliers
@@ -104,14 +121,16 @@ export function adminRoutes(route: Route) {
   });
 
   // ---------------------------------------------------------------- Staff
-  route('get', '/people', 'jobs.view', ({ db }) => ({ rows: all(db, 'SELECT id, name, role FROM users WHERE active = 1 ORDER BY name') }));
-  route('get', '/staff', 'admin', ({ db }) => ({ rows: all(db, 'SELECT id, name, username, role, phone, active, created_at FROM users ORDER BY active DESC, name') }));
+  const readTeam = (db: Db, body: Row) => (body.team_id == null ? null : (found(one(db, 'SELECT id FROM teams WHERE id = ?', rowId(body, 'team_id', 'team')), 'This team').id as number));
+  route('get', '/staff', 'admin', ({ db }) => ({
+    rows: all(db, 'SELECT u.id, u.name, u.username, u.role, u.phone, u.active, u.team_id, t.name AS team, u.created_at FROM users u LEFT JOIN teams t ON t.id = u.team_id ORDER BY u.active DESC, u.name'), teams: all(db, 'SELECT id, name FROM teams ORDER BY id'),
+  }));
   route('post', '/staff', 'admin', ({ db, user, body }) => {
     const username = readUsername(body);
     if (one(db, 'SELECT 1 FROM users WHERE username = ?', username)) bad('The username {username} is taken', { username });
     const name = text(body, 'name', 'Name', { required: true, max: 120 });
     const role = choice(body, 'role', 'role', ROLE_KEYS);
-    const id = insert(db, 'users', { name, username, role, phone: text(body, 'phone', 'Phone', { max: 40 }), password_hash: hashPassword(newPassword(body.password)), created_at: now() });
+    const id = insert(db, 'users', { name, username, role, team_id: readTeam(db, body), phone: text(body, 'phone', 'Phone', { max: 40 }), password_hash: hashPassword(newPassword(body.password)), created_at: now() });
     log(db, user.id, `Added ${name} as ${ROLES[role]}`, '/settings/staff');
     return { id };
   });
@@ -120,9 +139,9 @@ export function adminRoutes(route: Route) {
     const role = choice(body, 'role', 'role', ROLE_KEYS);
     const active = body.active === false ? 0 : 1;
     const otherOwners = one(db, "SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1 AND id <> ?", id)!.n;
-    if (before.role === 'owner' && !otherOwners && (role !== 'owner' || !active)) bad('Keep at least one active owner account');
+    if (before.role === 'owner' && !otherOwners && (role !== 'owner' || !active)) bad('Keep at least one active admin account');
     const name = text(body, 'name', 'Name', { required: true, max: 120 });
-    update(db, 'users', id, { name, role, active, phone: text(body, 'phone', 'Phone', { max: 40 }) });
+    update(db, 'users', id, { name, role, active, phone: text(body, 'phone', 'Phone', { max: 40 }), ...(body.team_id === undefined ? {} : { team_id: readTeam(db, body) }) });
     if (body.password) update(db, 'users', id, { password_hash: hashPassword(newPassword(body.password)) });
     // A new password or a closed account signs that person out everywhere.
     if ((body.password && id !== user.id) || !active) run(db, 'DELETE FROM sessions WHERE user_id = ?', id);

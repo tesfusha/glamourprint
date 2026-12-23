@@ -1,6 +1,6 @@
 // Sample data for trying the system. Every company, person, phone number and price here is invented.
 import { addDays, todayInAddis, type Role } from '../shared/domain.ts';
-import { getSettings, insert, now, one, run, saveSettings, transaction, type Db, type Row } from './db.ts';
+import { all, getSettings, insert, now, one, run, saveSettings, transaction, type Db, type Row } from './db.ts';
 import { hashPassword } from './auth.ts';
 import type { Ctx, User } from './http.ts';
 import { customerRoutes } from './api/customers.ts';
@@ -8,7 +8,9 @@ import { proformaRoutes } from './api/proformas.ts';
 import { jobRoutes } from './api/jobs.ts';
 import { stockRoutes } from './api/stock.ts';
 import { moneyRoutes } from './api/money.ts';
+import { opportunityRoutes } from './api/opportunities.ts';
 import { purchaseRoutes } from './api/purchases.ts';
+import { teamRoutes } from './api/team.ts';
 import { randomBytes } from 'node:crypto';
 
 const birr = (value: number) => Math.round(value * 100);
@@ -17,19 +19,25 @@ export function seedDemo(db: Db) {
   // Run the real route handlers, so sample records follow the same rules as real ones.
   const handlers = new Map<string, (c: Ctx) => unknown>();
   const register = (method: string, path: string, _permission: string, handler: (c: Ctx) => unknown) => { handlers.set(`${method} ${path}`, handler); };
-  for (const add of [customerRoutes, proformaRoutes, jobRoutes, stockRoutes, purchaseRoutes, moneyRoutes]) add(register);
+  for (const add of [customerRoutes, opportunityRoutes, proformaRoutes, jobRoutes, stockRoutes, purchaseRoutes, moneyRoutes, teamRoutes]) add(register);
 
   transaction(db, () => {
     const staff = (name: string, username: string, role: Role): User => ({
-      id: insert(db, 'users', { name, username, role, password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
+      id: insert(db, 'users', { name, username, role, team_id: { owner: 1, manager: 2, sales: 2, production: 3, finance: 4 }[role], password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
     });
     const owner = staff('Hana', 'hana', 'owner');
     const desk = staff('Meron', 'meron', 'sales');
     const designer = staff('Dawit', 'dawit', 'production');
     const printer = staff('Yared', 'yared', 'production');
     const finance = staff('Selam', 'selam', 'finance');
+    const manager = staff('Abel', 'abel', 'manager');
     const post = (path: string, user: User, body: Row, id = 0) => handlers.get(`post ${path}`)!({ db, user, body, id, query: {} }) as { id: number };
     const today = todayInAddis();
+    /** Special prices in the sample were agreed by the sales manager, as the rules ask. */
+    const agree = (id: number) => {
+      const row = one(db, 'SELECT approval, updated_at FROM proformas WHERE id = ?', id)!;
+      if (row.approval === 'waiting') post('/proformas/:id/approve', manager, { approved: true, updated_at: row.updated_at }, id);
+    };
     const at = (day: string, hour = 7) => `${day}T0${hour}:15:00.000Z`;
 
     saveSettings(db, {
@@ -93,6 +101,7 @@ export function seedDemo(db: Db) {
       if (sample.proforma === false) id = post('/jobs', desk, { ...base, ...details, title: sample.title }).id;
       else {
         const quote = post('/proformas', desk, { ...base, subject: sample.title, issue_date: addDays(opened, -2), valid_until: addDays(opened, 5), delivery_time: '5 working days', terms: getSettings(db).terms }).id;
+        agree(quote);
         id = post('/proformas/:id/accept', desk, details, quote).id;
         run(db, 'UPDATE proformas SET created_at = ?, decided_at = ? WHERE id = ?', at(addDays(opened, -2)), at(opened), quote);
       }
@@ -139,18 +148,19 @@ export function seedDemo(db: Db) {
       job({ customer: who, title, items, opened: ago, due: -ago + 7, done: ago - 6, stage: 'delivered', paid: 1, uses, who: printer, method: index % 3 === 0 ? 'Telebirr' : index % 3 === 1 ? 'Bank transfer' : 'Cash' }));
 
     // Work happening now.
-    job({ customer: homes, title: 'Launch day banners', items: [line('Banner', 4, 'Launch banner with eyelets', [3, 1.5]), line('Roll-up banner', 2, 'Roll-up banner 85×200 cm')], opened: 9, due: -1, stage: 'printing', who: printer, urgent: true, note: 'Eyelets every 50 cm. Match the blue to the client’s printed sample.' });
+    const banners = job({ customer: homes, title: 'Launch day banners', items: [line('Banner', 4, 'Launch banner with eyelets', [3, 1.5]), line('Roll-up banner', 2, 'Roll-up banner 85×200 cm')], opened: 9, due: -1, stage: 'printing', who: printer, urgent: true, note: 'Eyelets every 50 cm. Match the blue to the client’s printed sample.' });
     job({ customer: school, title: 'Graduation certificates', items: [line('Posters', 120, 'Certificate, 300 g card, A4', null, 55)], opened: 6, due: 0, stage: 'finishing', who: printer, uses: [[card, 34]] });
-    job({ customer: coffee, title: 'New logo and packaging design', items: [line('Logo design', 1), line('Packaging', 200, 'Coffee box, 250 g')], opened: 5, due: 4, stage: 'approval', who: designer, discount: 1000, note: 'Client wants two colour options.' });
+    const logo = job({ customer: coffee, title: 'New logo and packaging design', items: [line('Logo design', 1), line('Packaging', 200, 'Coffee box, 250 g')], opened: 5, due: 4, stage: 'approval', who: designer, discount: 1000, note: 'Client wants two colour options.' });
     job({ customer: restaurant, title: 'Holiday menu', items: [line('Brochure design', 1, 'Menu design, 4 pages'), line('Posters', 25, 'Laminated menus, A3')], opened: 2, due: 5, stage: 'design', who: designer });
     job({ customer: bereket, title: 'Business cards', items: [line('Business cards', 300, 'Business cards, matte lamination')], opened: 3, due: 1, stage: 'ready', who: printer, proforma: false, method: 'Cash', uses: [[card, 12], [film, 6]] });
-    job({ customer: clinic, title: 'Window stickers', items: [line('Sticker', 3, 'Frosted window sticker', [1.8, 0.9])], opened: 1, due: 6, stage: 'design', who: designer, paid: 0 });
+    const stickers = job({ customer: clinic, title: 'Window stickers', items: [line('Sticker', 3, 'Frosted window sticker', [1.8, 0.9])], opened: 1, due: 6, stage: 'design', paid: 0 });
     job({ customer: boutique, title: 'Sale posters', items: [line('Posters', 15, 'A2 poster, gloss')], opened: 16, due: -9, done: 9, stage: 'delivered', paid: 0.4, who: printer, uses: [[gloss, 18]] });
 
     // Offers still waiting for an answer.
     const quote = (who: number, subject: string, items: Row[], ago: number, status: 'draft' | 'sent' | 'declined', reason = '') => {
       const day = addDays(today, -ago);
       const id = post('/proformas', desk, { customer_id: who, subject, items, discount: 0, vat_rate: 15, issue_date: day, valid_until: addDays(day, 7), delivery_time: '5 working days', terms: getSettings(db).terms }).id;
+      if (status !== 'draft') agree(id);
       if (status !== 'draft') post('/proformas/:id/status', desk, { status, reason }, id);
       run(db, 'UPDATE proformas SET created_at = ? WHERE id = ?', at(day), id);
     };
@@ -170,11 +180,11 @@ export function seedDemo(db: Db) {
     const purchase = (order: Order) => {
       const day = addDays(today, -order.ago);
       const items = order.lines.map(([what, qty, price]) => ({ ...(typeof what === 'number' ? { material_id: what } : { description: what, unit: 'pcs' }), qty, unit_price: birr(price) }));
-      const { id } = post('/purchases', finance, {
+      const { id } = post('/purchases', owner, {
         supplier_id: order.from, ordered_on: day, expected_on: order.due == null ? null : addDays(today, order.due), invoice_no: order.invoice ?? '', notes: order.note ?? '', vat_rate: 15, items,
         received: order.received, payment: order.paid ? { method: order.paid, reference: order.paid === 'Cash' ? '' : `SAMPLE-${slip++}` } : null,
       });
-      run(db, 'UPDATE purchases SET created_at = ? WHERE id = ?', at(day), id);
+      run(db, 'UPDATE purchases SET created_at = ?, created_by = ? WHERE id = ?', at(day), finance.id, id);
       run(db, 'UPDATE stock_moves SET created_at = ? WHERE purchase_id = ?', at(day, 8), id);
       return id;
     };
@@ -204,6 +214,61 @@ export function seedDemo(db: Db) {
         post('/expenses', finance, { category, description, amount: birr(value), method: 'Bank transfer', spent_on: addDays(today, -(month * 30 + back)) });
       }
     }
+    // Resource prices move over the year.
+    const reprice = (id: number, price: number, note: string, ago: number) => {
+      post('/materials/prices', owner, { prices: [{ id, price: birr(price) }], note });
+      run(db, 'UPDATE material_prices SET created_at = ? WHERE id = (SELECT MAX(id) FROM material_prices)', at(addDays(today, -ago)));
+      run(db, 'UPDATE materials SET priced_at = ? WHERE id = ?', at(addDays(today, -ago)), id);
+    };
+    reprice(card, 32.5, 'New price list from Paper House', 95);
+    reprice(gloss, 14.5, 'New price list from Paper House', 95);
+    reprice(flex, 152, 'Dollar rate changed', 40);
+    reprice(mug, 168, 'New shipment', 12);
+
+    // Requests from customers, before they have a price.
+    const wanted = ({ unit_price: _price, ...item }: Row) => item;
+    const lead = (title: string, details: string, items: Row[], extra: Row, ago: number) => {
+      const { id } = post('/opportunities', desk, { title, details, items: items.map(wanted), ...extra });
+      run(db, 'UPDATE opportunities SET created_at = ? WHERE id = ?', at(addDays(today, -ago)), id);
+      return id;
+    };
+    const setPrice = (id: number, prices: [number, [number, number][], number][], price_note = '', discount = 0) => {
+      const lines = all(db, 'SELECT id FROM opportunity_items WHERE opportunity_id = ? ORDER BY position', id);
+      const { updated_at } = one(db, 'SELECT updated_at FROM opportunities WHERE id = ?', id)!;
+      post('/opportunities/:id/price', manager, {
+        updated_at, discount: birr(discount), vat_rate: 15, price_note,
+        items: lines.map((row, index) => ({ id: row.id, unit_price: birr(prices[index][0]), costing: { materials: prices[index][1].map(([material_id, qty]) => ({ material_id, qty })), other: birr(prices[index][2]) } })),
+      }, id);
+    };
+    const lost = lead('Wedding invitation cards', 'Gold foil on thick card, 150 sets with envelopes.', [line('Packaging', 150, 'Invitation card with envelope')], { customer_id: bereket, source: 'Walk-in' }, 30);
+    setPrice(lost, [[95, [[card, 40]], 2500]]);
+    post('/opportunities/:id/lost', desk, { reason: 'Chose digital invitations' }, lost);
+    const quoted = lead('Trade fair stand 2019 E.C.', 'Back wall and two roll-ups. They bring their own frame.', [line('Banner', 1, 'Back wall print', [5, 2.5]), line('Roll-up banner', 2, 'Roll-up banner 85×200 cm')], { customer_id: homes, source: 'Phone', needed_on: addDays(today, 18) }, 4);
+    setPrice(quoted, [[400, [[flex, 14]], 600], [4100, [[stand, 2], [flex, 4]], 200]], '', 500);
+    const { id: standQuote } = post('/opportunities/:id/proforma', desk, {}, quoted);
+    post('/proformas/:id/status', desk, { status: 'sent' }, standQuote);
+
+    // What happened in the last hours is what people find in their notifications.
+    run(db, 'DELETE FROM notifications');
+    const mugs = lead('Mugs for the harvest festival', 'Two designs, 60 of each. The logo files are on Telegram. They compare us with one other shop.', [line('Promotional items', 120, 'Printed mug, full colour')], { customer_id: coffee, source: 'Telegram', needed_on: addDays(today, 12) }, 1);
+    setPrice(mugs, [[310, [[mug, 124]], 3500]], 'I added four mugs for test prints. Do not go below 300.');
+    post('/comments', desk, { topic: 'opportunity', id: mugs, note: 'The customer asked if delivery to the farm is included. @Abel can we add it for free?' });
+    post('/comments', designer, { topic: 'job', id: logo, note: '@Meron the client has not answered about the second colour option. Can you call them?' });
+    post('/jobs/:id/assign', desk, { assigned_to: designer.id }, stickers);
+    post('/payments', desk, { job_id: banners, amount: birr(2000), method: 'Telebirr', reference: `SAMPLE-${slip++}`, paid_on: today });
+    lead('Pharmacy shop sign and labels', 'New branch opens next month. Sign over the door, and labels for medicine bags. Send someone to measure the door.', [line('Banner', 1, 'Shop sign, lit from behind', [3.2, 0.9]), line('Sticker', 1, 'Medicine bag labels', [1.2, 10])],
+      { new_customer: { name: 'Adey Pharmacy (sample)', contact_person: 'Betelhem Worku', phone: '0900 00 00 19', address: 'Megenagna, Addis Ababa', source: 'Referral' }, source: 'Referral', needed_on: addDays(today, 9) }, 0);
+    lead('School year calendars', 'A3 wall calendar with 13 pages for each class.', [line('Brochures', 80, 'Wall calendar A3, 13 pages')], { customer_id: school, source: 'Phone', needed_on: addDays(today, 21) }, 0);
+    post('/proformas', desk, {
+      customer_id: boutique, subject: 'Loyalty cards', items: [line('Business cards', 2000, 'Loyalty card, two sides', null, 4.8)], discount: birr(300), vat_rate: 15, issue_date: today, valid_until: addDays(today, 7), delivery_time: '4 working days', terms: getSettings(db).terms,
+    });
+    const waiting = post('/purchases', finance, { supplier_id: paperHouse, ordered_on: today, expected_on: addDays(today, 3), invoice_no: '', notes: '', vat_rate: 15, items: [{ material_id: office, qty: 20, unit_price: birr(640) }, { material_id: gloss, qty: 1500, unit_price: birr(15) }] }).id;
+    post('/comments', finance, { topic: 'purchase', id: waiting, note: '@Hana the paper price goes up next week, so I ordered for two months.' });
+    // Spread them over the last hours, newest last, and leave the newest unread.
+    const heard = all(db, 'SELECT id FROM notifications ORDER BY id DESC');
+    heard.forEach((row, index) => run(db, 'UPDATE notifications SET created_at = ?, read_at = ? WHERE id = ?', new Date(Date.now() - (6 + index * 9) * 60_000).toISOString(), index > heard.length * 0.7 ? now() : null, row.id));
+    for (const table of ['comments', 'job_events']) run(db, `UPDATE ${table} SET created_at = ? WHERE created_at > ?`, new Date(Date.now() - 50 * 60_000).toISOString(), new Date(Date.now() - 60_000).toISOString());
+
     run(db, 'DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 25)');
   });
 }

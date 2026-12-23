@@ -3,8 +3,9 @@ import { Download, FileText, Pencil, Plus, Upload } from 'lucide-react';
 import { CONTACT_KINDS, formatDate, money, SOURCES, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, toast, useApi, useDebounced, type Row } from '../lib.tsx';
-import { ActionButton, Button, Choice, DateField, Empty, Field, FormDialog, Loading, Page, Panel, Picked, Picker, ProformaTag, SearchBox, Select, StageTag, Tabs } from '../ui.tsx';
+import { ActionButton, Button, Choice, DateField, Empty, Field, FormDialog, Loading, OpportunityTag, Page, Panel, Picked, Picker, ProformaTag, SearchBox, Select, StageTag, Tabs } from '../ui.tsx';
 import { ImportDialog } from './Import.tsx';
+import { NotesPanel } from './Notes.tsx';
 
 const BLANK = { name: '', contact_person: '', phone: '', alt_phone: '', email: '', tin: '', address: '', source: '', notes: '' };
 
@@ -40,16 +41,51 @@ export function CustomerDialog({ customer, name = '', onClose, onSaved }: { cust
   );
 }
 
-type Chosen = { id: number; name: string; phone?: string };
-/** Type a name or phone, pick a customer, or add a new one without leaving the form. */
-export function CustomerPicker({ value, onChange, ...field }: { value: Chosen | null; onChange: (customer: Chosen | null) => void }) {
-  const [adding, setAdding] = useState<string | null>(null);
-  if (value) return <Picked name={value.name} detail={value.phone} onChange={() => onChange(null)} />;
-  return <>
-    <Picker {...field} path="/customers" required problem={t('Choose a customer from the list')} placeholder={t('Name or phone')} sub={(row) => [row.contact_person, row.phone].filter(Boolean).join(' · ')}
-      onPick={(row) => onChange({ id: row.id, name: row.name, phone: row.phone })} extras={[{ label: (q) => t('Add “{name}” as a new customer', { name: q }), run: setAdding }]} />
-    {adding !== null && <CustomerDialog name={/^[\d+\s()-]+$/.test(adding) ? '' : adding} onClose={() => setAdding(null)} onSaved={(id, form) => onChange({ id, name: form.name, phone: form.phone })} />}
-  </>;
+type NewCustomer = typeof BLANK;
+export interface Chosen { id: number; name: string; phone?: string; fresh?: NewCustomer }
+/** The customer on an opportunity, proforma or job. Type a name: a saved customer is picked, any other name opens the details of a new one,
+ *  which is saved together with the form. `body` goes into the request; `refused` answers a phone number that is already in use. */
+export function useCustomer() {
+  const [customer, setCustomer] = useState<Chosen | null>(null);
+  const [taken, setTaken] = useState<{ id: number; name: string } | null>(null);
+  const change = (next: Chosen | null) => { setTaken(null); setCustomer(next); };
+  const start = (typed: string) => { const phone = /^[\d+\s()-]+$/.test(typed); change({ id: 0, name: '', fresh: { ...BLANK, name: phone ? '' : typed, phone: phone ? typed : '' } }); };
+  async function left(typed: string) {
+    const rows: Row[] = await get(`/customers${params({ q: typed })}`).then((data) => data.rows, () => []);
+    const same = rows.filter((row) => row.name.toLowerCase() === typed.toLowerCase());
+    if (same.length === 1) change({ id: same[0].id, name: same[0].name, phone: same[0].phone });
+    else start(typed);
+  }
+  return {
+    customer, setCustomer: change,
+    body: () => (customer?.fresh ? { new_customer: { ...customer.fresh, allow_duplicate: Boolean(taken) } } : { customer_id: customer?.id }),
+    refused: (problem: unknown) => {
+      if (!(problem instanceof ApiError) || problem.data.code !== 'duplicate') return false;
+      setTaken({ id: problem.data.id, name: problem.data.name });
+      return true;
+    },
+    field: customer?.fresh ? <NewCustomerFields value={customer.fresh} taken={taken} onChange={(fresh) => change({ id: 0, name: '', fresh })} onPick={change} />
+      : customer ? <Field label={t('Customer')} className="full"><Picked name={customer.name} detail={customer.phone} onChange={() => change(null)} /></Field>
+      : <Field label={t('Customer')} className="full" hint={t('Type a new name to add a new customer')}><Picker path="/customers" required problem={t('Choose a customer, or type a new name')} placeholder={t('Name or phone')} sub={(row) => [row.contact_person, row.phone].filter(Boolean).join(' · ')}
+        onPick={(row) => change({ id: row.id, name: row.name, phone: row.phone })} onLeave={left} extras={[{ label: (q) => t('Add “{name}” as a new customer', { name: q }), run: start }]} /></Field>,
+  };
+}
+function NewCustomerFields({ value, taken, onChange, onPick }: { value: NewCustomer; taken: { id: number; name: string } | null; onChange: (value: NewCustomer) => void; onPick: (customer: Chosen | null) => void }) {
+  const field = (key: keyof NewCustomer) => ({ value: value[key], onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange({ ...value, [key]: event.target.value }) });
+  return (
+    <section className="new-customer full" aria-label={t('New customer')}>
+      <header><div><h3>{t('New customer')}</h3><span className="hint">{t('Saved in Customers together with this form')}</span></div><Button kind="quiet" onClick={() => onPick(null)}>{t('Choose a saved customer')}</Button></header>
+      {taken && <div className="notice" role="alert"><p>{t('{name} already uses this phone number', { name: taken.name })}. {t('Save again to add a second customer with the same number.')}</p><div className="actions"><Button onClick={() => onPick({ id: taken.id, name: taken.name, phone: value.phone })}>{t('Use {name}', { name: taken.name })}</Button></div></div>}
+      <div className="fields">
+        <Field label={t('Company or customer name')}><input required autoFocus={!value.name} {...field('name')} /></Field>
+        <Field label={t('Phone')}><input type="tel" autoFocus={Boolean(value.name)} {...field('phone')} /></Field>
+        <Field label={t('Contact person')}><input {...field('contact_person')} /></Field>
+        <Field label={t('TIN')} hint={t('Printed on the proforma')}><input inputMode="numeric" {...field('tin')} /></Field>
+        <Field label={t('Address')}><input {...field('address')} /></Field>
+        <Field label={t('Email')}><input type="email" {...field('email')} /></Field>
+      </div>
+    </section>
+  );
 }
 
 export function CustomersPage() {
@@ -93,7 +129,7 @@ export function CustomerPage({ id }: { id: number }) {
   const [dialog, setDialog] = useState<'edit' | 'contact' | null>(null);
   const back = <Link to="/customers">{t('Customers')}</Link>;
   if (!data) return <Page title={t('Customer')} back={back}><Loading error={error} /></Page>;
-  const { customer, contacts, proformas, jobs, payments } = data;
+  const { customer, contacts, opportunities, proformas, jobs, payments } = data;
   const balance = jobs.reduce((sum: number, job: Row) => sum + job.balance, 0);
   const active = jobs.filter((job: Row) => !job.cancelled_at);
   const edit = may('customers.edit');
@@ -108,10 +144,13 @@ export function CustomerPage({ id }: { id: number }) {
         <div className="stack">
           <Panel title={t('Jobs')}>{jobs.length ? <table className="table stackable"><thead><tr><th>{t('Job')}</th><th>{t('Stage')}</th><th className="num">{t('Total')}</th><th className="num">{t('Balance due')}</th></tr></thead><tbody>
             {jobs.map((job: Row) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link><span className="sub">{job.number}</span></td><td><StageTag job={job} /></td><td className="num hide-small">{money(job.total)}</td><td className="num">{job.balance ? money(job.balance) : '—'}</td></tr>)}</tbody></table> : <Empty>{t('No jobs yet')}</Empty>}</Panel>
+          {opportunities.length > 0 && <Panel title={t('Opportunities')}><table className="table stackable"><thead><tr><th>{t('Opportunity')}</th><th>{t('Status')}</th></tr></thead><tbody>
+            {opportunities.map((row: Row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link><span className="sub">{row.number}</span></td><td><OpportunityTag status={row.status} /></td></tr>)}</tbody></table></Panel>}
           <Panel title={t('Proformas')}>{proformas.length ? <table className="table stackable"><thead><tr><th>{t('Proforma')}</th><th>{t('Status')}</th><th className="num">{t('Total')}</th></tr></thead><tbody>
             {proformas.map((row: Row) => <tr key={row.id}><td><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.number} · {formatDate(row.issue_date, lang())}</span></td><td><ProformaTag proforma={row} /></td><td className="num">{money(row.total)}</td></tr>)}</tbody></table> : <Empty>{t('No proformas yet')}</Empty>}</Panel>
           <Panel title={t('Payments')}>{payments.length ? <table className="table stackable"><thead><tr><th>{t('Receipt')}</th><th>{t('Date')}</th><th>{t('Method')}</th><th className="num">{t('Amount')}</th></tr></thead><tbody>
             {payments.map((row: Row) => <tr key={row.id}><td><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{row.job_number}</span></td><td>{formatDate(row.paid_on, lang())}</td><td>{t(row.method)}</td><td className="num">{money(row.amount)}</td></tr>)}</tbody></table> : <Empty>{t('No payments yet')}</Empty>}</Panel>
+          <NotesPanel topic="customer" id={id} />
         </div>
         <div className="stack">
           <Panel><div className="panel-body sum">
@@ -120,7 +159,7 @@ export function CustomerPage({ id }: { id: number }) {
             <div className="grand"><span>{t('Balance due')}</span><span className="num">{money(balance)}</span></div></div></Panel>
           <Panel title={t('Details')}><dl className="facts panel-body">
             {([['Contact person', customer.contact_person], ['Phone', customer.phone && <a href={`tel:${customer.phone}`}>{customer.phone}</a>], ['Other phone', customer.alt_phone && <a href={`tel:${customer.alt_phone}`}>{customer.alt_phone}</a>], ['Email', customer.email && <a href={`mailto:${customer.email}`}>{customer.email}</a>], ['TIN', customer.tin], ['Address', customer.address], ['Source', customer.source && t(customer.source)], ['Notes', customer.notes && <span className="prose">{customer.notes}</span>]] as [string, React.ReactNode][]).filter(([, value]) => value).map(([label, value]) => <div key={label} style={{ display: 'contents' }}><dt>{t(label)}</dt><dd>{value}</dd></div>)}</dl></Panel>
-          <Panel title={t('Calls and notes')} side={edit && <Button kind="quiet" icon={Plus} onClick={() => setDialog('contact')}>{t('Add')}</Button>}>{contacts.length ? <ul className="timeline">{contacts.map((row: Row) => <li key={row.id}><p className="prose">{row.note}</p><p className="small muted">{t(row.kind)} · {formatDate(row.created_at, lang())} · {row.user_name}</p>
+          <Panel title={t('Calls and visits')} side={edit && <Button kind="quiet" icon={Plus} onClick={() => setDialog('contact')}>{t('Add')}</Button>}>{contacts.length ? <ul className="timeline">{contacts.map((row: Row) => <li key={row.id}><p className="prose">{row.note}</p><p className="small muted">{t(row.kind)} · {formatDate(row.created_at, lang())} · {row.user_name}</p>
             {row.follow_up_on && <p className="small">{row.done_at ? t('Followed up') : <>{t('Contact again on {date}', { date: formatDate(row.follow_up_on, lang()) })} {edit && <ActionButton kind="quiet" run={() => send('POST', `/contacts/${row.id}/done`)}>{t('Done')}</ActionButton>}</>}</p>}</li>)}</ul> : <Empty>{t('Record calls, messages and complaints here')}</Empty>}</Panel>
         </div>
       </div>

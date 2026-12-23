@@ -19,6 +19,10 @@ function JobRows({ rows }: { rows: Row[] }) {
   );
 }
 
+// What the person has to do, and the word on the button-like tag beside it.
+const TODO: Record<string, string> = {
+  price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved',
+};
 export function Today() {
   const { data, error } = useApi('/today');
   const { user } = session();
@@ -40,6 +44,8 @@ export function Today() {
           return <Link key={stage} to="/jobs" style={{ '--patch': `var(--${stage})` } as React.CSSProperties}><strong>{jobs}</strong>{t(STAGE_LABEL[stage])}{late > 0 && <span className="late"> · {t('{n} late', { n: late })}</span>}</Link>;
         })}
       </nav>
+      {data.todo.length > 0 && <Panel title={t('Waiting for you')} className="todo"><ul className="rows">{data.todo.map((row: Row) => <li key={row.kind + row.link}><div><Link to={row.link}>{row.title}</Link><span className="sub">{row.detail}</span></div>
+        <div className="side"><span className="tag tag-low">{t(TODO[row.kind])}</span>{row.day && <span className="sub"><Due day={row.day} /></span>}</div></li>)}</ul></Panel>}
       {may('money.view') && (
         <dl className="figures">
           <div><dt>{t('Received today')}</dt><dd>{money(data.collected_today)}</dd></div>

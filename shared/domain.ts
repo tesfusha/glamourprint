@@ -1,35 +1,41 @@
 // Business rules shared by the server and the browser.
 // All money is stored as whole santim (1 birr = 100) so totals never drift.
 
-export type Role = 'owner' | 'sales' | 'production' | 'finance';
+export type Role = 'owner' | 'manager' | 'sales' | 'production' | 'finance';
 export const ROLES: Record<Role, string> = {
-  owner: 'Owner',
-  sales: 'Front desk',
+  owner: 'Admin',
+  manager: 'Sales manager',
+  sales: 'Sales & front desk',
   production: 'Design & production',
   finance: 'Finance',
 };
 
 const PERMISSIONS = {
-  'customers.view': ['owner', 'sales', 'finance'],
-  'customers.edit': ['owner', 'sales'],
-  'proformas.view': ['owner', 'sales', 'finance'],
-  'proformas.edit': ['owner', 'sales'],
-  'jobs.view': ['owner', 'sales', 'production', 'finance'],
-  'jobs.edit': ['owner', 'sales'],
-  'jobs.move': ['owner', 'sales', 'production'],
-  'stock.view': ['owner', 'sales', 'production', 'finance'],
-  'stock.use': ['owner', 'sales', 'production'],
-  'stock.receive': ['owner', 'sales', 'production', 'finance'],
-  // Corrections and material details can hide losses, so they stay with owner and finance.
+  'customers.view': ['owner', 'manager', 'sales', 'finance'],
+  'customers.edit': ['owner', 'manager', 'sales'],
+  'opportunities.view': ['owner', 'manager', 'sales'],
+  'opportunities.edit': ['owner', 'manager', 'sales'],
+  'proformas.view': ['owner', 'manager', 'sales', 'finance'],
+  'proformas.edit': ['owner', 'manager', 'sales'],
+  // Sets the price of an opportunity, and approves a proforma that differs from the price list.
+  'prices.set': ['owner', 'manager'],
+  'jobs.view': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'jobs.edit': ['owner', 'manager', 'sales'],
+  'jobs.move': ['owner', 'manager', 'sales', 'production'],
+  'stock.view': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'stock.use': ['owner', 'manager', 'sales', 'production'],
+  'stock.receive': ['owner', 'manager', 'sales', 'production', 'finance'],
+  // Corrections and material details can hide losses, so they stay with admin and finance.
   'stock.manage': ['owner', 'finance'],
   // Everyone sees what is on its way; prices need `costs`, and goods arriving need `stock.receive`.
-  'purchases.view': ['owner', 'sales', 'production', 'finance'],
-  'purchases.edit': ['owner', 'finance'],
-  'money.view': ['owner', 'sales', 'finance'],
-  'payments.record': ['owner', 'sales', 'finance'],
+  'purchases.view': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'purchases.edit': ['owner', 'manager', 'finance'],
+  'purchases.approve': ['owner'],
+  'money.view': ['owner', 'manager', 'sales', 'finance'],
+  'payments.record': ['owner', 'manager', 'sales', 'finance'],
   'payments.void': ['owner', 'finance'],
   expenses: ['owner', 'finance'],
-  costs: ['owner', 'finance'],
+  costs: ['owner', 'manager', 'finance'],
   reports: ['owner', 'finance'],
   admin: ['owner'],
 } as const satisfies Record<string, readonly Role[]>;
@@ -63,8 +69,19 @@ export const PROFORMA_LABEL: Record<ProformaStatus | 'expired', string> = {
 export const shownStatus = (p: { status: ProformaStatus; valid_until: string }, today = todayInAddis()) =>
   p.status === 'sent' && p.valid_until < today ? 'expired' : p.status;
 
+/** Prices that differ from the price list wait for someone who may set prices. `needed` means nobody was asked yet. */
+export type Approval = 'ok' | 'needed' | 'waiting' | 'returned';
+export const APPROVAL_LABEL: Record<Exclude<Approval, 'ok'>, string> = {
+  needed: 'Price not approved', waiting: 'Waiting for approval', returned: 'Sent back',
+};
+
+export const OPPORTUNITY_LABEL = {
+  new: 'Waiting for price', priced: 'Price ready', quoted: 'Proforma made', lost: 'Lost',
+} as const;
+export type OpportunityStatus = keyof typeof OPPORTUNITY_LABEL;
+
 export const PURCHASE_LABEL = {
-  ordered: 'Ordered', part: 'Partly received', received: 'Received', cancelled: 'Cancelled',
+  waiting: 'Waiting for approval', rejected: 'Not approved', ordered: 'Ordered', part: 'Partly received', received: 'Received', cancelled: 'Cancelled',
 } as const;
 export type PurchaseStatus = keyof typeof PURCHASE_LABEL;
 
@@ -81,6 +98,76 @@ export const MOVE_LABEL = {
   in: 'Received', use: 'Used', waste: 'Wasted', return: 'Returned', adjust: 'Count correction',
 } as const;
 export type MoveType = keyof typeof MOVE_LABEL;
+
+// ---------------------------------------------------------------- teams and notifications
+/** What a team can follow. Each notification belongs to one section. */
+export const SECTIONS = { sales: 'Sales', jobs: 'Jobs', stock: 'Stock', purchases: 'Purchases', money: 'Finance' } as const;
+export type Section = keyof typeof SECTIONS;
+
+/** Section, who may read it, and its text. Texts never carry a price unless everyone who may read it may see prices. */
+export const NOTICES = {
+  mention: ['jobs', 'jobs.view', 'You were mentioned on {title}'],
+  comment: ['jobs', 'jobs.view', 'New note on {title}'],
+  customer_new: ['sales', 'customers.view', 'New customer: {title}'],
+  customer_changed: ['sales', 'customers.view', 'Customer details changed: {title}'],
+  opportunity_new: ['sales', 'opportunities.view', 'New opportunity needs a price: {title}'],
+  opportunity_changed: ['sales', 'opportunities.view', 'Opportunity changed and needs a new price: {title}'],
+  opportunity_priced: ['sales', 'opportunities.view', 'The price is ready for {title}'],
+  opportunity_lost: ['sales', 'opportunities.view', 'Opportunity lost: {title}'],
+  opportunity_reopened: ['sales', 'opportunities.view', 'Opportunity open again: {title}'],
+  service_changed: ['sales', 'proformas.view', 'Price list changed: {title}'],
+  proforma_new: ['sales', 'proformas.view', 'New proforma: {title}'],
+  proforma_changed: ['sales', 'proformas.view', 'Proforma changed: {title}'],
+  proforma_approval: ['sales', 'proformas.view', 'Prices need approval: {title}'],
+  proforma_approved: ['sales', 'proformas.view', 'Prices approved: {title}'],
+  proforma_returned: ['sales', 'proformas.view', 'Prices sent back: {title}'],
+  proforma_sent: ['sales', 'proformas.view', 'Proforma sent: {title}'],
+  proforma_accepted: ['sales', 'proformas.view', 'Customer accepted: {title}'],
+  proforma_declined: ['sales', 'proformas.view', 'Customer declined: {title}'],
+  job_new: ['jobs', 'jobs.view', 'New job: {title}'],
+  job_moved: ['jobs', 'jobs.view', '{title} moved to {stage}'],
+  job_assigned: ['jobs', 'jobs.view', 'You are assigned to {title}'],
+  job_changed: ['jobs', 'jobs.view', 'Job changed: {title}'],
+  job_price: ['jobs', 'prices.set', 'Job prices differ from the price list: {title}'],
+  job_cancelled: ['jobs', 'jobs.view', 'Job cancelled: {title}'],
+  job_restored: ['jobs', 'jobs.view', 'Job restored: {title}'],
+  stock_new: ['stock', 'stock.view', 'New material: {title}'],
+  stock_in: ['stock', 'stock.view', 'Stock received: {title}'],
+  stock_low: ['stock', 'stock.view', 'Low stock: {title}'],
+  stock_count: ['stock', 'stock.view', 'Stock count corrected: {title}'],
+  price_changed: ['stock', 'costs', 'New resource price: {title}'],
+  prices_changed: ['stock', 'costs', '{n} resource prices were updated'],
+  purchase_new: ['purchases', 'purchases.view', 'New purchase: {title}'],
+  purchase_approval: ['purchases', 'purchases.view', 'Purchase needs approval: {title}'],
+  purchase_approved: ['purchases', 'purchases.view', 'Purchase approved: {title}'],
+  purchase_rejected: ['purchases', 'purchases.view', 'Purchase not approved: {title}'],
+  purchase_changed: ['purchases', 'purchases.view', 'Purchase changed: {title}'],
+  purchase_received: ['purchases', 'purchases.view', 'Goods arrived: {title}'],
+  purchase_returned: ['purchases', 'purchases.view', 'Goods sent back: {title}'],
+  purchase_cancelled: ['purchases', 'purchases.view', 'Purchase cancelled: {title}'],
+  purchase_paid: ['money', 'costs', 'Supplier paid: {title}'],
+  payment_in: ['money', 'money.view', 'Payment received: {title}'],
+  payment_refund: ['money', 'money.view', 'Payment refunded: {title}'],
+  payment_void: ['money', 'money.view', 'Receipt voided: {title}'],
+  expense_new: ['money', 'expenses', 'New expense: {title}'],
+  expense_void: ['money', 'expenses', 'Expense voided: {title}'],
+} as const satisfies Record<string, readonly [Section, Permission, string]>;
+export type Notice = keyof typeof NOTICES;
+
+/** Records that carry notes, with who may read them and where they live. */
+export const TOPICS = {
+  job: { section: 'jobs', needs: 'jobs.view', path: '/jobs' },
+  opportunity: { section: 'sales', needs: 'opportunities.view', path: '/opportunities' },
+  proforma: { section: 'sales', needs: 'proformas.view', path: '/proformas' },
+  customer: { section: 'sales', needs: 'customers.view', path: '/customers' },
+  purchase: { section: 'purchases', needs: 'purchases.view', path: '/purchases' },
+} as const satisfies Record<string, { section: Section; needs: Permission; path: string }>;
+export type Topic = keyof typeof TOPICS;
+
+/** One material in a cost calculation, at the price it had that day. */
+export interface CostLine { material_id: number; name: string; unit: string; qty: number; price: number }
+export interface Costing { materials: CostLine[]; other: number }
+export const costOf = (costing: Costing) => costing.materials.reduce((sum, line) => sum + Math.round(line.qty * line.price), costing.other);
 
 export interface LineItem {
   service_id?: number | null;
@@ -160,6 +247,9 @@ export function formatDate(day: string | null | undefined, lang: 'en' | 'am' = '
     day: 'numeric', month: 'short', year: 'numeric', timeZone: day.length === 10 ? 'UTC' : TZ,
   }).format(date);
 }
+/** Date and time in Addis Ababa, for histories. */
+export const formatTime = (at: string, lang: 'en' | 'am' = 'en') =>
+  `${formatDate(at, lang)}, ${new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: TZ }).format(new Date(at))}`;
 export function ethiopianDate(day: string, lang: 'en' | 'am' = 'en'): string {
   const parts = new Intl.DateTimeFormat(`${lang === 'am' ? 'am-ET' : 'en'}-u-ca-ethiopic`, {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',

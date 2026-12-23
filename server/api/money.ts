@@ -1,6 +1,7 @@
 import { EXPENSE_CATEGORIES, money, PAYMENT_METHODS, todayInAddis, can } from '../../shared/domain.ts';
 import { all, insert, log, nextNumber, now, one, update } from '../db.ts';
 import { amount, bad, choice, day, found, HttpError, like, rowId, text, type Route } from '../http.ts';
+import { notify } from '../notify.ts';
 import { loadJob } from './jobs.ts';
 
 const LIVE = 'voided_at IS NULL';
@@ -41,7 +42,7 @@ export function moneyRoutes(route: Route) {
     if (paid_on > todayInAddis()) bad('The payment date is in the future');
     const { paid, balance } = one(db, 'SELECT paid, balance FROM job_money WHERE job_id = ?', job.id)!;
     if (refund) {
-      if (!can(user.role, 'payments.void')) throw new HttpError(403, 'Only the owner or finance can record a refund');
+      if (!can(user.role, 'payments.void')) throw new HttpError(403, 'Only the admin or finance can record a refund');
       if (value > paid) bad('Only {paid} birr has been paid on this job', { paid: money(paid) });
     } else {
       if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
@@ -55,6 +56,7 @@ export function moneyRoutes(route: Route) {
       number, job_id: job.id, amount: refund ? -value : value, method, reference, paid_on, note: text(body, 'note', 'Note', { max: 300 }), user_id: user.id, created_at: now(),
     });
     log(db, user.id, `${refund ? 'Refunded' : 'Received'} ${money(value)} birr (${method}) on job ${job.number}`, `/payments/${id}`);
+    notify(db, user, refund ? 'payment_refund' : 'payment_in', { title: job.title, link: `/payments/${id}`, detail: `${money(value)}, ${method}` });
     return { id, number };
   });
   route('post', '/payments/:id/void', 'payments.void', ({ db, user, body, id }) => {
@@ -65,6 +67,7 @@ export function moneyRoutes(route: Route) {
     const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
     update(db, 'payments', id, { voided_at: now(), void_reason: reason });
     log(db, user.id, `Voided receipt ${payment.number} (${money(payment.amount)} birr): ${reason}`, `/payments/${id}`);
+    notify(db, user, 'payment_void', { title: payment.number, link: `/payments/${id}`, detail: reason, to: [payment.user_id] });
     return { id };
   });
 
@@ -80,6 +83,7 @@ export function moneyRoutes(route: Route) {
     if (row.spent_on > todayInAddis()) bad('The payment date is in the future');
     const id = insert(db, 'expenses', { ...row, user_id: user.id, created_at: now() });
     log(db, user.id, `Recorded expense ${row.description} (${money(row.amount)} birr)`, '/money/expenses');
+    notify(db, user, 'expense_new', { title: row.description, link: '/money/expenses', detail: `${money(row.amount)}, ${row.method}` });
     return { id };
   });
   route('post', '/expenses/:id/void', 'expenses', ({ db, user, body, id }) => {
@@ -88,6 +92,7 @@ export function moneyRoutes(route: Route) {
     const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
     update(db, 'expenses', id, { voided_at: now(), void_reason: reason });
     log(db, user.id, `Voided expense ${expense.description} (${money(expense.amount)} birr): ${reason}`, '/money/expenses');
+    notify(db, user, 'expense_void', { title: expense.description, link: '/money/expenses', detail: reason });
     return { id };
   });
 
@@ -110,10 +115,10 @@ export function moneyRoutes(route: Route) {
       spent: one(db, spent, ...range)!.n,
       unpaid: one(db, 'SELECT COALESCE(SUM(balance), 0) AS n FROM job_money')!.n,
       booked: one(db, `SELECT COUNT(*) AS jobs, COALESCE(SUM(j.subtotal - j.discount), 0) AS net, COALESCE(SUM(j.vat), 0) AS vat, COALESCE(SUM(j.total), 0) AS total FROM jobs j WHERE ${inRange}`, ...range),
-      purchased: one(db, `SELECT COUNT(*) AS orders, COALESCE(SUM(subtotal), 0) AS net, COALESCE(SUM(vat), 0) AS vat FROM purchases WHERE cancelled_at IS NULL AND ordered_on BETWEEN ? AND ?`, ...range),
+      purchased: one(db, `SELECT COUNT(*) AS orders, COALESCE(SUM(subtotal), 0) AS net, COALESCE(SUM(vat), 0) AS vat FROM purchases p JOIN purchase_state x ON x.purchase_id = p.id WHERE x.counted AND p.ordered_on BETWEEN ? AND ?`, ...range),
       to_suppliers: one(db, 'SELECT COALESCE(SUM(balance), 0) AS n FROM purchase_state')!.n,
-      by_supplier: all(db, `SELECT s.id, s.name, COUNT(*) AS orders, SUM(p.total) AS amount FROM purchases p JOIN suppliers s ON s.id = p.supplier_id
-        WHERE p.cancelled_at IS NULL AND p.ordered_on BETWEEN ? AND ? GROUP BY s.id ORDER BY 4 DESC LIMIT 8`, ...range),
+      by_supplier: all(db, `SELECT s.id, s.name, COUNT(*) AS orders, SUM(p.total) AS amount FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id
+        WHERE x.counted AND p.ordered_on BETWEEN ? AND ? GROUP BY s.id ORDER BY 4 DESC LIMIT 8`, ...range),
       material_cost: Math.round(one(db, `SELECT COALESCE(-SUM(qty * unit_cost), 0) AS n FROM stock_moves WHERE type IN ('use', 'waste', 'return') AND ${localDay('created_at')} BETWEEN ? AND ?`, ...range)!.n),
       delivered: one(db, `SELECT COUNT(*) AS jobs, COALESCE(SUM(${localDay('delivered_at')} <= due_date), 0) AS on_time FROM jobs WHERE cancelled_at IS NULL AND ${localDay('delivered_at')} BETWEEN ? AND ?`, ...range),
       proformas: one(db, `SELECT COUNT(*) AS issued, COALESCE(SUM(status = 'accepted'), 0) AS accepted, COALESCE(SUM(status = 'declined'), 0) AS declined, COALESCE(SUM(total), 0) AS value

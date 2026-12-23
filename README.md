@@ -1,6 +1,6 @@
 # Glamour ERP
 
-Customers, proforma invoices, work progress, purchases, suppliers, stock and payments for Glamour Design & Print. It runs on one computer in the office, in English and Amharic, and opens in any browser or phone on the same network.
+Opportunities, proforma invoices, customers, work progress, purchases, suppliers, stock and payments for Glamour Design & Print. It runs on one computer in the office, in English and Amharic, and opens in any browser or phone on the same network.
 
 ## Start it
 
@@ -12,7 +12,7 @@ npm run build
 npm start
 ```
 
-Open http://localhost:4300. The first page creates the owner account. The Today page then lists what is left to set up.
+Open http://localhost:4300. The first page creates the admin account. The Today page then lists what is left to set up.
 
 To look around with invented records first, run `npm run demo`. The demo has its own file, `data/demo.db`, and starts fresh every time. It never touches the real records.
 
@@ -22,20 +22,20 @@ To look around with invented records first, run `npm run demo`. The demo has its
 npm run start:office
 ```
 
-The window prints the address to open on the other devices. Windows may ask whether to allow Node.js through the firewall: allow **private** networks only. If the first owner account is created from another device, it asks for the setup code printed in that window.
+The window prints the address to open on the other devices. Windows may ask whether to allow Node.js through the firewall: allow **private** networks only. If the first admin account is created from another device, it asks for the setup code printed in that window.
 
 The office connection is plain HTTP, so use it only on a network you trust. Do not open the port to the internet. For access from outside, put the server behind a VPN or an HTTPS proxy.
 
 ## Before the first real proforma
 
-These are blank because only the owner knows them:
+These are blank because only the company knows them:
 
 1. **Settings, Company:** TIN, VAT registration number, registered name and bank accounts. Phone, email and address came from the website, so check them. Set VAT to 0 if the company does not charge it.
-2. **Settings, Price list:** the services from the website are there without prices.
+2. **Settings, Price list:** the services from the website are there without prices. Until a service has a price, every proforma from sales waits for approval.
 3. **Buying & stock, Suppliers:** the shops and importers you buy from, one by one or from a CSV file.
-4. **Buying & stock, Stock:** the materials you have, the same way. Choose the usual supplier of each.
+4. **Buying & stock, Stock:** the materials you have, the same way. Choose the usual supplier of each. Their cost becomes the first resource price.
 5. **Sales, Customers:** the same, one by one or by import.
-6. **Settings, Staff:** one account per person.
+6. **Settings, Staff:** one account per person, with a role and a team.
 
 Upload the logo in Settings too. Until then it loads from the website and needs an internet connection.
 
@@ -46,48 +46,67 @@ Pages are grouped as Sales, Buying & stock, Finance and Settings. One group is o
 ## Filling in forms
 
 - Fields marked * are needed. A problem shows under its own field and goes away once it is fixed.
+- A customer who is not in the list yet can be typed straight into an opportunity, proforma or job. Their details open below the name and are saved in Customers together with the form. A phone number already in use is pointed out first.
 - Customer, supplier, job, material and service boxes list the first matches when clicked. Type to narrow them down, then press Enter.
 - Every date is repeated in words and in the Ethiopian calendar, because browsers write dates in different orders.
 - Leaving a form with unsaved work asks first.
 
 ## How work moves through it
 
-1. **Proforma.** Pick the customer and add the work. Banners and stickers are priced by area: width × height × copies. Print it or save it as a PDF. The WhatsApp button opens a ready message, and you attach the PDF yourself.
-2. **Accepted.** Accepting a proforma opens a job with the same items and prices.
-3. **Job.** It moves through Design, Client approval, Printing, Finishing, Ready and Delivered. Drag the card or press its arrow. The job ticket prints without prices.
-4. **Stock.** Record the material used on the job. Stock goes down and the owner sees what is left after material.
-5. **Payment.** Record the advance and the balance. Each payment gets a numbered voucher. Handing over unpaid work asks first.
+1. **Opportunity.** Sales writes down what a customer asks for, without a price. The sales manager is notified, adds up the paper, mugs and other costs, and sets the price. Sales is notified and turns it into a proforma with one click. When the price list already answers the question, start with the proforma.
+2. **Proforma.** Pick the customer and add the work. Banners and stickers are priced by area: width × height × copies. Print it or save it as a PDF. The WhatsApp button opens a ready message, and you attach the PDF yourself. A price that differs from the price list, or a discount, needs the sales manager's approval before it can be printed, sent or accepted.
+3. **Accepted.** Accepting a proforma opens a job with the same items and prices.
+4. **Job.** It moves through Design, Client approval, Printing, Finishing, Ready and Delivered. Work with the board, or with the list, where each line has the colour of its stage. Drag the card or press its arrow. The job ticket prints without prices.
+5. **Stock.** Record the material used on the job. Stock goes down and the admin sees what is left after material.
+6. **Payment.** Record the advance and the balance. Each payment gets a numbered voucher. Handing over unpaid work asks first.
+
+A job opened for a walk-in customer at other prices is not held up. The sales manager is only told about it.
 
 The payment voucher and the proforma are not fiscal receipts. Keep issuing those from the fiscal machine.
 
 ## How buying works
 
 1. **Purchase.** Choose the supplier and add products. **Order low stock** fills in what is at or below its reorder level and not already on order. New suppliers and products can be added on the same page.
-2. **Send it.** Print the purchase order or send it by WhatsApp.
-3. **Receive.** Enter what arrived. Stock goes up by that amount and the rest stays on order. Late deliveries show on Today.
-4. **Pay.** Pay all or part. The payment appears in Expenses by itself, so do not enter it there again.
+2. **Approval.** The admin approves it or sends it back with a reason. Until then nothing can be received or paid. A bigger order, another supplier or a new product needs approval again.
+3. **Send it.** Print the purchase order or send it by WhatsApp.
+4. **Receive.** Enter what arrived. Stock goes up by that amount and the rest stays on order. Late deliveries show on Today.
+5. **Pay.** Pay all or part. The payment appears in Expenses by itself, so do not enter it there again.
 
-For a purchase at the counter, tick "The goods are here" and "Paid in full" to do all of it at once.
+For a purchase at the counter, the admin can tick "The goods are here" and "Paid in full" to do all of it at once.
 
 Stock cost is the average purchase price. It leaves out VAT when the company charges VAT, and includes it when the company's VAT rate is 0. Damaged goods, or a wrong price on goods already received, go through **Send back**.
 
+## Resource prices
+
+**Buying & stock, Resource prices** holds what each material costs today. The admin can change many at once and note why. Every change stays in the material's price history. The sales manager calculates with these prices, and prices already set on an opportunity stay as they were. The last price paid to a supplier is shown beside each one, and never replaces it by itself.
+
+## Notes, mentions and notifications
+
+Jobs, opportunities, proformas, customers and purchases have notes. Type @ and a name to tell a colleague, or a team name to tell everyone in it.
+
+The bell shows what is new. **For you** has mentions, approvals and work assigned to you. **By section** has the changes your team follows: Sales, Jobs, Stock, Purchases and Finance. In **Settings, Teams** the admin adds teams, chooses their sections and moves people between them. Nobody is notified about something their role may not see. Notifications are removed after 90 days.
+
+They appear inside the app. Nothing is sent by email, SMS or Telegram.
+
 ## Who can do what
 
-| | Owner | Front desk | Design & production | Finance |
-|---|---|---|---|---|
-| Customers and proformas | Edit | Edit | No | View |
-| Jobs | Edit | Edit | Move, no prices or phone numbers | View |
-| Stock | Everything | Use, receive | Use, receive | Receive, correct |
-| Purchases and suppliers | Everything | View and receive, no prices | View and receive, no prices | Everything |
-| Payments | Everything | Record | No | Record, void |
-| Expenses, costs, reports | Yes | No | No | Yes |
-| Prices, staff, settings, backup | Yes | No | No | No |
+| | Admin | Sales manager | Sales & front desk | Design & production | Finance |
+|---|---|---|---|---|---|
+| Opportunities | Everything | Edit, set the price | Edit, no costs | No | No |
+| Customers and proformas | Everything | Edit, approve prices | Edit | No | View |
+| Jobs | Edit | Edit | Edit | Move, no prices or phone numbers | View |
+| Stock | Everything | Use, receive | Use, receive | Use, receive | Receive, correct |
+| Purchases and suppliers | Everything, approve | Ask for a purchase | View and receive, no prices | View and receive, no prices | Ask for a purchase, pay |
+| Resource prices | Change | View | No | No | View |
+| Payments | Everything | Record | Record | No | Record, void |
+| Expenses and reports | Yes | No | No | No | Yes |
+| Price list, staff, teams, settings, backup | Yes | No | No | No | No |
 
 Payments and stock movements are never deleted. They are voided or corrected with a reason, and Settings, Activity shows who did it.
 
 ## Backup
 
-The server saves one copy a day in `data/backups` and keeps 30. Those copies are on the same computer, so download one each week from Settings, Backup and keep it somewhere else.
+The server saves one copy a day in `data/backups` and keeps 30. Those copies are on the same computer, so download one each week from Settings, Backup and keep it somewhere else. When a new version changes the database, it first saves a copy named `before-version-…` in the same folder.
 
 To restore a copy:
 
@@ -96,7 +115,7 @@ To restore a copy:
 3. Copy the backup into `data` and name it `glamour.db`.
 4. Start the server.
 
-If the owner's password is lost, another owner account can set a new one under Settings, Staff. Give a second trusted person an owner account for this reason.
+If the admin's password is lost, another admin account can set a new one under Settings, Staff. Give a second trusted person an admin account for this reason.
 
 ## For developers
 
@@ -109,6 +128,7 @@ Express 5 and SQLite (`node:sqlite`) on the server, React 19 and Vite in the bro
 | `npm run check` | Type check |
 
 - `shared/domain.ts`: roles, stages, totals, VAT, dates and number words, used by both sides
+- `server/notify.ts`: who hears about a change. The sentences are in `NOTICES` in `shared/domain.ts`
 - `server/api/`: one file per area. The server recalculates every total and checks every permission
 - `src/pages/`: one file per area. `src/am.ts` holds the Amharic text
 - `src/ui.tsx`: every form control. Use `Choice` for up to about six answers and `Select` for longer lists. Wrap a control in `Field` to get its label, hint and problem text
