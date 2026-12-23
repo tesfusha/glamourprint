@@ -316,6 +316,6 @@
     @page { size: A4; margin: 12mm; }
     html, html.dark { color-scheme: light; } html, body { background: #fff !important; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
     .no-print, .sidebar, .topbar, .bottom-nav, .demo-bar, .crop, .toasts { display: none !important; }
-    .shell, main, .page { display: block; padding: 0; max-width: none; min-height: 0; } .pasteboard { background: none; padding: 0; margin: 0; overflow: visible; } .sheet { width: auto; min-height: 0; padding: 0; margin: 0; display: block; } .doc-sign { margin-top: 0; padding-top: 70px; } .panel { padding: 0; background: none; }
+    .doc-stamp { margin-top: 0; } .shell, main, .page { display: block; padding: 0; max-width: none; min-height: 0; } .pasteboard { background: none; padding: 0; margin: 0; overflow: visible; } .sheet { width: auto; min-height: 0; padding: 0; margin: 0; display: block; } .doc-sign { margin-top: 0; padding-top: 70px; } .panel { padding: 0; background: none; }
   }
 }
