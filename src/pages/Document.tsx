@@ -11,7 +11,7 @@ export function Sheet({ title, am, number, children, short, sign, stamp }: { tit
   return (
     <div className="pasteboard"><article className={short ? 'sheet short' : 'sheet'} lang="en">
       {['tl', 'tr', 'bl', 'br'].map((corner) => <span key={corner} className={`crop ${corner}`} aria-hidden />)}
-      {stamp && <div className="doc-stamp">{stamp}</div>}
+      {stamp && <><div className="doc-draft" aria-hidden>DRAFT</div><div className="doc-stamp">{stamp}</div></>}
       <header className="doc-head"><div className="doc-logo"><Logo /></div><div className="doc-title"><h2>{title}</h2><div className="am" lang="am">{am}</div><div className="no">{number}</div></div></header>
       {children}
       {sign && <div className="doc-sign"><div>{sign[0]}</div><div>{sign[1]}</div></div>}

@@ -882,3 +882,13 @@ test('money recorded before this version stays confirmed', () => {
   assert.equal(now.prepare('SELECT closing_id FROM payments').get()!.closing_id, 0);
   now.close();
 });
+
+test('history names who did what, and cannot be changed', async () => {
+  const customer = await newCustomer();
+  const { id } = await ok('sales', 'POST', '/proformas', quote(customer));
+  const { rows } = await ok('owner', 'GET', '/activity');
+  assert.ok(rows.some((row: Row) => row.link === `/proformas/${id}` && row.user_name));
+  assert.equal((await call('manager', 'GET', '/activity')).status, 403);
+  assert.throws(() => db.exec('DELETE FROM activity'), /cannot be deleted/);
+  assert.throws(() => db.exec("UPDATE activity SET summary = 'x'"), /cannot be changed/);
+});

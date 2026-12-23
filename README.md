@@ -121,7 +121,7 @@ They appear inside the app. Nothing is sent by email, SMS or Telegram.
 | Expenses and reports | Yes | No | No | No | No | Yes |
 | Price list, staff, teams, settings, backup | Yes | No | No | No | No | No |
 
-Payments and stock movements are never deleted. They are voided or corrected with a reason, and Settings, Activity shows who did it.
+Payments and stock movements are never deleted. They are voided or corrected with a reason. **Settings, Activity** shows the admin who did what and when, and the database refuses to change or delete it. A proforma whose prices are not approved has DRAFT across the page.
 
 ## Backup
 

@@ -1,6 +1,6 @@
 // An opportunity is a customer's request before it has a price. Sales writes down what is wanted, somebody who may
 // set prices works them out from the resource costs, and sales turns the answer into a proforma.
-import { addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeFor, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
+import { money, addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeFor, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, day, found, like, num, rowId, text, type Route } from '../http.ts';
 import { notify } from '../notify.ts';
@@ -131,7 +131,7 @@ export function opportunityRoutes(route: Route) {
     for (const item of items) update(db, 'opportunity_items', item.id, { unit_price: item.unit_price, line_total: lineTotal(item), costing: JSON.stringify(item.costing) });
     const prices = priceFields(body, items);
     update(db, 'opportunities', id, { ...prices, status: 'priced', price_note: text(body, 'price_note', 'Note', { max: 1000 }), priced_by: user.id, priced_at: now(), updated_at: now() });
-    log(db, user.id, `Set the price of opportunity ${row.number}`, `/opportunities/${id}`);
+    log(db, user.id, `Set the price of opportunity ${row.number}: ${money(prices.total)} birr`, `/opportunities/${id}`);
     notify(db, user, 'opportunity_priced', { title: row.title, link: `/opportunities/${id}`, detail: row.number, to: [row.created_by] });
     return { id, cost: items.reduce((sum, item) => sum + costOf(item.costing), 0) };
   });

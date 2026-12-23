@@ -235,7 +235,7 @@ export function proformaRoutes(route: Route) {
     const approval = approvalOf(user, items, values, { row, items: before });
     update(db, 'proformas', id, { ...values, ...approval, updated_at: now() });
     saveItems(db, 'proforma_id', id, items);
-    log(db, user.id, `Edited proforma ${row.number}, now ${money(values.total)} birr`, `/proformas/${id}`);
+    log(db, user.id, row.total === values.total ? `Edited proforma ${row.number}` : `Changed proforma ${row.number} from ${money(row.total)} to ${money(values.total)} birr`, `/proformas/${id}`);
     const about = { title: values.subject, link: `/proformas/${id}`, detail: row.number };
     if (approval.approval === 'waiting') askApproval(db, user, id, values.subject, row.number);
     else if (approval.approved_by && row.approval !== 'ok') notify(db, user, 'proforma_approved', { ...about, to: [row.created_by] });

@@ -8,6 +8,10 @@ export type Db = DatabaseSync;
 export type Row = Record<string, any>;
 
 // Each entry upgrades the database by one version. Add new entries at the end; never edit old ones.
+export const HISTORY_LOCK = `
+  CREATE TRIGGER activity_no_change BEFORE UPDATE ON activity BEGIN SELECT RAISE(ABORT, 'History cannot be changed'); END;
+  CREATE TRIGGER activity_no_delete BEFORE DELETE ON activity BEGIN SELECT RAISE(ABORT, 'History cannot be deleted'); END;
+`;
 export const MIGRATIONS = [
   `
   CREATE TABLE users (
@@ -321,6 +325,8 @@ export const MIGRATIONS = [
   INSERT INTO teams (name, sections, created_at)
     SELECT 'Stock keeping', '["stock","purchases"]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE NOT EXISTS (SELECT 1 FROM teams WHERE name = 'Stock keeping' COLLATE NOCASE);
   `,
+  // History can be read and added to, never changed or removed.
+  HISTORY_LOCK,
 ];
 const TEMPLATES_VERSION = 3;
 const CATALOG_VERSION = 4;

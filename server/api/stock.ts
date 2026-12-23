@@ -135,7 +135,7 @@ export function stockRoutes(route: Route) {
     move(db, user, material, type, type === 'return' ? qty : -qty, { job_id, note });
     if (type === 'waste') notify(db, user, 'stock_damaged', { title: material.name, link: `/stock/${id}`, detail: `${quantity(qty)} ${material.unit}: ${note}`, ask: 'stock.manage' });
     const verb = { use: 'Used', waste: 'Wasted', return: 'Returned' }[type];
-    log(db, user.id, `${verb} ${quantity(qty)} ${material.unit} of ${material.name}${job ? ` on job ${job.number}` : ''}`, job ? `/jobs/${job.id}` : `/stock/${id}`);
+    log(db, user.id, `${verb} ${quantity(qty)} ${material.unit} of ${material.name}${job ? ` on job ${job.number}` : ''}${type === 'waste' ? `: ${note}` : ''}`, job ? `/jobs/${job.id}` : `/stock/${id}`);
     return { id };
   });
 

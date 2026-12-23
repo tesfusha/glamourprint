@@ -1,6 +1,6 @@
 // Sample data for trying the system. Every company, person, phone number and price here is invented.
 import { addDays, todayInAddis, type Role, type SpecGroup } from '../shared/domain.ts';
-import { all, getSettings, insert, now, one, run, saveSettings, transaction, type Db, type Row } from './db.ts';
+import { all, getSettings, HISTORY_LOCK, insert, now, one, run, saveSettings, transaction, type Db, type Row } from './db.ts';
 import { hashPassword } from './auth.ts';
 import type { Ctx, User } from './http.ts';
 import { customerRoutes } from './api/customers.ts';
@@ -301,6 +301,9 @@ export function seedDemo(db: Db) {
     heard.forEach((row, index) => run(db, 'UPDATE notifications SET created_at = ?, read_at = ? WHERE id = ?', new Date(Date.now() - (6 + index * 9) * 60_000).toISOString(), index > heard.length * 0.7 ? now() : null, row.id));
     for (const table of ['comments', 'job_events']) run(db, `UPDATE ${table} SET created_at = ? WHERE created_at > ?`, new Date(Date.now() - 50 * 60_000).toISOString(), new Date(Date.now() - 60_000).toISOString());
 
+    // Only the sample is trimmed; the lock goes straight back on.
+    db.exec('DROP TRIGGER activity_no_change; DROP TRIGGER activity_no_delete');
     run(db, 'DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 25)');
+    db.exec(HISTORY_LOCK);
   });
 }
