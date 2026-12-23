@@ -40,13 +40,13 @@ export function UseMaterialDialog({ job, material, onClose }: { job?: Row; mater
   const [forJob, setForJob] = useState<Row | undefined>(job);
   return (
     <FormDialog title={t('Use material')} submit={t('Save')} onClose={onClose} onSubmit={async () => { await send('POST', `/materials/${chosen!.id}/use`, { type: form.type, qty: form.qty, note: form.note, job_id: forJob?.id ?? null }); toast(t('Stock updated')); }}>
-      <Choice label={t('What happened')} value={form.type} options={TYPES.map(([key, label]) => [key, t(label)] as const)} onChange={(type) => setForm({ ...form, type })} />
+      <Choice label={t('What happened')} value={form.type} options={TYPES.filter(([key]) => key !== 'waste' || !forJob || may('extra.approve')).map(([key, label]) => [key, t(label)] as const)} onChange={(type) => setForm({ ...form, type })} />
       {!material && <Field label={t('Material')}>{chosen ? <Picked name={chosen.name} detail={t('{n} in stock', { n: `${quantity(chosen.quantity)} ${t(chosen.unit)}` })} onChange={() => setChosen(undefined)} />
         : <Picker path="/materials" required problem={t('Choose a material from the list')} placeholder={t('Material')} sub={(row) => t('{n} in stock', { n: `${quantity(row.quantity)} ${t(row.unit)}` })} onPick={setChosen} />}</Field>}
       {!job && <Field label={t('Job')} hint={!forJob && form.type !== 'return' ? t('Leave empty if it was not for a job') : undefined}>{forJob ? <Picked name={forJob.title} detail={forJob.number} onChange={() => setForJob(undefined)} />
         : <Picker path="/jobs" required={form.type === 'return'} problem={form.type === 'return' ? t('Choose the job it came back from') : ''} placeholder={t('Job, number or customer')} title={(row) => row.title} sub={(row) => [row.number, row.customer_name].filter(Boolean).join(' · ')} onPick={setForJob} />}</Field>}
       <Field label={`${t('Quantity')}${chosen ? ` (${t(chosen.unit)})` : ''}`} hint={material && t('{n} in stock', { n: `${quantity(material.quantity)} ${t(material.unit)}` })}><NumberInput required positive value={form.qty} onChange={(qty) => setForm({ ...form, qty })} /></Field>
-      <Field label={t('Note')}><input value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></Field>
+      <Field label={form.type === 'waste' ? t('What happened') : t('Note')}><input required={form.type === 'waste'} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></Field>
     </FormDialog>
   );
 }
@@ -75,6 +75,7 @@ export function StockPage() {
   const columns = costs ? 5 : 4;
   return (
     <Page title={t('Stock')} actions={<>
+      {may('stock.count') && <Button icon={ClipboardCheck} onClick={() => navigate('/counts')}>{t('Stock counts')}</Button>}
       {may('stock.manage') && <Button icon={Upload} onClick={() => setDialog('import')}>{t('Import')}</Button>}
       <Button icon={Download} disabled={!data?.rows.length} onClick={() => downloadCsv('stock', ['Name', 'Category', 'Unit', 'Quantity', 'Reorder level', ...(costs ? ['Unit cost (birr)'] : []), 'Supplier', 'Location'], data!.rows.map((row: Row) => [row.name, row.category, row.unit, row.quantity, row.reorder_level, ...(costs ? [row.unit_cost / 100] : []), row.supplier, row.location]))}>{t('Export')}</Button>
       {may('stock.manage') && <Button kind="primary" icon={Plus} onClick={() => setDialog('new')}>{t('New material')}</Button>}</>}>

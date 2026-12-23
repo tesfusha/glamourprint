@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Database, Pencil, Plus, Trash2 } from '../icons.ts';
-import { formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type Role, type Section, type Settings } from '../../shared/domain.ts';
+import { can, formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type RecipeLine, type Role, type Section, type Settings, type SpecGroup } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, Choice, Choices, Empty, Field, FileInput, FormDialog, GroupRow, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups } from '../ui.tsx';
@@ -15,9 +15,10 @@ export function SettingsPage({ tab }: { tab: string }) {
 }
 
 function Company() {
+  const people: Row[] = useApi('/people').data?.rows ?? [];
   const [form, setForm] = useState<Settings>(() => structuredClone(settings()));
   const set = (change: Partial<Settings>) => setForm((old) => ({ ...old, ...change }));
-  const field = (key: 'company_name' | 'legal_name' | 'tin' | 'vat_no' | 'phone' | 'email' | 'address' | 'website') => ({ value: form[key], onChange: (event: React.ChangeEvent<HTMLInputElement>) => set({ [key]: event.target.value }) });
+  const field = (key: 'company_name' | 'legal_name' | 'tin' | 'vat_no' | 'phone' | 'email' | 'address' | 'website' | 'pickup_hours') => ({ value: form[key] ?? '', onChange: (event: React.ChangeEvent<HTMLInputElement>) => set({ [key]: event.target.value }) });
   const account = (index: number, change: Partial<BankAccount>) => set({ bank_accounts: form.bank_accounts.map((item, i) => (i === index ? { ...item, ...change } : item)) });
   function pickLogo(file: File | undefined) {
     if (!file) return;
@@ -36,6 +37,7 @@ function Company() {
         <Field label={t('TIN')}><input inputMode="numeric" {...field('tin')} /></Field><Field label={t('VAT registration number')}><input {...field('vat_no')} /></Field>
         <Field label={t('Phone')}><input type="tel" {...field('phone')} /></Field><Field label={t('Email')}><input type="email" {...field('email')} /></Field>
         <Field label={t('Address')}><input {...field('address')} /></Field><Field label={t('Website')}><input {...field('website')} /></Field>
+        <Field label={t('Pickup hours')} className="full" hint={t('Shown in the job ready message sent to customers')}><input placeholder="Mon–Sat, 8:30 AM – 6:00 PM" {...field('pickup_hours')} /></Field>
         <div className="field full"><span className="label">{t('Logo')}</span><div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}><div className="doc-logo" style={{ minWidth: 200, minHeight: 72 }}>{form.logo ? <img src={form.logo} alt="" style={{ height: 44 }} /> : <span className="wordmark">{form.company_name}</span>}</div><FileInput accept="image/png,image/jpeg,image/webp" aria-label={t('Upload logo')} onPick={pickLogo} /></div><span className="hint">{t('Shown on black. Until you upload a file, the logo is loaded from your website.')}</span></div>
       </div></Panel>
       <Panel title={t('Accounts customers pay into')}><div className="panel-body stack">
@@ -43,9 +45,14 @@ function Company() {
           <Field label={t('Bank or wallet')}><input value={item.bank} placeholder="CBE, Telebirr…" onChange={(event) => account(index, { bank: event.target.value })} /></Field><Field label={t('Account number')}><input value={item.number} onChange={(event) => account(index, { number: event.target.value })} /></Field><Field label={t('Account holder')}><input value={item.holder} onChange={(event) => account(index, { holder: event.target.value })} /></Field>
           <div><Button kind="quiet" icon={Trash2} onClick={() => set({ bank_accounts: form.bank_accounts.filter((_, i) => i !== index) })}>{t('Remove')}</Button></div></div>)}
         <div><Button icon={Plus} onClick={() => set({ bank_accounts: [...form.bank_accounts, { bank: '', number: '', holder: form.legal_name || form.company_name }] })}>{t('Add account')}</Button></div></div></Panel>
-      <Panel title={t('New proformas start with')}><div className="panel-body fields">
+      <Panel title={t('Rules for proformas, jobs and stock')}><div className="panel-body fields">
         <Field label={t('VAT rate (%)')} hint={t('Use 0 if the company does not charge VAT')}><NumberInput value={form.vat_rate} onChange={(value) => set({ vat_rate: value ?? 0 })} /></Field><Field label={t('Days valid')}><NumberInput value={form.valid_days} onChange={(value) => set({ valid_days: value ?? 0 })} /></Field>
         <Field label={t('Advance payment (%)')} hint={t('Use 0 to leave it off the proforma')}><NumberInput value={form.deposit_percent} onChange={(value) => set({ deposit_percent: value ?? 0 })} /></Field>
+        <Choice label={t('Jobs that wait for the advance')} value={form.deposit_for} options={[['all', t('Every job')], ['gp', t('Only when designed by GP')]]} onChange={(value) => set({ deposit_for: value as Settings['deposit_for'] })} />
+        <Field label={t('Default design fee (birr)')} hint={t('Used when designed by GP')}><MoneyInput value={form.design_fee || null} onChange={(value) => set({ design_fee: value ?? 0 })} /></Field>
+        <Choice label={t('Reprints and extra material')} value={form.extra_material} options={[['ask', t('Ask first'), t('The manager or finance approves each one')], ['take', t('Take it and write why'), t('Work does not wait. The manager and finance are told.')]]} onChange={(value) => set({ extra_material: value as Settings['extra_material'] })} />
+        <Choice label={t('Count the whole stock')} value={form.count_every} options={[['week', t('Every week')], ['month', t('Every month')], ['off', t('No reminder')]]} onChange={(value) => set({ count_every: value as Settings['count_every'] })} />
+        {form.count_every !== 'off' && <Field label={t('Who counts')} hint={t('A stock keeper, somebody in finance, or the admin')}><Select value={form.count_by ? String(form.count_by) : ''} empty={t('Every stock keeper')} options={people.filter((person) => can(person.role, 'stock.count')).map((person) => [String(person.id), person.name] as [string, string])} onChange={(value) => set({ count_by: value ? Number(value) : null })} /></Field>}
         <Field label={t('Terms')} className="full"><textarea rows={4} value={form.terms} onChange={(event) => set({ terms: event.target.value })} /></Field></div></Panel>
       <div><ActionButton kind="primary" run={save}>{t('Save settings')}</ActionButton></div>
     </div>
@@ -53,13 +60,82 @@ function Company() {
 }
 
 function ServiceDialog({ service, onClose }: { service?: Row; onClose: () => void }) {
-  const [form, setForm] = useState({ name: service?.name ?? '', category: service?.category ?? 'Printing', unit: service?.unit ?? 'pcs', price: (service?.price || null) as number | null, active: service ? Boolean(service.active) : true });
+  const { data: matData } = useApi('/materials');
+  const materials: Row[] = matData?.rows ?? [];
+  const [form, setForm] = useState({
+    name: service?.name ?? '', category: service?.category ?? 'Printing', unit: service?.unit ?? 'pcs',
+    price: (service?.price || null) as number | null, design_fee: (service?.design_fee || null) as number | null,
+    active: service ? Boolean(service.active) : true,
+    pricing_mode: service?.pricing_mode ?? 'auto', auto_max_qty: (service?.auto_max_qty ?? null) as number | null,
+    options: structuredClone(service?.options ?? []) as SpecGroup[],
+    recipe: structuredClone(service?.recipe ?? []) as RecipeLine[],
+  });
+  const [draftChoice, setDraftChoice] = useState<Record<number, string>>({});
+  const setGroup = (index: number, patch: Partial<SpecGroup>) => setForm((old) => ({ ...old, options: old.options.map((g, i) => (i === index ? { ...g, ...patch } : g)) }));
+  const addChoice = (index: number) => {
+    const val = (draftChoice[index] ?? '').trim();
+    if (!val) return;
+    const g = form.options[index];
+    if (!g.choices.includes(val)) setGroup(index, { choices: [...g.choices, val] });
+    setDraftChoice((old) => ({ ...old, [index]: '' }));
+  };
+  const setRecipe = (index: number, patch: Partial<RecipeLine>) => setForm((old) => ({ ...old, recipe: old.recipe.map((r, i) => (i === index ? { ...r, ...patch } : r)) }));
   return (
-    <FormDialog title={service ? t('Edit price') : t('New service')} submit={t('Save')} onClose={onClose} onSubmit={() => send(service ? 'PUT' : 'POST', service ? `/services/${service.id}` : '/services', { ...form, price: form.price ?? 0 })}><div className="fields">
-      <Field label={t('Name')} className="full"><input required autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
-      <Choice label={t('Category')} value={form.category} options={SERVICE_CATEGORIES} onChange={(category) => setForm({ ...form, category })} /><Field label={t('Priced per')}><Select value={form.unit} options={UNITS} onChange={(unit) => setForm({ ...form, unit })} /></Field>
-      <Field label={t('Price before VAT (birr)')} hint={t('Leave empty if you price each job separately')}><MoneyInput value={form.price} onChange={(price) => setForm({ ...form, price })} /></Field></div>
-      <label className="check"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />{t('Offer this on new proformas')}</label></FormDialog>
+    <FormDialog wide title={service ? t('Edit price') : t('New service')} submit={t('Save')} onClose={onClose} onSubmit={() => send(service ? 'PUT' : 'POST', service ? `/services/${service.id}` : '/services', { ...form, price: form.price ?? 0, design_fee: form.design_fee ?? 0 })}>
+      <div className="fields">
+        <Field label={t('Name')} className="full"><input required autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
+        <Field label={t('Category')}><Select value={form.category} options={SERVICE_CATEGORIES.map((name) => [name, t(name)] as [string, string])} onChange={(category) => setForm({ ...form, category })} /></Field>
+        <Field label={t('Priced per')}><Select value={form.unit} options={UNITS} onChange={(unit) => setForm({ ...form, unit })} /></Field>
+        <Choice label={t('Price')} value={form.pricing_mode} options={[['auto', t('Calculated from this list')], ['manager', t('Set by the sales manager each time')]]} onChange={(pricing_mode) => setForm({ ...form, pricing_mode })} />
+        <Field label={t('Price before VAT (birr)')} hint={t('Leave empty if you price each job separately')}><MoneyInput value={form.price} onChange={(price) => setForm({ ...form, price })} /></Field>
+        <Field label={t('Largest quantity to calculate')} hint={t('Bigger orders go to the sales manager. Leave empty for no limit.')}><NumberInput value={form.auto_max_qty} onChange={(auto_max_qty) => setForm({ ...form, auto_max_qty })} /></Field>
+        <Field label={t('Design fee override (birr)')} hint={t('Leave empty to use company default')}><MoneyInput value={form.design_fee} onChange={(design_fee) => setForm({ ...form, design_fee })} /></Field>
+      </div>
+      <div className="stack">
+        <div className="panel-head" style={{ padding: 0 }}><h3>{t('Product features')}</h3><Button kind="quiet" icon={Plus} onClick={() => setForm((old) => ({ ...old, options: [...old.options, { name: '', choices: [] }] }))}>{t('Add feature')}</Button></div>
+        {form.options.length > 0 && <p className="hint">{t('What each choice adds to the price of one piece, in birr. Enter 0 when it costs nothing extra. While a price is missing, the sales manager sets the price.')}</p>}
+        {form.options.map((group, idx) => (
+          <div className="opt-group" key={idx}>
+            <div className="opt-group-head">
+              <input value={group.name} placeholder={t('For example: Paper weight')} onChange={(e) => setGroup(idx, { name: e.target.value })} />
+              <button type="button" className="icon-button" aria-label={t('Remove')} onClick={() => setForm((old) => ({ ...old, options: old.options.filter((_, i) => i !== idx) }))}><Trash2 size={16} aria-hidden /></button>
+            </div>
+            <div className="choice-prices">
+              {group.choices.map((choice) => <div key={choice}><span>{t(choice)}</span>
+                <MoneyInput aria-label={t('Extra for {name} (birr)', { name: t(choice) })} placeholder={t('No price')} value={group.prices?.[choice] ?? null} onChange={(extra) => { const { [choice]: _old, ...rest } = group.prices ?? {}; setGroup(idx, { prices: extra === null ? rest : { ...rest, [choice]: extra } }); }} />
+                <button type="button" className="icon-button" aria-label={t('Remove {name}', { name: t(choice) })} onClick={() => setGroup(idx, { choices: group.choices.filter((name) => name !== choice) })}><Trash2 size={16} aria-hidden /></button></div>)}
+            </div>
+            <div className="add-opt" style={{ display: 'flex', gap: 6 }}>
+              <input value={draftChoice[idx] ?? ''} placeholder={t('Add choice')} onChange={(e) => setDraftChoice((old) => ({ ...old, [idx]: e.target.value }))}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addChoice(idx); } }} />
+              <Button onClick={() => addChoice(idx)}>{t('Add')}</Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="stack">
+        <div className="panel-head" style={{ padding: 0 }}><h3>{t('Material recipe')}</h3><Button kind="quiet" icon={Plus} onClick={() => setForm((old) => ({ ...old, recipe: [...old.recipe, { material_name: '', per_qty: 1, qty: 1, waste_percent: 5 }] }))}>{t('Add material')}</Button></div>
+        {form.recipe.map((line, idx) => (
+          <div className="recipe-row" key={idx}>
+            <Field label={t('Material')}>
+              <Select value={line.material_id ? String(line.material_id) : ''} empty={line.material_name || t('Choose material')}
+                options={materials.map((m) => [String(m.id), m.name, m.unit] as [string, string, string])}
+                onChange={(val) => { const found = materials.find((m) => String(m.id) === val); setRecipe(idx, { material_id: found?.id ?? null, material_name: found?.name ?? line.material_name }); }} />
+            </Field>
+            <Field label={t('Used for')}>
+              <Select value={line.when ? JSON.stringify([line.when.group, line.when.choice]) : ''} empty={t('Every choice')}
+                options={form.options.flatMap((group) => group.choices.map((choice) => [JSON.stringify([group.name, choice]), t(choice)] as [string, string]))}
+                onChange={(value) => { const [group, choice] = value ? JSON.parse(value) : []; setRecipe(idx, { when: group ? { group, choice } : undefined }); }} />
+            </Field>
+            <Field label={t('Needs')}><NumberInput value={line.qty} onChange={(qty) => setRecipe(idx, { qty: qty ?? 0 })} /></Field>
+            <Field label={t('Per qty')}><NumberInput value={line.per_qty} onChange={(per_qty) => setRecipe(idx, { per_qty: per_qty ?? 1 })} /></Field>
+            <Field label={t('Waste %')}><NumberInput value={line.waste_percent ?? 0} onChange={(waste_percent) => setRecipe(idx, { waste_percent: waste_percent ?? 0 })} /></Field>
+            <button type="button" className="icon-button" aria-label={t('Remove')} onClick={() => setForm((old) => ({ ...old, recipe: old.recipe.filter((_, i) => i !== idx) }))}><Trash2 size={16} aria-hidden /></button>
+          </div>
+        ))}
+      </div>
+      <label className="check"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />{t('Offer this on new proformas')}</label>
+    </FormDialog>
   );
 }
 function Prices() {
@@ -69,7 +145,7 @@ function Prices() {
   if (!data) return <Loading error={error} />;
   return (
     <Panel title={t('Services')} side={<div className="actions">{toggleAll}<Button icon={Plus} onClick={() => setDialog(true)}>{t('New service')}</Button></div>}>
-      <table className="table stackable"><thead><tr><th>{t('Service')}</th><th className="num">{t('Price before VAT')}</th><th /></tr></thead>{groups.map((group) => <tbody key={group.name}><GroupRow group={group} columns={3} />{group.open && group.rows.map((row) => <tr key={row.id}><td>{row.name}{!row.active && <span className="sub">{t('Not offered')}</span>}</td><td className="num">{row.price ? `${money(row.price)} / ${t(row.unit)}` : <span className="muted">{t('Set per job')}</span>}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>)}</tbody>)}</table>
+      <table className="table stackable"><thead><tr><th>{t('Service')}</th><th className="num">{t('Price before VAT')}</th><th /></tr></thead>{groups.map((group) => <tbody key={group.name}><GroupRow group={group} columns={3} />{group.open && group.rows.map((row) => <tr key={row.id}><td>{row.name}{row.info?.size && <span className="sub">{row.subcategory} · {row.info.size}</span>}{!row.active && <span className="sub">{t('Not offered')}</span>}{(row.options?.length > 0 || row.recipe?.length > 0) && <span className="sub">{row.options?.length ?? 0} {t('features')} · {row.recipe?.length ?? 0} {t('materials')}</span>}</td><td className="num">{row.pricing_mode === 'manager' ? <span className="muted">{t('Set per job')}</span> : row.price ? <>{money(row.price)} / {t(row.unit)}{row.options.some((group: SpecGroup) => group.choices.some((choice) => group.prices?.[choice] === undefined)) && <span className="sub">{t('Some choices have no price')}</span>}</> : <span className="muted">{t('No price yet')}</span>}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>)}</tbody>)}</table>
       {dialog && <ServiceDialog service={dialog === true ? undefined : dialog} onClose={() => setDialog(null)} />}
     </Panel>
   );
@@ -78,7 +154,7 @@ function Prices() {
 const ROLE_HELP: Record<Role, string> = {
   owner: 'Sees and changes everything, and approves purchases', manager: 'Everything sales does, and also sees costs, sets prices and approves changed proformas.',
   sales: 'Customers, opportunities, proformas, jobs and receiving payments. No costs, reports or expenses.',
-  production: 'Jobs and stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
+  production: 'Jobs and stock. Never sees prices or phone numbers.', stock: 'Receives, gives out and counts the stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
 };
 function StaffDialog({ person, teams, onClose }: { person?: Row; teams: Row[]; onClose: () => void }) {
   const [form, setForm] = useState({ name: person?.name ?? '', username: person?.username ?? '', phone: person?.phone ?? '', role: (person?.role ?? 'sales') as Role, team_id: (person?.team_id ?? null) as number | null, active: person ? Boolean(person.active) : true, password: '' });

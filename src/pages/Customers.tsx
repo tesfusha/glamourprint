@@ -113,10 +113,10 @@ export function CustomersPage() {
   );
 }
 
-function ContactDialog({ id, onClose }: { id: number; onClose: () => void }) {
+export function ContactDialog({ id, link = '', onClose }: { id: number; link?: string; onClose: () => void }) {
   const [form, setForm] = useState({ kind: 'Call', note: '', follow_up_on: '' });
   return (
-    <FormDialog title={t('Record a contact')} submit={t('Save')} onClose={onClose} onSubmit={() => send('POST', `/customers/${id}/contacts`, form)}>
+    <FormDialog title={t('Record a contact')} submit={t('Save')} onClose={onClose} onSubmit={async () => { await send('POST', `/customers/${id}/contacts`, { ...form, link }); toast(t('Saved with the customer')); }}>
       <Choice label={t('Type')} value={form.kind} options={CONTACT_KINDS} onChange={(kind) => setForm({ ...form, kind })} />
       <Field label={t('What was said')}><textarea rows={4} required autoFocus value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></Field>
       <DateField label={t('Contact again on')} hint={form.follow_up_on ? undefined : t('Leave empty if nothing is needed')} soon min={todayInAddis()} value={form.follow_up_on} onChange={(follow_up_on) => setForm({ ...form, follow_up_on })} />
@@ -138,7 +138,7 @@ export function CustomerPage({ id }: { id: number }) {
       <Button icon={Pencil} onClick={() => setDialog('edit')}>{t('Edit')}</Button>
       <ActionButton run={async () => { await send('POST', `/customers/${id}/archive`, { archived: true }); toast(t('Customer archived')); }}>{t('Archive')}</ActionButton>
       <Button icon={Plus} onClick={() => navigate(`/jobs/new?customer=${id}`)}>{t('New job')}</Button>
-      <Button kind="primary" icon={FileText} onClick={() => navigate(`/proformas/new?customer=${id}`)}>{t('New proforma')}</Button></>)}>
+      <Button kind="primary" icon={FileText} onClick={() => navigate(`/opportunities/new?customer=${id}`)}>{t('New opportunity')}</Button></>)}>
       {customer.archived ? <div className="notice">{t('This customer is archived and hidden from lists')}</div> : null}
       <div className="columns">
         <div className="stack">
@@ -159,7 +159,7 @@ export function CustomerPage({ id }: { id: number }) {
             <div className="grand"><span>{t('Balance due')}</span><span className="num">{money(balance)}</span></div></div></Panel>
           <Panel title={t('Details')}><dl className="facts panel-body">
             {([['Contact person', customer.contact_person], ['Phone', customer.phone && <a href={`tel:${customer.phone}`}>{customer.phone}</a>], ['Other phone', customer.alt_phone && <a href={`tel:${customer.alt_phone}`}>{customer.alt_phone}</a>], ['Email', customer.email && <a href={`mailto:${customer.email}`}>{customer.email}</a>], ['TIN', customer.tin], ['Address', customer.address], ['Source', customer.source && t(customer.source)], ['Notes', customer.notes && <span className="prose">{customer.notes}</span>]] as [string, React.ReactNode][]).filter(([, value]) => value).map(([label, value]) => <div key={label} style={{ display: 'contents' }}><dt>{t(label)}</dt><dd>{value}</dd></div>)}</dl></Panel>
-          <Panel title={t('Calls and visits')} side={edit && <Button kind="quiet" icon={Plus} onClick={() => setDialog('contact')}>{t('Add')}</Button>}>{contacts.length ? <ul className="timeline">{contacts.map((row: Row) => <li key={row.id}><p className="prose">{row.note}</p><p className="small muted">{t(row.kind)} · {formatDate(row.created_at, lang())} · {row.user_name}</p>
+          <Panel title={t('Communication')} side={edit && <Button kind="quiet" icon={Plus} onClick={() => setDialog('contact')}>{t('Add')}</Button>}>{contacts.length ? <ul className="timeline">{contacts.map((row: Row) => <li key={row.id}><p className="prose">{row.link && (!row.link.startsWith('/opportunities') || may('opportunities.view')) ? <Link to={row.link}>{row.note}</Link> : row.note}</p><p className="small muted">{t(row.kind)} · {formatDate(row.created_at, lang())} · {row.user_name}</p>
             {row.follow_up_on && <p className="small">{row.done_at ? t('Followed up') : <>{t('Contact again on {date}', { date: formatDate(row.follow_up_on, lang()) })} {edit && <ActionButton kind="quiet" run={() => send('POST', `/contacts/${row.id}/done`)}>{t('Done')}</ActionButton>}</>}</p>}</li>)}</ul> : <Empty>{t('Record calls, messages and complaints here')}</Empty>}</Panel>
         </div>
       </div>

@@ -16,6 +16,9 @@ import { moneyRoutes } from './api/money.ts';
 import { purchaseRoutes } from './api/purchases.ts';
 import { adminRoutes, readUsername } from './api/admin.ts';
 import { teamRoutes } from './api/team.ts';
+import { closingRoutes } from './api/closing.ts';
+import { countRoutes } from './api/counts.ts';
+import { addLiveClient, emitLive } from './live.ts';
 
 const isLocal = (req: Request) =>
   !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
@@ -96,6 +99,15 @@ export function createApp(db: Db, options: AppOptions = {}) {
     if (!user) throw new HttpError(401, 'Your session has ended. Sign in again.');
     return user;
   };
+  api.get('/events', (req, res) => {
+    const user = signedIn(req);
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    res.write(': connected\n\n');
+    addLiveClient(user.id, res);
+    const keep = setInterval(() => { try { res.write(': ping\n\n'); } catch { clearInterval(keep); } }, 25_000);
+    req.on('close', () => clearInterval(keep));
+  });
   api.post('/password', (req, res) => {
     const user = signedIn(req);
     const stored = one(db, 'SELECT password_hash FROM users WHERE id = ?', user.id)!.password_hash;
@@ -124,7 +136,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
       const id = req.params.id === undefined ? 0 : Number(req.params.id);
       if (!Number.isInteger(id)) throw new HttpError(404, 'Page not found');
       const context = { db, user, id, body: req.body ?? {}, query: req.query };
-      res.json(method === 'get' ? handler(context) : transaction(db, () => handler(context)));
+      const result = method === 'get' ? handler(context) : transaction(db, () => handler(context));
+      if (method !== 'get') emitLive({ type: 'change', topic: path.split('/')[1] });
+      res.json(result);
     });
   };
   customerRoutes(route);
@@ -136,6 +150,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
   moneyRoutes(route);
   adminRoutes(route);
   teamRoutes(route);
+  closingRoutes(route);
+  countRoutes(route);
 
   api.use(() => { throw new HttpError(404, 'Page not found'); });
   api.use((error: any, _req: Request, res: Response, _next: unknown) => {

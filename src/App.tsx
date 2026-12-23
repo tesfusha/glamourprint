@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { BarChart3, Bell, Boxes, CircleDollarSign, Building2, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Sparkles, Tags, UsersRound, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type Icon } from './icons.ts';
+import { BarChart3, Bell, Boxes, CalendarCheck, CircleDollarSign, Building2, ClipboardCheck, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Sparkles, Tags, UsersRound, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type Icon } from './icons.ts';
 import { Avatar } from '@/components/base/avatar/avatar';
 import { Kbd } from '@/components/base/kbd/kbd';
 import { ROLES } from '../shared/domain.ts';
 import { lang, setLang, t } from './i18n.ts';
-import { ApiError, get, leave, Link, may, navigate, send, session, setSession, settings, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
+import { ApiError, connectLive, get, leave, Link, may, navigate, send, session, setSession, settings, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
 import { Button, Dialog, Field, LeaveDialog, Page, PasswordInput, remember, remembered, SearchBox, Toasts, Person } from './ui.tsx';
 import { ThemeToggle } from './theme.tsx';
 import { Today } from './pages/Today.tsx';
@@ -20,6 +20,8 @@ import { PurchaseEditor, PurchaseOrder, PurchasePage, PurchasesPage } from './pa
 import { SupplierPage, SuppliersPage } from './pages/Suppliers.tsx';
 import { ReportsPage } from './pages/Reports.tsx';
 import { SettingsPage } from './pages/Settings.tsx';
+import { ClosingPage, DayPage } from './pages/Closing.tsx';
+import { CountPage, CountsPage } from './pages/Counts.tsx';
 
 export function App() {
   const [state, setState] = useState<Session | null>(null);
@@ -101,12 +103,15 @@ const GROUPS: Group[] = [
     { to: '/purchases', label: 'Purchases', icon: ShoppingCart, show: () => may('purchases.view') },
     { to: '/suppliers', label: 'Suppliers', icon: Truck, show: () => may('purchases.view') },
     { to: '/stock', label: 'Stock', icon: Boxes },
+    { to: '/counts', label: 'Stock counts', icon: ClipboardCheck, show: () => may('stock.count') },
     { to: '/resources', label: 'Resource prices', icon: CircleDollarSign, show: () => may('costs') },
   ] },
   { key: 'finance', label: 'Finance', icon: Wallet, items: [
     { to: '/money/unpaid', label: 'Unpaid jobs', icon: Clock, show: () => may('money.view'), also: '/money' },
     { to: '/money/received', label: 'Payments received', icon: Receipt, show: () => may('money.view'), also: '/payments' },
     { to: '/money/expenses', label: 'Expenses', icon: Wallet, show: () => may('expenses') },
+    { to: '/closing', label: 'Day closing', icon: CalendarCheck, show: () => may('closing') },
+    { to: '/day', label: 'Daily report', icon: FileText, show: () => may('reports') },
     { to: '/reports', label: 'Reports', icon: BarChart3, show: () => may('reports') },
   ] },
   { key: 'settings', label: 'Settings', icon: Settings2, items: [
@@ -171,12 +176,13 @@ function Shell() {
   const rail = small && wide;
   useEffect(() => { setOpen(false); setFinding(false); }, [path]);
   useEffect(() => {
+    const disconnect = connectLive();
     const shortcut = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setFinding(true); } };
     const screen = matchMedia(WIDE);
     const resized = () => setWide(screen.matches);
     window.addEventListener('keydown', shortcut);
     screen.addEventListener('change', resized);
-    return () => { window.removeEventListener('keydown', shortcut); screen.removeEventListener('change', resized); };
+    return () => { disconnect(); window.removeEventListener('keydown', shortcut); screen.removeEventListener('change', resized); };
   }, []);
   const shrink = () => { setSmall(!small); remember('glamour-menu-small', !small); };
   const bar = [...TOP, ...GROUPS.flatMap((group) => group.items)].filter((item) => PHONE_BAR.includes(item.to) && visible(item)).sort((a, b) => PHONE_BAR.indexOf(a.to) - PHONE_BAR.indexOf(b.to)).slice(0, 5);
@@ -245,6 +251,9 @@ function Routes({ path }: { path: string }) {
     case 'suppliers': if (!may('purchases.view')) return missing; return !id ? <SuppliersPage /> : number ? <SupplierPage key={number} id={number} /> : missing;
     case 'money': return may('money.view') ? <MoneyPage tab={id || 'unpaid'} /> : missing;
     case 'payments': return may('money.view') && number ? <ReceiptPage key={number} id={number} /> : missing;
+    case 'counts': if (!may('stock.count')) return missing; return !id ? <CountsPage /> : number ? <CountPage key={number} id={number} /> : missing;
+    case 'closing': return may('closing') ? <ClosingPage /> : missing;
+    case 'day': return may('reports') ? <DayPage /> : missing;
     case 'reports': return may('reports') ? <ReportsPage /> : missing;
     case 'settings': return <SettingsPage tab={id} />;
     default: return missing;

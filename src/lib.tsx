@@ -35,8 +35,28 @@ export async function send(method: 'POST' | 'PUT' | 'DELETE', path: string, body
   return result;
 }
 
-/** Loads data and keeps it current: after any save, when the window regains focus, and every 45 seconds unless told otherwise. */
-export function useApi(path: string | null, every = 45_000): { data: Row | null; error: ApiError | null; reload: () => void } {
+/** Opens a Server-Sent Events connection so job moves and notices appear across phones and computers right away. */
+export function connectLive(): () => void {
+  if (typeof EventSource === 'undefined') return () => undefined;
+  let source: EventSource | null = null;
+  try {
+    source = new EventSource('/api/events');
+    source.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data) as { type?: string; toast?: string; vars?: Record<string, unknown> };
+        window.dispatchEvent(new Event('data-changed'));
+        if (payload.type === 'notice' && payload.toast) {
+          const vars = Object.fromEntries(Object.entries(payload.vars ?? {}).map(([k, v]) => [k, typeof v === 'string' ? t(v) : v]));
+          toast(t(payload.toast, vars as Row));
+        }
+      } catch { /* ignore malformed event */ }
+    };
+  } catch { /* fall back to periodic refresh */ }
+  return () => { source?.close(); };
+}
+
+/** Loads data and keeps it current: via real-time events, after any save, when focused, and every 60s as fallback. */
+export function useApi(path: string | null, every = 60_000): { data: Row | null; error: ApiError | null; reload: () => void } {
   const [state, setState] = useState<{ path: string | null; data: Row | null; error: ApiError | null }>({ path: null, data: null, error: null });
   const latest = useRef(0);
   const reload = useCallback(() => {

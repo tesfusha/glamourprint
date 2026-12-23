@@ -1,12 +1,13 @@
-import { cloneElement, isValidElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ChevronDown, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, Plus, Search, X, type Icon } from './icons.ts';
+import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, MoreVertical, Plus, Search, Share2, X, type Icon } from './icons.ts';
 import { Avatar } from '@/components/base/avatar/avatar';
 import { Chip, type ChipColor } from '@/components/base/badges/chip';
 import { Button as BoardButton, ButtonLink } from '@/components/base/buttons/button';
 import { PillTab, PillTabList } from '@/components/base/tabs/pill-tab';
 import { addDays, APPROVAL_LABEL, ethiopianDate, formatDate, money, OPEN_STAGES, OPPORTUNITY_LABEL, phoneDigits, PROFORMA_LABEL, PURCHASE_LABEL, shownStatus, STAGE_LABEL, STAGES, todayInAddis, type Approval, type OpportunityStatus, type PurchaseStatus, type Stage } from '../shared/domain.ts';
 import { lang, t } from './i18n.ts';
-import { params, toast, useApi, useDebounced, type ApiError, type Row } from './lib.tsx';
+import { params, toast, useApi, useDebounced, type ApiError, type Row, Link } from './lib.tsx';
 
 // ---------------------------------------------------------------- page parts
 export function Page({ title, back, actions, children, wide }: { title: ReactNode; back?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean }) {
@@ -100,6 +101,18 @@ export const OpportunityTag = ({ status }: { status: OpportunityStatus }) => <Ta
 const PURCHASE_TAG: Record<PurchaseStatus, ChipColor> = { waiting: 'yellow', rejected: 'rose', ordered: 'blue', part: 'orange', received: 'lime', cancelled: 'neutral' };
 export const PurchaseTag = ({ status }: { status: PurchaseStatus }) => <Tag color={PURCHASE_TAG[status]}>{t(PURCHASE_LABEL[status])}</Tag>;
 
+/** Where a piece of work is on its way from a question to a job, with a link to each step that exists. */
+export function Flow({ now, links = {} }: { now: 'opportunity' | 'price' | 'proforma' | 'job'; links?: Partial<Record<'opportunity' | 'proforma' | 'job', string>> }) {
+  const steps = [['opportunity', t('What the customer wants')], ['price', t('Price approved')], ['proforma', t('Proforma to the customer')], ['job', t('Job')]] as const;
+  const at = steps.findIndex(([key]) => key === now);
+  return (
+    <ol className="flow no-print" aria-label={t('Steps')}>{steps.map(([key, label], index) => {
+      const to = key === 'price' ? undefined : links[key];
+      return <li key={key} className={index < at ? 'past' : index === at ? 'now' : ''} aria-current={index === at ? 'step' : undefined}><i aria-hidden>{index < at ? '✓' : index + 1}</i>{to && index !== at ? <Link to={to}>{label}</Link> : <span>{label}</span>}</li>;
+    })}</ol>
+  );
+}
+
 // ---------------------------------------------------------------- groups that open and close
 /** Reads and saves a small choice in this browser. */
 export function remembered<T>(key: string, fallback: T): T {
@@ -133,7 +146,7 @@ function problemWith(control: Control): string {
   if (validity.valid) return '';
   if (validity.customError) return control.validationMessage;
   if (validity.badInput) return t('Choose a full date');
-  if (validity.valueMissing) return control instanceof HTMLSelectElement ? t('Choose one') : control.type === 'date' ? t('Choose a date') : t('Fill this in');
+  if (validity.valueMissing) return control instanceof HTMLSelectElement || control.closest('.ui-select') ? t('Choose one') : control.type === 'date' || control.closest('.ui-date') ? t('Choose a date') : t('Fill this in');
   if (validity.typeMismatch) return t('Enter an email address like name@example.com');
   if (validity.tooShort) return t('Use at least {n} characters', { n: (control as HTMLInputElement).minLength });
   if (validity.rangeOverflow) return t('Choose {date} or earlier', { date: formatDate((control as HTMLInputElement).max, lang()) });
@@ -143,7 +156,11 @@ function problemWith(control: Control): string {
 /** Shows each problem under its own field and moves to the first one. */
 export function checkFields(root: HTMLElement | null) {
   const wrong = [...(root?.querySelectorAll<Control>(CONTROLS) ?? [])].filter((control) => !control.checkValidity());
-  wrong[0]?.focus();
+  const first = wrong[0];
+  if (first) {
+    const proxy = first.closest('.ui-select, .ui-date')?.querySelector<HTMLElement>('button');
+    (proxy ?? first).focus();
+  }
   return wrong.length === 0;
 }
 /** A label, one control, its hint and its problem. A problem shows after typing and leaving, or on save, and goes once it is fixed. */
@@ -190,13 +207,91 @@ export function NumberInput({ value, onChange, scale = 1, positive, ...rest }: {
     onBlur={() => setText(show(toValue(text)))} />;
 }
 export const MoneyInput = (props: Parameters<typeof NumberInput>[0]) => <NumberInput {...props} scale={100} />;
-/** For long lists. Up to about six answers, use Choice so they are all in view. */
-export function Select({ value, options, onChange, empty, ...rest }: { value: string; options: readonly (string | [string, string])[]; onChange: (value: string) => void; empty?: string } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'>) {
+/** Positions a floating popover near its trigger on wide screens; mobile uses a bottom sheet via CSS. */
+function FloatingSheet({ anchor, onClose, title, children, className = '' }: { anchor: React.RefObject<HTMLElement | null>; onClose: () => void; title?: string; children: ReactNode; className?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<React.CSSProperties>({});
+  const host = anchor.current?.closest('dialog') ?? document.body;
+  useLayoutEffect(() => {
+    const place = () => {
+      if (window.innerWidth <= 820 || !anchor.current || !box.current) { setStyle({}); return; }
+      const rect = anchor.current.getBoundingClientRect();
+      const width = Math.max(rect.width, className.includes('cal-sheet') ? 320 : 220);
+      const maxH = Math.min(380, window.innerHeight - 24);
+      const below = window.innerHeight - rect.bottom - 8;
+      const top = below >= 240 || below >= rect.top ? rect.bottom + 6 : Math.max(12, rect.top - Math.min(box.current.offsetHeight || maxH, maxH) - 6);
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+      setStyle({ position: 'fixed', top, left, minWidth: width, maxWidth: Math.min(420, window.innerWidth - 24) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [anchor, className]);
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [onClose]);
+  return createPortal(
+    <>
+      <div className="sheet-scrim" onClick={onClose} aria-hidden />
+      <div ref={box} className={`float-sheet ${className}`} style={style} role="dialog" aria-modal="true" aria-label={title}>
+        {title && <div className="sheet-head"><span>{title}</span><button type="button" className="icon-button" aria-label={t('Close')} onClick={onClose}><X size={18} aria-hidden /></button></div>}
+        {children}
+      </div>
+    </>,
+    host,
+  );
+}
+
+/** Modern BoardUI dropdown: popover on desktop, bottom sheet on phones, searchable for long lists. */
+export function Select({ value, options, onChange, empty, id, disabled, required, className = '', autoFocus: _auto, 'aria-label': ariaLabel, 'aria-describedby': describedBy, 'aria-invalid': invalid }: {
+  value: string; options: readonly (string | [string, string] | [string, string, string])[]; onChange: (value: string) => void; empty?: string;
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'value' | 'onChange'> & { required?: boolean; 'aria-invalid'?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
+  const items = [
+    ...(empty !== undefined ? [['', empty, ''] as [string, string, string]] : []),
+    ...options.map((option) => (typeof option === 'string' ? [option, t(option), ''] : [option[0], option[1], option[2] ?? '']) as [string, string, string]),
+  ];
+  const current = items.find(([key]) => key === value);
+  const search = items.length >= 7;
+  const term = q.trim().toLowerCase();
+  const shown = term ? items.filter(([, label, sub]) => label.toLowerCase().includes(term) || sub.toLowerCase().includes(term)) : items;
+  const pick = (next: string) => {
+    onChange(next);
+    setOpen(false);
+    setQ('');
+    requestAnimationFrame(() => trigger.current?.focus());
+  };
   return (
-    <select {...rest} value={value} onChange={(event) => onChange(event.target.value)}>
-      {empty !== undefined && <option value="">{empty}</option>}
-      {options.map((option) => { const [key, label] = typeof option === 'string' ? [option, t(option)] : option; return <option key={key} value={key}>{label}</option>; })}
-    </select>
+    <span className={`ui-select ${className}`}>
+      <input type="text" className="sr-proxy" tabIndex={-1} aria-hidden value={value} required={required} onChange={() => undefined}
+        onInvalid={() => trigger.current?.focus()} />
+      <button ref={trigger} id={id} type="button" disabled={disabled} className="select-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} aria-describedby={describedBy} aria-invalid={invalid || undefined}
+        onClick={() => setOpen((was) => !was)}>
+        <span className={current && (current[0] !== '' || empty === undefined) ? '' : 'placeholder'}>{current ? current[1] : empty ?? t('Choose one')}</span>
+        <ChevronDown size={18} aria-hidden />
+      </button>
+      {open && (
+        <FloatingSheet anchor={trigger} onClose={() => { setOpen(false); setQ(''); }} title={ariaLabel || t('Choose one')}>
+          {search && <div className="sheet-search"><Search size={16} aria-hidden /><input type="search" autoFocus value={q} placeholder={t('Search')} onChange={(event) => setQ(event.target.value)} /></div>}
+          <ul className="select-list" role="listbox" aria-label={ariaLabel}>
+            {shown.map(([key, label, sub]) => (
+              <li key={key || '__empty'} role="option" aria-selected={key === value}>
+                <button type="button" className={key === value ? 'active' : ''} onClick={() => pick(key)}>
+                  <span><strong>{label}</strong>{sub && <span className="sub">{sub}</span>}</span>
+                  {key === value && <Check size={16} aria-hidden />}
+                </button>
+              </li>
+            ))}
+            {!shown.length && <li className="note">{t('No match')}</li>}
+          </ul>
+        </FloatingSheet>
+      )}
+    </span>
   );
 }
 type Answer = string | [key: string, label: string, help?: string];
@@ -216,14 +311,92 @@ export const Choice = ({ label, value, options, onChange }: { label: string; val
 export const Choices = ({ label, value, options, onChange }: { label: string; value: string[]; options: readonly Answer[]; onChange: (value: string[]) => void }) =>
   <Answers type="checkbox" label={label} options={options} chosen={(key) => value.includes(key)} onPick={(key) => onChange(value.includes(key) ? value.filter((other) => other !== key) : [...value, key])} />;
 
+const ethPart = (day: string, part: 'day' | 'month' | 'year', language: 'en' | 'am') => {
+  const found = new Intl.DateTimeFormat(`${language === 'am' ? 'am-ET' : 'en'}-u-ca-ethiopic`, { [part]: part === 'month' ? 'short' : 'numeric', timeZone: 'UTC' })
+    .formatToParts(new Date(`${day}T00:00:00Z`)).find((entry) => entry.type === part);
+  return found?.value ?? '';
+};
+const WEEKDAYS = { en: ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'], am: ['እሑ', 'ሰኞ', 'ማክ', 'ረቡ', 'ሐሙ', 'ዓር', 'ቅዳ'] };
+function shiftMonth(ym: string, delta: number) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+function monthCells(ym: string) {
+  const [y, m] = ym.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const lead = first.getUTCDay();
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells: (string | null)[] = Array(lead).fill(null);
+  for (let d = 1; d <= count; d++) cells.push(`${ym}-${String(d).padStart(2, '0')}`);
+  return cells;
+}
+
+/** Dual Gregorian + Ethiopian calendar input. Popover on desktop, bottom sheet on mobile. */
+export function DateInput({ value, onChange, min, max, id, required, disabled, className = '', placeholder, 'aria-label': ariaLabel, 'aria-describedby': describedBy, 'aria-invalid': invalid }: {
+  value: string; onChange: (value: string) => void; min?: string; max?: string; placeholder?: string;
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'value' | 'onChange'> & { required?: boolean; 'aria-invalid'?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const today = todayInAddis();
+  const [month, setMonth] = useState(() => (value && /^\d{4}-\d{2}/.test(value) ? value.slice(0, 7) : today.slice(0, 7)));
+  const trigger = useRef<HTMLButtonElement>(null);
+  const language = lang();
+  useEffect(() => { if (open) setMonth(value && /^\d{4}-\d{2}/.test(value) ? value.slice(0, 7) : today.slice(0, 7)); }, [open]);
+  const cells = monthCells(month);
+  const monthLabel = new Intl.DateTimeFormat(language === 'am' ? 'am-ET-u-ca-gregory' : 'en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
+  const ethStart = `${ethPart(`${month}-01`, 'month', language)} ${ethPart(`${month}-01`, 'year', language)}`;
+  const lastDay = cells[cells.length - 1]!;
+  const ethEnd = `${ethPart(lastDay, 'month', language)} ${ethPart(lastDay, 'year', language)}`;
+  const ethHeader = ethStart === ethEnd ? ethStart : `${ethPart(`${month}-01`, 'month', language)}–${ethEnd}`;
+  const blocked = (day: string) => Boolean((min && day < min) || (max && day > max));
+  const choose = (day: string) => { onChange(day); setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); };
+  const display = /^(19|20)\d\d-/.test(value) ? formatDate(value, language) : '';
+  return (
+    <span className={`ui-date ${className}`}>
+      <input type="text" className="sr-proxy" tabIndex={-1} aria-hidden value={value} required={required} onChange={() => undefined} onInvalid={() => trigger.current?.focus()} />
+      <button ref={trigger} id={id} type="button" disabled={disabled} className="select-trigger date-trigger" aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel} aria-describedby={describedBy} aria-invalid={invalid || undefined}
+        onClick={() => setOpen((was) => !was)}>
+        <span className={display ? '' : 'placeholder'}>{display || placeholder || t('Choose a date')}</span>
+        <Calendar size={17} aria-hidden />
+      </button>
+      {open && (
+        <FloatingSheet anchor={trigger} onClose={() => setOpen(false)} title={ariaLabel || t('Choose a date')} className="cal-sheet">
+          <div className="cal">
+            <div className="cal-nav">
+              <button type="button" className="icon-button" aria-label={t('Previous month')} onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft size={18} aria-hidden /></button>
+              <div className="cal-title"><strong>{monthLabel}</strong><span>{ethHeader} {language === 'am' ? 'ዓ.ም.' : 'E.C.'}</span></div>
+              <button type="button" className="icon-button" aria-label={t('Next month')} onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={18} aria-hidden /></button>
+            </div>
+            <div className="cal-days" aria-hidden>{WEEKDAYS[language].map((d) => <span key={d}>{d}</span>)}</div>
+            <div className="cal-grid">
+              {cells.map((day, idx) => day ? (
+                <button key={day} type="button" disabled={blocked(day)} className={`${day === value ? 'picked' : ''} ${day === today ? 'today' : ''}`} aria-pressed={day === value} aria-label={`${formatDate(day, language)}, ${ethiopianDate(day, language)}`} onClick={() => choose(day)}>
+                  <strong>{Number(day.slice(8))}</strong>
+                  <small>{ethPart(day, 'day', language)}</small>
+                </button>
+              ) : <span key={`e-${idx}`} />)}
+            </div>
+            <div className="cal-foot">
+              {!required && <Button kind="quiet" onClick={() => choose('')}>{t('Clear')}</Button>}
+              <Button kind="quiet" disabled={blocked(today)} onClick={() => choose(today)}>{t('Today')}</Button>
+            </div>
+          </div>
+        </FloatingSheet>
+      )}
+    </span>
+  );
+}
+
 /** The browser may write 12/23/2026, so the date is repeated in words and in the Ethiopian calendar. */
-export function DateField({ label, value, onChange, hint, soon, className, ...rest }: { label: string; value: string; onChange: (value: string) => void; hint?: string; soon?: boolean; className?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+export function DateField({ label, value, onChange, hint, soon, className, min, max, required, disabled }: {
+  label: string; value: string; onChange: (value: string) => void; hint?: string; soon?: boolean; className?: string; min?: string; max?: string; required?: boolean; disabled?: boolean;
+}) {
   const words = /^(19|20)\d\d-/.test(value) ? `${formatDate(value, lang())} · ${ethiopianDate(value, lang())}` : '';
   const quick: [number, string][] = [[1, t('Tomorrow')], [3, t('In 3 days')], [7, t('In a week')]];
   return (
     <Field label={label} className={className} hint={words || hint ? <>{words}{words && hint && <br />}{hint}</> : undefined}
       after={soon && <span className="quick">{quick.map(([days, text]) => { const day = addDays(todayInAddis(), days); return <button key={days} type="button" aria-pressed={value === day} onClick={() => onChange(day)}>{text}</button>; })}</span>}>
-      <input {...rest} type="date" value={value} onChange={(event) => onChange(event.target.value)} />
+      <DateInput value={value} onChange={onChange} min={min} max={max} required={required} disabled={disabled} aria-label={label} />
     </Field>
   );
 }
@@ -379,12 +552,62 @@ export function ReasonDialog({ title, note, submit, onClose, onSubmit, required 
 }
 
 /** Opens WhatsApp with the text filled in, or copies it for Telegram and SMS. Staff press send themselves. */
-export function MessageButtons({ phone, text }: { phone: string; text: string }) {
+export function MessageButtons({ phone, text, altText }: { phone: string; text: string; altText?: { label: string; text: string } }) {
+  const [useAlt, setUseAlt] = useState(false);
   const digits = phoneDigits(phone ?? '');
+  const active = useAlt && altText ? altText.text : text;
   return (
     <>
-      {digits.length >= 9 && <ButtonLink variant="secondary" className="button gap-1" leadingIcon={MessageCircle} href={`https://wa.me/${digits}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">WhatsApp</ButtonLink>}
-      <ActionButton icon={Copy} run={async () => { await navigator.clipboard.writeText(text); toast(t('Message copied')); }}>{t('Copy message')}</ActionButton>
+      {altText && <Button kind="quiet" onClick={() => setUseAlt(!useAlt)}>{useAlt ? 'English' : altText.label}</Button>}
+      {digits.length >= 9 && <ButtonLink variant="secondary" className="button gap-1" leadingIcon={MessageCircle} href={`https://wa.me/${digits}?text=${encodeURIComponent(active)}`} target="_blank" rel="noreferrer">WhatsApp</ButtonLink>}
+      <ActionButton icon={Copy} run={async () => { await navigator.clipboard.writeText(active); toast(t('Message copied')); }}>{t('Copy message')}</ActionButton>
+    </>
+  );
+}
+
+/** Shares or copies a clean deep link to a job/proforma/opportunity without prices (safe for team groups). */
+export function ShareLinkButton({ path, summary, label }: { path: string; summary: string; label?: string }) {
+  const url = `${location.origin}${path}`;
+  const shareText = `${summary}\n${url}`;
+  async function share() {
+    try {
+      if (navigator.share && window.innerWidth <= 820) {
+        await navigator.share({ title: summary, text: summary, url });
+        return;
+      }
+    } catch { /* cancelled or blocked: fall back to copy */ }
+    await navigator.clipboard.writeText(shareText);
+    toast(t('Link copied'));
+  }
+  return <ActionButton icon={Share2} run={share}>{label ?? t('Share link')}</ActionButton>;
+}
+
+/** Compact overflow menu for secondary actions (bottom sheet on phones). */
+export function ActionMenu({ label, items }: { label?: string; items: { key: string; label: string; icon?: Icon; danger?: boolean; run: () => void | Promise<unknown> }[] }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  if (!items.length) return null;
+  return (
+    <>
+      <button ref={trigger} type="button" className="button plain icon-only-small" aria-haspopup="menu" aria-expanded={open} aria-label={label ?? t('More options')} onClick={() => setOpen((was) => !was)}>
+        <MoreVertical size={18} aria-hidden /><span>{label ?? t('More')}</span>
+      </button>
+      {open && (
+        <FloatingSheet anchor={trigger} onClose={() => setOpen(false)} title={label ?? t('More options')}>
+          <ul className="select-list" role="menu">
+            {items.map((item) => (
+              <li key={item.key} role="menuitem">
+                <button type="button" className={item.danger ? 'danger-item' : ''} onClick={async () => {
+                  setOpen(false);
+                  try { await item.run(); } catch (error) { toast((error as Error).message); }
+                }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>{item.icon && <item.icon size={16} aria-hidden />}<strong>{item.label}</strong></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </FloatingSheet>
+      )}
     </>
   );
 }

@@ -1,12 +1,13 @@
 // Business rules shared by the server and the browser.
 // All money is stored as whole santim (1 birr = 100) so totals never drift.
 
-export type Role = 'owner' | 'manager' | 'sales' | 'production' | 'finance';
+export type Role = 'owner' | 'manager' | 'sales' | 'production' | 'stock' | 'finance';
 export const ROLES: Record<Role, string> = {
   owner: 'Admin',
   manager: 'Sales manager',
   sales: 'Sales & front desk',
   production: 'Design & production',
+  stock: 'Stock keeper',
   finance: 'Finance',
 };
 
@@ -19,21 +20,29 @@ const PERMISSIONS = {
   'proformas.edit': ['owner', 'manager', 'sales'],
   // Sets the price of an opportunity, and approves a proforma that differs from the price list.
   'prices.set': ['owner', 'manager'],
-  'jobs.view': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'jobs.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
   'jobs.edit': ['owner', 'manager', 'sales'],
   'jobs.move': ['owner', 'manager', 'sales', 'production'],
-  'stock.view': ['owner', 'manager', 'sales', 'production', 'finance'],
-  'stock.use': ['owner', 'manager', 'sales', 'production'],
-  'stock.receive': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'stock.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
+  'stock.use': ['owner', 'manager', 'sales', 'production', 'stock'],
+  'stock.receive': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
   // Corrections and material details can hide losses, so they stay with admin and finance.
   'stock.manage': ['owner', 'finance'],
+  // Counting is for the stock keeper; accepting the result is `stock.manage`.
+  'stock.count': ['owner', 'stock', 'finance'],
+  // A reprint, or more paper than the job was planned with.
+  'extra.approve': ['owner', 'manager', 'finance'],
   // Everyone sees what is on its way; prices need `costs`, and goods arriving need `stock.receive`.
-  'purchases.view': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'purchases.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
   'purchases.edit': ['owner', 'manager', 'finance'],
-  'purchases.approve': ['owner'],
+  // Finance approves what others ask for; its own purchases go to the admin.
+  'purchases.approve': ['owner', 'finance'],
   'money.view': ['owner', 'manager', 'sales', 'finance'],
   'payments.record': ['owner', 'manager', 'sales', 'finance'],
+  // Work starts on money that finance has seen, not on money somebody wrote down.
+  'payments.confirm': ['owner', 'finance'],
   'payments.void': ['owner', 'finance'],
+  closing: ['owner', 'finance'],
   expenses: ['owner', 'finance'],
   costs: ['owner', 'manager', 'finance'],
   reports: ['owner', 'finance'],
@@ -91,7 +100,10 @@ export const EXPENSE_CATEGORIES = [
   'Materials', 'Rent', 'Salaries', 'Electricity & internet', 'Machine repair', 'Outsourced work', 'Transport', 'Tax', 'Other',
 ] as const;
 export const MATERIAL_CATEGORIES = ['Paper', 'Banner & vinyl', 'Ink & toner', 'Finishing', 'Packaging', 'Blanks & gifts', 'Other'] as const;
-export const SERVICE_CATEGORIES = ['Graphic design', 'Branding', 'Printing', 'Large format', 'Promotional items'] as const;
+export const SERVICE_CATEGORIES = [
+  'Business stationery', 'Marketing prints', 'Books and publications', 'Forms and receipts', 'Labels and stickers', 'Packaging', 'Banners and signs', 'Events and weddings', 'ID and cards',
+  'Promotional items', 'Clothing and textile', 'Calendars, photo and decor', 'Digital and quick services', 'Graphic design', 'Branding', 'Printing', 'Large format',
+] as const;
 export const SOURCES = ['Walk-in', 'Phone', 'Telegram', 'WhatsApp', 'Facebook', 'Website', 'Referral', 'Returning customer'] as const;
 export const CONTACT_KINDS = ['Call', 'Message', 'Visit', 'Complaint', 'Note'] as const;
 export const MOVE_LABEL = {
@@ -127,10 +139,24 @@ export const NOTICES = {
   job_new: ['jobs', 'jobs.view', 'New job: {title}'],
   job_moved: ['jobs', 'jobs.view', '{title} moved to {stage}'],
   job_assigned: ['jobs', 'jobs.view', 'You are assigned to {title}'],
+  job_sent_design: ['jobs', 'jobs.view', 'Sent to design: {title}'],
+  job_deposit_override: ['jobs', 'money.view', 'Job started without the advance payment: {title}'],
   job_changed: ['jobs', 'jobs.view', 'Job changed: {title}'],
   job_price: ['jobs', 'prices.set', 'Job prices differ from the price list: {title}'],
+  job_approval: ['jobs', 'prices.set', 'Job prices need approval: {title}'],
+  job_approved: ['jobs', 'jobs.view', 'Job prices approved: {title}'],
+  job_returned: ['jobs', 'money.view', 'Job prices sent back: {title}'],
   job_cancelled: ['jobs', 'jobs.view', 'Job cancelled: {title}'],
   job_restored: ['jobs', 'jobs.view', 'Job restored: {title}'],
+  job_deposit_met: ['jobs', 'jobs.view', 'Advance confirmed, work can start: {title}'],
+  material_request: ['stock', 'jobs.view', 'Extra material needs approval: {title}'],
+  material_approved: ['stock', 'jobs.view', 'Extra material approved: {title}'],
+  material_refused: ['stock', 'jobs.view', 'Extra material not approved: {title}'],
+  material_taken: ['stock', 'jobs.view', 'Extra material taken: {title}'],
+  stock_damaged: ['stock', 'stock.view', 'Damaged stock: {title}'],
+  count_done: ['stock', 'stock.view', 'Stock count to check: {title}'],
+  count_approved: ['stock', 'stock.view', 'Stock count accepted: {title}'],
+  count_returned: ['stock', 'stock.view', 'Count again: {title}'],
   stock_new: ['stock', 'stock.view', 'New material: {title}'],
   stock_in: ['stock', 'stock.view', 'Stock received: {title}'],
   stock_low: ['stock', 'stock.view', 'Low stock: {title}'],
@@ -147,8 +173,11 @@ export const NOTICES = {
   purchase_cancelled: ['purchases', 'purchases.view', 'Purchase cancelled: {title}'],
   purchase_paid: ['money', 'costs', 'Supplier paid: {title}'],
   payment_in: ['money', 'money.view', 'Payment received: {title}'],
+  payment_check: ['money', 'payments.confirm', 'Check that this payment arrived: {title}'],
+  payment_confirmed: ['money', 'money.view', 'Payment confirmed: {title}'],
   payment_refund: ['money', 'money.view', 'Payment refunded: {title}'],
   payment_void: ['money', 'money.view', 'Receipt voided: {title}'],
+  day_closed: ['money', 'closing', 'Day closed: {title}'],
   expense_new: ['money', 'expenses', 'New expense: {title}'],
   expense_void: ['money', 'expenses', 'Expense voided: {title}'],
 } as const satisfies Record<string, readonly [Section, Permission, string]>;
@@ -164,6 +193,53 @@ export const TOPICS = {
 } as const satisfies Record<string, { section: Section; needs: Permission; path: string }>;
 export type Topic = keyof typeof TOPICS;
 
+/** Product feature groups and material recipes configured per service. */
+export interface SpecGroup {
+  name: string;
+  choices: string[];
+  /** Santim added per unit for a choice. 0 means it costs nothing extra; a choice that is not here has no price yet. */
+  prices?: Record<string, number>;
+}
+export interface RecipeLine {
+  material_id?: number | null; material_name: string; unit?: string; per_qty: number; qty: number; waste_percent?: number;
+  /** Counts only when this choice was made, such as 350 gsm paper. */
+  when?: { group: string; choice: string };
+}
+export interface ExpectedMaterial { material_id: number | null; name: string; unit: string; qty: number; done: boolean; move_id?: number | null }
+export const DESIGN_BY = ['none', 'gp', 'client'] as const;
+export type DesignBy = (typeof DESIGN_BY)[number];
+export const DESIGN_BY_LABEL: Record<DesignBy, string> = {
+  none: 'No design needed',
+  gp: 'Designed by GP',
+  client: 'Client sends artwork',
+};
+
+/** Combines a line's specs cleanly into readable text for proformas, tickets, and messages. */
+export function formatSpecs(specs?: Record<string, string> | null, designBy?: DesignBy | string): string {
+  const parts = Object.entries(specs ?? {}).filter(([, value]) => value && value.trim()).map(([, value]) => value.trim());
+  if (designBy === 'gp') parts.push('Designed by GP');
+  else if (designBy === 'client') parts.push('Client artwork');
+  return parts.join(', ');
+}
+export function formatItemDescription(base: string, specs?: Record<string, string> | null, designBy?: DesignBy | string): string {
+  const detail = formatSpecs(specs, designBy);
+  if (!detail) return base;
+  return base.toLowerCase().includes(detail.toLowerCase()) ? base : `${base} — ${detail}`;
+}
+
+export const COUNT_LABEL = { open: 'Counting', submitted: 'Waiting for a check', approved: 'Accepted', cancelled: 'Cancelled' } as const;
+export type CountStatus = keyof typeof COUNT_LABEL;
+export const REQUEST_LABEL = { waiting: 'Waiting for approval', approved: 'Approved', refused: 'Not approved' } as const;
+
+/** The VAT inside an amount that was paid with VAT. */
+export const vatInside = (amount: number, rate: number) => Math.round((amount * rate) / (100 + rate));
+
+/** The first day of the week (Monday) or month a day is in. */
+export function periodStart(day: string, every: 'week' | 'month'): string {
+  if (every === 'month') return `${day.slice(0, 7)}-01`;
+  return addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+}
+
 /** One material in a cost calculation, at the price it had that day. */
 export interface CostLine { material_id: number; name: string; unit: string; qty: number; price: number }
 export interface Costing { materials: CostLine[]; other: number }
@@ -177,6 +253,8 @@ export interface LineItem {
   qty: number;
   unit: string;
   unit_price: number; // santim
+  specs?: Record<string, string>;
+  design_by?: DesignBy;
 }
 
 /** Area-priced work (banners, stickers) is width × height × copies; everything else is a plain quantity. */
@@ -186,6 +264,36 @@ export function billedQuantity(item: LineItem): number {
 }
 export const lineTotal = (item: LineItem) => Math.round(billedQuantity(item) * item.unit_price);
 
+/** What the price list needs to know about a service. */
+export interface Listed { price: number; unit: string; pricing_mode?: string; auto_max_qty?: number | null; options?: SpecGroup[] }
+/**
+ * The price per unit from the price list: the base price plus what each choice adds. Null when somebody has to set it by hand:
+ * the service is priced per job, the order is very large, a question is open, or a price is missing.
+ */
+export function listPrice(service: Listed | null | undefined, item: { unit: string; qty?: number | null; specs?: Record<string, string> | null }): number | null {
+  if (!service || service.price <= 0 || service.unit !== item.unit || service.pricing_mode === 'manager') return null;
+  if (service.auto_max_qty && (item.qty ?? 0) > service.auto_max_qty) return null;
+  const groups = service.options ?? [];
+  if (Object.entries(item.specs ?? {}).some(([name, value]) => value && !groups.some((group) => group.name === name))) return null;
+  let price = service.price;
+  for (const group of groups) {
+    const extra = group.prices?.[item.specs?.[group.name] ?? ''];
+    if (extra === undefined || !group.choices.includes(item.specs![group.name])) return null;
+    price += extra;
+  }
+  return price;
+}
+/** The recipe lines that belong to the choices made. */
+export const recipeFor = (recipe: RecipeLine[], specs?: Record<string, string> | null) => recipe.filter((line) => !line.when || specs?.[line.when.group] === line.when.choice);
+
+/** Calculates expected materials for a line item from its service recipe. Sheets are whole. */
+export function calcRecipeQty(line: RecipeLine, billed: number): number {
+  const base = (billed / Math.max(line.per_qty || 1, 0.0001)) * (line.qty || 0);
+  const waste = 1 + Math.max(0, line.waste_percent ?? 0) / 100;
+  const qty = Math.round(base * waste * 1000) / 1000;
+  return line.unit === 'sheet' ? Math.ceil(qty) : qty;
+}
+
 export function totals(items: LineItem[], discount: number, vatRate: number) {
   const subtotal = items.reduce((sum, item) => sum + lineTotal(item), 0);
   const appliedDiscount = Math.min(Math.max(0, Math.round(discount || 0)), subtotal);
@@ -193,6 +301,7 @@ export function totals(items: LineItem[], discount: number, vatRate: number) {
   const vat = Math.round((taxable * vatRate) / 100);
   return { subtotal, discount: appliedDiscount, vat, total: taxable + vat };
 }
+export const depositNeeded = (total: number, percent: number) => Math.round((total * Math.max(0, percent)) / 100);
 
 export interface BankAccount { bank: string; holder: string; number: string }
 export interface Settings {
@@ -208,6 +317,14 @@ export interface Settings {
   vat_rate: number;
   valid_days: number;
   deposit_percent: number;
+  /** Which jobs wait for the advance payment. */
+  deposit_for: 'all' | 'gp';
+  design_fee: number; // santim, default fee when designed at GP
+  pickup_hours: string;
+  /** Extra paper for a job: ask first, or take it at once and write why. */
+  extra_material: 'ask' | 'take';
+  count_every: 'week' | 'month' | 'off';
+  count_by: number | null; // a person, or every stock keeper
   terms: string;
   bank_accounts: BankAccount[];
 }
@@ -225,6 +342,12 @@ export const DEFAULT_SETTINGS: Settings = {
   vat_rate: 15,
   valid_days: 7,
   deposit_percent: 50,
+  deposit_for: 'all',
+  design_fee: 50000,
+  pickup_hours: 'Mon–Sat, 8:30 AM – 6:00 PM',
+  extra_material: 'ask',
+  count_every: 'month',
+  count_by: null,
   terms: 'Work starts after design approval and advance payment.\nThe balance is due on delivery.',
   bank_accounts: [],
 };

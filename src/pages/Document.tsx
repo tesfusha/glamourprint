@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { billedQuantity, ethiopianDate, formatDate, money, quantity, type LineItem } from '../../shared/domain.ts';
+import { billedQuantity, ethiopianDate, formatDate, formatSpecs, money, quantity, type LineItem } from '../../shared/domain.ts';
 import { settings, type Row } from '../lib.tsx';
 import { Logo } from '../App.tsx';
 
@@ -11,7 +11,7 @@ export function Sheet({ title, am, number, children, short, sign, stamp }: { tit
   return (
     <div className="pasteboard"><article className={short ? 'sheet short' : 'sheet'} lang="en">
       {['tl', 'tr', 'bl', 'br'].map((corner) => <span key={corner} className={`crop ${corner}`} aria-hidden />)}
-      {stamp && <div className="doc-stamp">{stamp}</div>}
+      {stamp && <><div className="doc-draft" aria-hidden>DRAFT</div><div className="doc-stamp">{stamp}</div></>}
       <header className="doc-head"><div className="doc-logo"><Logo /></div><div className="doc-title"><h2>{title}</h2><div className="am" lang="am">{am}</div><div className="no">{number}</div></div></header>
       {children}
       {sign && <div className="doc-sign"><div>{sign[0]}</div><div>{sign[1]}</div></div>}
@@ -36,7 +36,8 @@ export function DocItems({ items, prices = true }: { items: Row[]; prices?: bool
     <table className="doc-table"><thead><tr><th>#</th><th><Two en="Description" am="ዝርዝር" /></th><th className="num"><Two en="Qty" am="ብዛት" /></th><th><Two en="Unit" am="መለኪያ" /></th>{prices && <><th className="num"><Two en="Unit price" am="ነጠላ ዋጋ" /></th><th className="num"><Two en="Amount" am="ድምር" /></th></>}</tr></thead>
       <tbody>{items.map((item, index) => {
         const sized = item.width && item.height;
-        return <tr key={index}><td>{index + 1}</td><td>{item.description}{sized && <div className="muted">{quantity(item.width)} × {quantity(item.height)} m, {quantity(item.qty)} {item.qty === 1 ? 'copy' : 'copies'}</div>}</td>
+        const specText = formatSpecs(item.specs, item.design_by);
+        return <tr key={index}><td>{index + 1}</td><td><strong>{item.description}</strong>{specText && <div className="muted">{specText}</div>}{sized && <div className="muted">{quantity(item.width)} × {quantity(item.height)} m, {quantity(item.qty)} {item.qty === 1 ? 'copy' : 'copies'}</div>}</td>
           <td className="num">{quantity(billedQuantity(item as LineItem))}</td><td>{item.unit}</td>{prices && <><td className="num">{money(item.unit_price)}</td><td className="num">{money(item.line_total)}</td></>}</tr>;
       })}</tbody></table>
   );

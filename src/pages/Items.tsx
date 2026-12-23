@@ -1,14 +1,22 @@
 import { useState } from 'react';
-import { Plus, Trash2 } from '../icons.ts';
-import { lineTotal, money, totals, UNITS, type LineItem } from '../../shared/domain.ts';
+import { Palette, Plus, Trash2 } from '../icons.ts';
+import { DESIGN_BY_LABEL, lineTotal, listPrice as priceOf, money, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
-import { may, settings, useApi, type Row } from '../lib.tsx';
+import { may, send, settings, toast, useApi, type Row } from '../lib.tsx';
 import { Button, Combo, Field, MoneyInput, NumberInput, Panel, Select } from '../ui.tsx';
 
-export interface DraftItem { key: number; service_id: number | null; description: string; width: number | null; height: number | null; qty: number | null; unit: string; unit_price: number | null }
+export interface DraftItem {
+  key: number; service_id: number | null; description: string; width: number | null; height: number | null; qty: number | null; unit: string; unit_price: number | null;
+  specs: Record<string, string>; design_by: DesignBy;
+}
 let nextKey = 1;
-export const blankItem = (): DraftItem => ({ key: nextKey++, service_id: null, description: '', width: null, height: null, qty: 1, unit: 'pcs', unit_price: null });
-export const toDraft = (row: Row): DraftItem => ({ ...blankItem(), ...Object.fromEntries(['service_id', 'description', 'width', 'height', 'qty', 'unit', 'unit_price'].map((key) => [key, row[key]])) });
+export const blankItem = (): DraftItem => ({ key: nextKey++, service_id: null, description: '', width: null, height: null, qty: 1, unit: 'pcs', unit_price: null, specs: {}, design_by: 'none' });
+export const toDraft = (row: Row): DraftItem => ({
+  ...blankItem(),
+  ...Object.fromEntries(['service_id', 'description', 'width', 'height', 'qty', 'unit', 'unit_price'].map((key) => [key, row[key]])),
+  specs: row.specs && typeof row.specs === 'object' ? { ...row.specs } : {},
+  design_by: (row.design_by ?? 'none') as DesignBy,
+});
 const complete = ({ key: _key, ...item }: DraftItem): LineItem => ({ ...item, qty: item.qty ?? 0, unit_price: item.unit_price ?? 0 });
 /** Untouched rows are left out, so an empty last line never blocks saving. */
 export const toItems = (items: DraftItem[]) => items.filter((item) => item.description.trim() || item.unit_price).map(complete);
@@ -23,22 +31,115 @@ function ServiceInput({ services, value, onChange, ...field }: { services: Row[]
   const exact = services.some((service) => service.name.toLowerCase() === typed);
   // Closest first. Once a service is chosen the others stay in the list, so it can be swapped.
   const distance = (name: string) => (name === typed ? 0 : name.startsWith(typed) ? 1 : name.includes(typed) ? 2 : 3);
-  const options = services.map((service) => ({ service, far: distance(service.name.toLowerCase()) })).filter(({ far }) => exact || far < 3).sort((a, b) => a.far - b.far).map(({ service }) => ({ key: service.id, text: service.name, sub: service.price ? `${money(service.price)} / ${t(service.unit)}` : t(service.category), pick: () => onChange(service.name) }));
+  // "stickers" also finds the products listed under stickers.
+  const nearest = (service: Row) => Math.min(distance(service.name.toLowerCase()), service.subcategory?.toLowerCase().includes(typed) ? 2 : 3);
+  const options = services.map((service) => ({ service, far: nearest(service) })).filter(({ far }) => exact || far < 3).sort((a, b) => a.far - b.far).map(({ service }) => ({ key: service.id, text: service.name, sub: [service.info?.size, service.price && service.pricing_mode !== 'manager' ? `${money(service.price)} / ${t(service.unit)}` : service.subcategory || t(service.category)].filter(Boolean).join(' · '), pick: () => onChange(service.name) }));
   return <Combo {...field} free placeholder={t('Service or description')} text={value} onText={onChange} options={options} open={open} onOpen={setOpen} />;
+}
+
+/** Lets sales pick suggested features for a product and add a new option value directly to the shared dropdown. */
+function SpecEditor({ item, service, onChange, onAddFee, prices }: { item: DraftItem; service?: Row; onChange: (change: Partial<DraftItem>) => void; onAddFee?: (fee: number, forName: string) => void; prices: boolean }) {
+  const [adding, setAdding] = useState<{ group: string; value: string } | null>(null);
+  const [newGroup, setNewGroup] = useState('');
+  const [showNewGroup, setShowNewGroup] = useState(false);
+  const options: SpecGroup[] = service?.options ?? [];
+  const canAdd = may('prices.set') && Boolean(service?.id);
+  const defaultFee = Number(service?.design_fee) || settings().design_fee || 0;
+  const setSpec = (group: string, value: string) => {
+    const next = { ...item.specs };
+    if (value) next[group] = value; else delete next[group];
+    onChange({ specs: next });
+  };
+  async function saveOption(group: string, value: string) {
+    const clean = value.trim();
+    if (!clean || !service?.id) return;
+    try {
+      await send('POST', `/services/${service.id}/option`, { group, value: clean });
+      setSpec(group, clean);
+      setAdding(null);
+      setShowNewGroup(false);
+      setNewGroup('');
+      toast(t('Option added'));
+    } catch (error) { toast((error as Error).message); }
+  }
+  const extraKeys = Object.keys(item.specs).filter((key) => !options.some((g) => g.name === key));
+  if (!service && !Object.keys(item.specs).length && item.design_by === 'none') return null;
+  return (
+    <div className="spec-editor">
+      {service?.info?.size && <p className="hint full">{[service.info.size, service.info.material, service.info.weight].filter(Boolean).join(' · ')}{!options.length && service.info.ask ? <><br />{t('Ask the customer about: {list}', { list: service.info.ask })}</> : null}</p>}
+      {options.map((group) => (
+        <div key={group.name} className="field">
+          <span className="label">{t(group.name)}</span>
+          <Select value={item.specs[group.name] ?? ''} empty={t('Not chosen')} aria-label={t(group.name)}
+            options={[...group.choices.map((choice) => [choice, t(choice)] as [string, string]), ...(item.specs[group.name] && !group.choices.includes(item.specs[group.name]) ? [[item.specs[group.name], item.specs[group.name]] as [string, string]] : [])]}
+            onChange={(value) => setSpec(group.name, value)} />
+          {canAdd && (adding?.group === group.name ? (
+            <div className="add-opt">
+              <input autoFocus placeholder={t('New option')} value={adding.value} onChange={(e) => setAdding({ group: group.name, value: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveOption(group.name, adding.value); } }} />
+              <Button onClick={() => saveOption(group.name, adding.value)}>{t('Add')}</Button>
+            </div>
+          ) : (
+            <button type="button" className="hint link" onClick={() => setAdding({ group: group.name, value: '' })}>+ {t('Add option')}</button>
+          ))}
+        </div>
+      ))}
+      {extraKeys.map((key) => (
+        <div key={key} className="field">
+          <span className="label">{key}</span>
+          <input value={item.specs[key] ?? ''} onChange={(e) => setSpec(key, e.target.value)} />
+        </div>
+      ))}
+      {canAdd && showNewGroup && (
+        <div className="field">
+          <span className="label">{t('New feature')}</span>
+          <div className="add-opt">
+            <input autoFocus placeholder={t('For example: Foil colour')} value={newGroup} onChange={(e) => setNewGroup(e.target.value)} />
+            <Button onClick={() => { if (newGroup.trim()) { setSpec(newGroup.trim(), ''); setAdding({ group: newGroup.trim(), value: '' }); setShowNewGroup(false); setNewGroup(''); } }}>{t('Add')}</Button>
+          </div>
+        </div>
+      )}
+      <div className="design-row">
+        <span className="small muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Palette size={15} aria-hidden /> {t('Design')}:</span>
+        <span className="quick" style={{ marginTop: 0 }}>
+          {(['none', 'gp', 'client'] as DesignBy[]).map((mode) => (
+            <button key={mode} type="button" aria-pressed={item.design_by === mode} onClick={() => onChange({ design_by: mode })}>{t(DESIGN_BY_LABEL[mode])}</button>
+          ))}
+        </span>
+        {prices && item.design_by === 'gp' && onAddFee && (
+          <Button kind="quiet" icon={Plus} onClick={() => onAddFee(defaultFee, item.description)}>{t('Add design fee')}{defaultFee > 0 ? ` (${money(defaultFee)})` : ''}</Button>
+        )}
+        {canAdd && !showNewGroup && <button type="button" className="hint link" onClick={() => setShowNewGroup(true)}>+ {t('Add feature')}</button>}
+      </div>
+    </div>
+  );
 }
 
 /** With `prices` off, only what is wanted is asked. With `approval` on, prices off the list say what happens next. */
 export function ItemsPanel({ value, onChange, prices = true, approval }: { value: Pricing; onChange: (value: Pricing) => void; prices?: boolean; approval?: boolean }) {
   const { data } = useApi('/services');
   const services: Row[] = (data?.rows ?? []).filter((row: Row) => row.active);
-  const listPrice = (item: DraftItem) => { const service = services.find((row) => row.id === item.service_id); return service && service.price > 0 && service.unit === item.unit ? (service.price as number) : null; };
-  const special = value.items.some((item) => (item.description.trim() || item.unit_price) && listPrice(item) !== (item.unit_price ?? 0)) || Boolean(value.discount);
+  const listPrice = (item: DraftItem) => priceOf(services.find((row) => row.id === item.service_id) as Listed | undefined, item);
   const columns = prices ? 'item' : 'item plain';
-  const set = (key: number, change: Partial<DraftItem>) => onChange({ ...value, items: value.items.map((item) => (item.key === key ? { ...item, ...change } : item)) });
+  // A price that came from the list follows the choices; one typed by hand stays.
+  const set = (key: number, change: Partial<DraftItem>) => onChange({ ...value, items: value.items.map((item) => {
+    if (item.key !== key) return item;
+    const next = { ...item, ...change };
+    if ('unit_price' in change || !prices) return next;
+    const before = listPrice(item);
+    const after = listPrice(next);
+    return after !== null && (item.unit_price === null || item.unit_price === before) ? { ...next, unit_price: after } : before !== null && item.unit_price === before && after !== before ? { ...next, unit_price: null } : next;
+  }) });
   // Choosing a name from the price list fills in its unit and price; typing anything else keeps what is there.
   const describe = (item: DraftItem, description: string) => {
     const service = services.find((row) => row.name === description);
-    set(item.key, service ? { description, service_id: service.id, unit: service.unit, unit_price: service.price || item.unit_price } : { description });
+    set(item.key, service ? { description, service_id: service.id, unit: service.unit, ...(item.service_id === service.id ? {} : { specs: {} }) } : { description });
+  };
+  const addDesignFee = (fee: number, forName: string) => {
+    const desc = forName ? `GP Design fee — ${forName}` : 'GP Design fee';
+    if (value.items.some((item) => item.description.toLowerCase() === desc.toLowerCase())) { toast(t('Design fee is already added')); return; }
+    onChange({ ...value, items: [...value.items, { ...blankItem(), description: desc, unit: 'job', qty: 1, unit_price: fee || null }] });
+    toast(t('Design fee added'));
   };
   return (
     <Panel title={t('Items')}>
@@ -48,6 +149,7 @@ export function ItemsPanel({ value, onChange, prices = true, approval }: { value
           // Untouched extra lines are left out on save, so only lines in use are checked.
           const needed = value.items.length === 1 || Boolean(item.description.trim() || item.unit_price);
           const listed = listPrice(item);
+          const service = services.find((row) => row.id === item.service_id);
           const label = (name: string) => `${t(name)}, ${t('item {n}', { n: index + 1 })}`;
           return (
             <div className={columns} key={item.key}>
@@ -58,12 +160,14 @@ export function ItemsPanel({ value, onChange, prices = true, approval }: { value
               {prices && <><Field className="cell" label={t('Unit price')} hint={listed !== null && listed !== item.unit_price ? t('List price {n}', { n: money(listed) }) : undefined}><MoneyInput aria-label={label('Unit price')} placeholder="0.00" value={item.unit_price} onChange={(unit_price) => set(item.key, { unit_price })} /></Field>
                 <div className="amount">{money(lineTotal(complete(item)))}</div></>}
               <button type="button" className="icon-button remove" aria-label={t('Remove item {n}', { n: index + 1 })} disabled={value.items.length === 1} onClick={() => onChange({ ...value, items: value.items.filter((other) => other.key !== item.key) })}><Trash2 size={18} aria-hidden /></button>
+              {!prices && service && <p className="hint calculated">{listed !== null ? t('Calculated price: {amount} birr before VAT. Not approved yet, so do not tell the customer.', { amount: money(lineTotal({ ...complete(item), unit_price: listed })) }) : t('No calculated price for this. The sales manager sets it.')}</p>}
+              <SpecEditor item={item} service={service} prices={prices} onChange={(change) => set(item.key, change)} onAddFee={addDesignFee} />
             </div>
           );
         })}
       </div>
       <div className="add-item"><Button icon={Plus} onClick={() => onChange({ ...value, items: [...value.items, blankItem()] })}>{t('Add item')}</Button></div>
-      {approval && prices && data && special && !may('prices.set') && <p className="panel-note">{t('These prices or the discount differ from the price list. The sales manager approves them before you can send the proforma.')}</p>}
+      {approval && prices && !may('prices.set') && <p className="panel-note">{t('The sales manager approves every price before the customer hears it.')}</p>}
     </Panel>
   );
 }

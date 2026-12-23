@@ -15,7 +15,7 @@ export function strings() {
     for (const match of source.matchAll(/(?:const ROLE_HELP[\s\S]*?\};|const TODO[\s\S]*?\};|const TYPES[^;]*;)/g)) for (const text of match[0].matchAll(/'([A-Z][^']+)'/g)) add(text[1]);
     for (const match of source.matchAll(/error: '([^']+)'/g)) add(match[1]);
   }
-  for (const list of [domain.ROLES, domain.STAGE_LABEL, domain.PROFORMA_LABEL, domain.PURCHASE_LABEL, domain.MOVE_LABEL, domain.APPROVAL_LABEL, domain.OPPORTUNITY_LABEL, domain.SECTIONS]) Object.values(list).forEach(add);
+  for (const list of [domain.ROLES, domain.STAGE_LABEL, domain.PROFORMA_LABEL, domain.PURCHASE_LABEL, domain.MOVE_LABEL, domain.APPROVAL_LABEL, domain.OPPORTUNITY_LABEL, domain.COUNT_LABEL, domain.REQUEST_LABEL, domain.SECTIONS]) Object.values(list).forEach(add);
   for (const [, , text] of Object.values(domain.NOTICES)) add(text);
   // The teams a new system starts with.
   for (const match of readFileSync('server/db.ts', 'utf8').matchAll(/\('([^']+)', '\[/g)) add(match[1]);

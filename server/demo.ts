@@ -1,6 +1,6 @@
 // Sample data for trying the system. Every company, person, phone number and price here is invented.
-import { addDays, todayInAddis, type Role } from '../shared/domain.ts';
-import { all, getSettings, insert, now, one, run, saveSettings, transaction, type Db, type Row } from './db.ts';
+import { addDays, todayInAddis, type Role, type SpecGroup } from '../shared/domain.ts';
+import { all, getSettings, HISTORY_LOCK, insert, now, one, run, saveSettings, transaction, type Db, type Row } from './db.ts';
 import { hashPassword } from './auth.ts';
 import type { Ctx, User } from './http.ts';
 import { customerRoutes } from './api/customers.ts';
@@ -11,6 +11,8 @@ import { moneyRoutes } from './api/money.ts';
 import { opportunityRoutes } from './api/opportunities.ts';
 import { purchaseRoutes } from './api/purchases.ts';
 import { teamRoutes } from './api/team.ts';
+import { closingRoutes } from './api/closing.ts';
+import { countRoutes } from './api/counts.ts';
 import { randomBytes } from 'node:crypto';
 
 const birr = (value: number) => Math.round(value * 100);
@@ -19,19 +21,21 @@ export function seedDemo(db: Db) {
   // Run the real route handlers, so sample records follow the same rules as real ones.
   const handlers = new Map<string, (c: Ctx) => unknown>();
   const register = (method: string, path: string, _permission: string, handler: (c: Ctx) => unknown) => { handlers.set(`${method} ${path}`, handler); };
-  for (const add of [customerRoutes, opportunityRoutes, proformaRoutes, jobRoutes, stockRoutes, purchaseRoutes, moneyRoutes, teamRoutes]) add(register);
+  for (const add of [customerRoutes, opportunityRoutes, proformaRoutes, jobRoutes, stockRoutes, purchaseRoutes, moneyRoutes, teamRoutes, closingRoutes, countRoutes]) add(register);
 
   transaction(db, () => {
     const staff = (name: string, username: string, role: Role): User => ({
-      id: insert(db, 'users', { name, username, role, team_id: { owner: 1, manager: 2, sales: 2, production: 3, finance: 4 }[role], password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
+      id: insert(db, 'users', { name, username, role, team_id: { owner: 1, manager: 2, sales: 2, production: 3, stock: one(db, "SELECT id FROM teams WHERE name = 'Stock keeping'")!.id as number, finance: 4 }[role], password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
     });
     const owner = staff('Hana', 'hana', 'owner');
     const desk = staff('Meron', 'meron', 'sales');
     const designer = staff('Dawit', 'dawit', 'production');
     const printer = staff('Yared', 'yared', 'production');
+    const keeper = staff('Bekele', 'bekele', 'stock');
     const finance = staff('Selam', 'selam', 'finance');
     const manager = staff('Abel', 'abel', 'manager');
-    const post = (path: string, user: User, body: Row, id = 0) => handlers.get(`post ${path}`)!({ db, user, body, id, query: {} }) as { id: number };
+    const call = (method: string, path: string, user: User, body: Row, id = 0) => handlers.get(`${method} ${path}`)!({ db, user, body, id, query: {} }) as { id: number };
+    const post = (path: string, user: User, body: Row, id = 0) => call('post', path, user, body, id);
     const today = todayInAddis();
     /** Special prices in the sample were agreed by the sales manager, as the rules ask. */
     const agree = (id: number) => {
@@ -48,7 +52,13 @@ export function seedDemo(db: Db) {
       'Logo design': 8000, 'Social media graphics': 600, 'Brochure design': 4500, 'Company profile': 15000, 'Brand guidelines': 18000, Letterhead: 9, Envelope: 14,
       'Business cards': 6, Flyers: 11, Brochures: 48, Posters: 160, Packaging: 65, Banner: 420, Sticker: 560, 'Roll-up banner': 4200, 'Promotional items': 450,
     };
-    for (const [name, price] of Object.entries(prices)) run(db, 'UPDATE services SET price = ? WHERE name = ?', birr(price), name);
+    for (const [name, price] of Object.entries(prices)) run(db, 'UPDATE services SET price = ?, active = 1 WHERE name = ?', birr(price), name);
+    // Two catalog products with every choice priced, to show a calculated price.
+    const extras: Record<string, number> = { '250 gsm': 0, '300 gsm': 1, '350 gsm': 1.8, '130 gsm': 0, '150 gsm': 0.6, '170 gsm': 1.1, 'One side': 0, 'Two sides': 1.5, 'No lamination': 0, 'Matt lamination': 0.8, 'Gloss lamination': 0.8, 'Soft-touch (velvet) lamination': 2 };
+    for (const [name, price] of [['Standard business card', 5], ['A5 flyer', 7]] as const) {
+      const options = (JSON.parse(one(db, 'SELECT options FROM services WHERE name = ?', name)!.options) as SpecGroup[]).map((group) => ({ ...group, prices: Object.fromEntries(group.choices.map((choice) => [choice, birr(extras[choice.split(', ').pop()!])])) }));
+      run(db, 'UPDATE services SET price = ?, auto_max_qty = 5000, options = ? WHERE name = ?', birr(price), JSON.stringify(options), name);
+    }
     const line = (name: string, qty: number, description = name, size: [number, number] | null = null, price?: number) => {
       const service = one(db, 'SELECT * FROM services WHERE name = ?', name)!;
       return { service_id: service.id, description, width: size?.[0] ?? null, height: size?.[1] ?? null, qty, unit: service.unit, unit_price: price == null ? service.price : birr(price) };
@@ -98,18 +108,22 @@ export function seedDemo(db: Db) {
       const base = { customer_id: sample.customer, discount: birr(sample.discount ?? 0), vat_rate: 15, items: sample.items };
       const details = { due_date: addDays(today, sample.due), urgent: sample.urgent, assigned_to: sample.who?.id ?? null, instructions: sample.note ?? '' };
       let id: number;
-      if (sample.proforma === false) id = post('/jobs', desk, { ...base, ...details, title: sample.title }).id;
+      if (sample.proforma === false) {
+        id = post('/jobs', desk, { ...base, ...details, title: sample.title }).id;
+        post('/jobs/:id/approve', manager, { approved: true, updated_at: one(db, 'SELECT updated_at FROM jobs WHERE id = ?', id)!.updated_at }, id);
+      }
       else {
-        const quote = post('/proformas', desk, { ...base, subject: sample.title, issue_date: addDays(opened, -2), valid_until: addDays(opened, 5), delivery_time: '5 working days', terms: getSettings(db).terms }).id;
+        const quote = post('/proformas', desk, { ...base, subject: sample.title, issue_date: addDays(opened, -2), valid_until: addDays(today, 5), delivery_time: '5 working days', terms: getSettings(db).terms }).id;
         agree(quote);
         id = post('/proformas/:id/accept', desk, details, quote).id;
-        run(db, 'UPDATE proformas SET created_at = ?, decided_at = ? WHERE id = ?', at(addDays(opened, -2)), at(opened), quote);
+        run(db, 'UPDATE proformas SET created_at = ?, decided_at = ?, valid_until = ? WHERE id = ?', at(addDays(opened, -2)), at(opened), addDays(opened, 5), quote);
       }
       const total = one(db, 'SELECT total FROM jobs WHERE id = ?', id)!.total;
       const share = sample.paid ?? 0.5;
       const pay = (amount: number, on: string) => {
         const method = sample.method ?? 'Bank transfer';
         const paidId = post('/payments', desk, { job_id: id, amount, method, reference: method === 'Cash' ? '' : `SAMPLE-${slip++}`, paid_on: on }).id;
+        post('/payments/:id/confirm', finance, {}, paidId);
         run(db, 'UPDATE payments SET created_at = ? WHERE id = ?', at(on, 8), paidId);
       };
       const finish = addDays(today, -(sample.done ?? 0));
@@ -119,7 +133,9 @@ export function seedDemo(db: Db) {
       for (let step = 1; step <= steps; step++) {
         if (step === 3) for (const [materialId, qty] of sample.uses ?? []) post('/materials/:id/use', printer, { type: 'use', qty, job_id: id }, materialId);
         if (step === 5 && share === 1) pay(total - Math.round(total / 2), finish);
-        post('/jobs/:id/stage', step < 3 ? designer : step < 5 ? printer : desk, { stage: path[step], allow_unpaid: true }, id);
+        // A regular customer may start with less than the advance, which only the sales manager allows.
+        const early = step === 1 && share < 0.5;
+        post('/jobs/:id/stage', early ? manager : step < 3 ? designer : step < 5 ? printer : desk, { stage: path[step], allow_unpaid: true, client_approved: true, ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
       }
       // Spread the history over the days between opening and now.
       const events = db.prepare('SELECT id FROM job_events WHERE job_id = ? ORDER BY id').all(id) as Row[];
@@ -211,7 +227,7 @@ export function seedDemo(db: Db) {
         ['Rent', 'Shop rent', 22000, 24], ['Electricity & internet', 'Electricity and internet', 3100 + month * 140, 20], ['Transport', 'Deliveries', 1800 + month * 90, 9],
       ];
       for (const [category, description, value, back] of costs) {
-        post('/expenses', finance, { category, description, amount: birr(value), method: 'Bank transfer', spent_on: addDays(today, -(month * 30 + back)) });
+        post('/expenses', finance, { category, description, amount: birr(value), method: 'Bank transfer', with_vat: category !== 'Transport', receipt_no: category === 'Transport' ? '' : `SAMPLE-${month}${back}`, spent_on: addDays(today, -(month * 30 + back)) });
       }
     }
     // Resource prices move over the year.
@@ -224,6 +240,20 @@ export function seedDemo(db: Db) {
     reprice(gloss, 14.5, 'New price list from Paper House', 95);
     reprice(flex, 152, 'Dollar rate changed', 40);
     reprice(mug, 168, 'New shipment', 12);
+
+    // The books start three days ago. Yesterday is closed with a small difference.
+    for (const [table, date] of [['payments', 'paid_on'], ['expenses', 'spent_on']]) run(db, `UPDATE ${table} SET closing_id = 0 WHERE ${date} < ?`, addDays(today, -3));
+    const books = handlers.get('get /closings')!({ db, user: finance, body: {}, id: 0, query: { day: addDays(today, -1) } }) as Row;
+    post('/closings', finance, { day: addDays(today, -1), opening: birr(6000), lines: (books.lines as Row[]).map((line) => (line.method === 'Cash'
+      ? { method: 'Cash', counted: line.expected + birr(6000) - birr(50), banked: 0, reason: 'Change given for a taxi, no receipt' } : { method: line.method, counted: line.expected, reason: '' })) });
+    // A finished count waiting for finance, and a reprint waiting for the manager.
+    const { id: counting } = post('/counts', keeper, { category: '' });
+    const lines = all(db, 'SELECT l.id, m.quantity, m.id AS material FROM stock_count_lines l JOIN materials m ON m.id = l.material_id WHERE l.count_id = ?', counting);
+    call('put', '/counts/:id', keeper, {
+      updated_at: one(db, 'SELECT updated_at FROM stock_counts WHERE id = ?', counting)!.updated_at, submit: true, note: '',
+      lines: lines.map((row) => ({ id: row.id, counted: row.material === card ? row.quantity - 14 : row.material === mug ? row.quantity - 3 : row.quantity, damaged: row.material === card ? 6 : 0, note: row.material === card ? 'Wet from the window' : '' })),
+    }, counting);
+    post('/jobs/:id/extra', printer, { material_id: flex, qty: 4.5, kind: 'reprint', reason: 'The blue came out too dark on one banner' }, banners);
 
     // Requests from customers, before they have a price.
     const wanted = ({ unit_price: _price, ...item }: Row) => item;
@@ -258,6 +288,8 @@ export function seedDemo(db: Db) {
     post('/payments', desk, { job_id: banners, amount: birr(2000), method: 'Telebirr', reference: `SAMPLE-${slip++}`, paid_on: today });
     lead('Pharmacy shop sign and labels', 'New branch opens next month. Sign over the door, and labels for medicine bags. Send someone to measure the door.', [line('Banner', 1, 'Shop sign, lit from behind', [3.2, 0.9]), line('Sticker', 1, 'Medicine bag labels', [1.2, 10])],
       { new_customer: { name: 'Adey Pharmacy (sample)', contact_person: 'Betelhem Worku', phone: '0900 00 00 19', address: 'Megenagna, Addis Ababa', source: 'Referral' }, source: 'Referral', needed_on: addDays(today, 9) }, 0);
+    const choices = Object.fromEntries((JSON.parse(one(db, "SELECT options FROM services WHERE name = 'Standard business card'")!.options) as SpecGroup[]).map((group) => [group.name, group.choices[1]]));
+    lead('Cards for two doctors', 'Same design as last year, new phone number.', [{ ...line('Standard business card', 400), specs: choices }], { customer_id: clinic, source: 'Phone', needed_on: addDays(today, 5) }, 0);
     lead('School year calendars', 'A3 wall calendar with 13 pages for each class.', [line('Brochures', 80, 'Wall calendar A3, 13 pages')], { customer_id: school, source: 'Phone', needed_on: addDays(today, 21) }, 0);
     post('/proformas', desk, {
       customer_id: boutique, subject: 'Loyalty cards', items: [line('Business cards', 2000, 'Loyalty card, two sides', null, 4.8)], discount: birr(300), vat_rate: 15, issue_date: today, valid_until: addDays(today, 7), delivery_time: '4 working days', terms: getSettings(db).terms,
@@ -269,6 +301,9 @@ export function seedDemo(db: Db) {
     heard.forEach((row, index) => run(db, 'UPDATE notifications SET created_at = ?, read_at = ? WHERE id = ?', new Date(Date.now() - (6 + index * 9) * 60_000).toISOString(), index > heard.length * 0.7 ? now() : null, row.id));
     for (const table of ['comments', 'job_events']) run(db, `UPDATE ${table} SET created_at = ? WHERE created_at > ?`, new Date(Date.now() - 50 * 60_000).toISOString(), new Date(Date.now() - 60_000).toISOString());
 
+    // Only the sample is trimmed; the lock goes straight back on.
+    db.exec('DROP TRIGGER activity_no_change; DROP TRIGGER activity_no_delete');
     run(db, 'DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 25)');
+    db.exec(HISTORY_LOCK);
   });
 }

@@ -1,11 +1,11 @@
 // An opportunity is a customer's request before it has a price. Sales writes down what is wanted, somebody who may
 // set prices works them out from the resource costs, and sales turns the answer into a proforma.
-import { addDays, can, costOf, lineTotal, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
+import { money, addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeFor, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, day, found, like, num, rowId, text, type Route } from '../http.ts';
 import { notify } from '../notify.ts';
-import { customerFor } from './customers.ts';
-import { priceFields, readItems, refuseStale, saveItems } from './proformas.ts';
+import { contactAnswered, customerFor, recordContact } from './customers.ts';
+import { checkSpecs, cleanSpecs, listedPrice, parseRecipe, parseSpecs, priceFields, readItems, recipeMaterial, refuseStale, saveItems } from './proformas.ts';
 import { loadMaterial } from './stock.ts';
 
 const LIST = `SELECT o.id, o.number, o.title, o.status, o.needed_on, o.source, o.total, o.created_at, o.customer_id, c.name AS customer_name, u.name AS created_by_name,
@@ -13,7 +13,8 @@ const LIST = `SELECT o.id, o.number, o.title, o.status, o.needed_on, o.source, o
     p.number AS proforma_number, p.status AS proforma_status, p.valid_until
   FROM opportunities o JOIN customers c ON c.id = o.customer_id LEFT JOIN users u ON u.id = o.created_by LEFT JOIN proformas p ON p.id = o.proforma_id`;
 const load = (db: Db, id: number) => found(one(db, 'SELECT * FROM opportunities WHERE id = ?', id), 'This opportunity');
-const loadLines = (db: Db, id: number) => all(db, 'SELECT * FROM opportunity_items WHERE opportunity_id = ? ORDER BY position', id);
+const loadLines = (db: Db, id: number): Row[] => all(db, 'SELECT * FROM opportunity_items WHERE opportunity_id = ? ORDER BY position', id)
+  .map((row) => ({ ...row, specs: parseSpecs(row.specs) }));
 
 const read = (body: Row) => ({
   title: text(body, 'title', 'Title', { required: true, max: 200 }), details: text(body, 'details', 'Details', { max: 4000 }), source: text(body, 'source', 'Source', { max: 60 }),
@@ -21,7 +22,22 @@ const read = (body: Row) => ({
 });
 /** What is wanted, without a price: that is for somebody else to decide. */
 const readWanted = (body: Row) => readItems({ items: Array.isArray(body.items) ? body.items.map((item: Row) => ({ ...item, unit_price: 0 })) : [] });
-const same = (a: Row, b: Row) => ['service_id', 'description', 'width', 'height', 'qty', 'unit'].every((key) => (a[key] ?? null) === (b[key] ?? null));
+const same = (a: Row, b: Row) => ['service_id', 'description', 'width', 'height', 'qty', 'unit', 'design_by'].every((key) => (a[key] ?? null) === (b[key] ?? null))
+  && JSON.stringify(cleanSpecs(a.specs)) === JSON.stringify(cleanSpecs(b.specs));
+
+function suggestMaterials(db: Db, item: Row) {
+  if (!item.service_id) return [];
+  const service = one(db, 'SELECT recipe FROM services WHERE id = ?', item.service_id);
+  if (!service) return [];
+  const recipe = parseRecipe(service.recipe);
+  if (!recipe.length) return [];
+  const materials = all(db, 'SELECT id, name, unit, price FROM materials WHERE active = 1');
+  const billed = billedQuantity(item as LineItem);
+  return recipeFor(recipe, item.specs).flatMap((line) => {
+    const mat = recipeMaterial(materials, line.material_id, line.material_name);
+    return mat ? [{ material_id: mat.id, name: mat.name, unit: mat.unit, qty: calcRecipeQty({ ...line, unit: mat.unit }, billed), price: mat.price }] : [];
+  });
+}
 
 function readCosting(db: Db, value: Row | undefined): Costing {
   const lines: Row[] = Array.isArray(value?.materials) ? value.materials : [];
@@ -51,10 +67,15 @@ export function opportunityRoutes(route: Route) {
       FROM opportunities o JOIN customers c ON c.id = o.customer_id LEFT JOIN users u ON u.id = o.created_by LEFT JOIN users m ON m.id = o.priced_by WHERE o.id = ?`, id), 'This opportunity');
     return {
       opportunity,
-      items: loadLines(db, id).map(({ costing, ...item }) => ({
-        ...item, listed: (item.service_id && one(db, 'SELECT price FROM services WHERE id = ? AND unit = ? AND price > 0', item.service_id, item.unit)?.price) || null,
-        ...(can(user.role, 'costs') ? { costing: JSON.parse(costing) } : {}),
-      })),
+      items: loadLines(db, id).map(({ costing, ...item }) => {
+        const parsedCosting = JSON.parse(costing) as Costing;
+        const suggested = can(user.role, 'costs') ? suggestMaterials(db, item) : [];
+        return {
+          ...item,
+          listed: listedPrice(db, item as unknown as LineItem),
+          ...(can(user.role, 'costs') ? { costing: parsedCosting, suggested_materials: suggested } : {}),
+        };
+      }),
       proforma: one(db, 'SELECT id, number, status, valid_until, total, approval FROM proformas WHERE id = ?', opportunity.proforma_id) ?? null,
     };
   });
@@ -62,11 +83,13 @@ export function opportunityRoutes(route: Route) {
   route('post', '/opportunities', 'opportunities.edit', ({ db, user, body }) => {
     const values = read(body);
     const items = readWanted(body);
+    checkSpecs(db, user, items);
     const customer_id = customerFor(db, user, body);
     const number = nextNumber(db, 'OP');
     const id = insert(db, 'opportunities', { ...values, number, customer_id, vat_rate: getSettings(db).vat_rate, created_by: user.id, created_at: now(), updated_at: now() });
-    items.forEach((item, position) => insert(db, 'opportunity_items', { opportunity_id: id, position, ...item, service_id: item.service_id ?? null }));
+    items.forEach((item, position) => insert(db, 'opportunity_items', { opportunity_id: id, position, ...item, service_id: item.service_id ?? null, specs: JSON.stringify(cleanSpecs(item.specs)), design_by: item.design_by ?? 'none' }));
     log(db, user.id, `Added opportunity ${number}: ${values.title}`, `/opportunities/${id}`);
+    recordContact(db, user, customer_id, `Asked for: ${values.title} (${number})`, `/opportunities/${id}`, { kind: ({ 'Walk-in': 'Visit', Phone: 'Call' } as Record<string, string>)[values.source] ?? 'Message' });
     notify(db, user, 'opportunity_new', { title: values.title, link: `/opportunities/${id}`, detail: number, ask: 'prices.set' });
     return { id, number };
   });
@@ -76,15 +99,16 @@ export function opportunityRoutes(route: Route) {
     refuseStale(row, body);
     const values = read(body);
     const items = readWanted(body);
-    const customer_id = customerFor(db, user, body);
     const before = loadLines(db, id);
+    checkSpecs(db, user, items, before);
+    const customer_id = customerFor(db, user, body);
     const changed = items.length !== before.length || items.some((item, index) => !same(item, before[index]));
     if (changed) {
       // Lines that stayed the same keep their price and costs, so only the new ones need work.
       run(db, 'DELETE FROM opportunity_items WHERE opportunity_id = ?', id);
       items.forEach((item, position) => {
         const old = before.find((line) => same(item, line));
-        insert(db, 'opportunity_items', { opportunity_id: id, position, ...item, service_id: item.service_id ?? null, ...(old ? { unit_price: old.unit_price, line_total: old.line_total, costing: old.costing } : {}) });
+        insert(db, 'opportunity_items', { opportunity_id: id, position, ...item, service_id: item.service_id ?? null, specs: JSON.stringify(cleanSpecs(item.specs)), design_by: item.design_by ?? 'none', ...(old ? { unit_price: old.unit_price, line_total: old.line_total, costing: old.costing } : {}) });
       });
     }
     const reprice = changed && row.status === 'priced';
@@ -107,7 +131,7 @@ export function opportunityRoutes(route: Route) {
     for (const item of items) update(db, 'opportunity_items', item.id, { unit_price: item.unit_price, line_total: lineTotal(item), costing: JSON.stringify(item.costing) });
     const prices = priceFields(body, items);
     update(db, 'opportunities', id, { ...prices, status: 'priced', price_note: text(body, 'price_note', 'Note', { max: 1000 }), priced_by: user.id, priced_at: now(), updated_at: now() });
-    log(db, user.id, `Set the price of opportunity ${row.number}`, `/opportunities/${id}`);
+    log(db, user.id, `Set the price of opportunity ${row.number}: ${money(prices.total)} birr`, `/opportunities/${id}`);
     notify(db, user, 'opportunity_priced', { title: row.title, link: `/opportunities/${id}`, detail: row.number, to: [row.created_by] });
     return { id, cost: items.reduce((sum, item) => sum + costOf(item.costing), 0) };
   });
@@ -144,6 +168,8 @@ export function opportunityRoutes(route: Route) {
     if (row.status === 'lost') return { id };
     const reason = text(body, 'reason', 'Reason', { max: 300 });
     update(db, 'opportunities', id, { status: 'lost', lost_reason: reason, updated_at: now() });
+    contactAnswered(db, `/opportunities/${id}`);
+    recordContact(db, user, row.customer_id, `Did not go on with ${row.number}${reason ? `: ${reason}` : ''}`, `/opportunities/${id}`);
     log(db, user.id, `Marked opportunity ${row.number} as lost${reason ? `: ${reason}` : ''}`, `/opportunities/${id}`);
     notify(db, user, 'opportunity_lost', { title: row.title, link: `/opportunities/${id}`, detail: reason || row.number, to: [row.created_by] });
     return { id };
