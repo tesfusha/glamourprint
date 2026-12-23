@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/app.ts';
 import { MIGRATIONS, openDb, type Row } from '../server/db.ts';
+import { seedCatalog } from '../server/catalog.ts';
 import { seedDemo } from '../server/demo.ts';
 import { addDays, todayInAddis } from '../shared/domain.ts';
 
@@ -37,8 +38,10 @@ const item = (extra: Row = {}) => ({ service_id: cards, description: 'Business c
 const quote = (customer_id: number, extra: Row = {}) => ({ customer_id, subject: 'Cards', issue_date: today, valid_until: addDays(today, 7), discount: 0, vat_rate: 15, items: [item()], ...extra });
 let phone = 100;
 const newCustomer = async () => (await ok('owner', 'POST', '/customers', { name: `Customer ${++phone}`, phone: `0911000${phone}` })).id as number;
+const agree = async (id: number) => ok('manager', 'POST', `/proformas/${id}/approve`, { approved: true, updated_at: (await ok('manager', 'GET', `/proformas/${id}`)).proforma.updated_at });
 async function newJob(extra: Row = {}) {
   const { id } = await ok('sales', 'POST', '/proformas', quote(await newCustomer(), extra));
+  await agree(id);
   return (await ok('sales', 'POST', `/proformas/${id}/accept`, { due_date: addDays(today, 5) })).id as number;
 }
 
@@ -110,6 +113,7 @@ test('the server works out totals itself', async () => {
 
 test('accepting a proforma opens exactly one job with the same price', async () => {
   const { id } = await ok('sales', 'POST', '/proformas', quote(await newCustomer()));
+  await agree(id);
   await ok('sales', 'POST', `/proformas/${id}/status`, { status: 'sent' });
   const job = await ok('sales', 'POST', `/proformas/${id}/accept`, { due_date: addDays(today, 3), urgent: true });
   assert.equal((await call('sales', 'POST', `/proformas/${id}/accept`, { due_date: today })).status, 400);
@@ -147,7 +151,8 @@ test('payments cannot exceed the balance or reuse a bank slip', async () => {
 
 test('handing over an unpaid job needs a clear decision', async () => {
   const id = await newJob();
-  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage });
+  await ok('sales', 'POST', '/payments', { job_id: id, amount: 345000, method: 'Cash', paid_on: today });
+  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage, client_approved: true });
   assert.equal((await call('production', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true })).status, 400);
   const warning = await call('sales', 'POST', `/jobs/${id}/stage`, { stage: 'delivered' });
   assert.deepEqual([warning.status, warning.data.code], [409, 'unpaid']);
@@ -158,6 +163,7 @@ test('handing over an unpaid job needs a clear decision', async () => {
 
 test('a job moved by someone else is not moved twice', async () => {
   const id = await newJob();
+  await ok('sales', 'POST', '/payments', { job_id: id, amount: 345000, method: 'Cash', paid_on: today });
   await ok('production', 'POST', `/jobs/${id}/stage`, { stage: 'approval', from: 'design' });
   assert.equal((await call('sales', 'POST', `/jobs/${id}/stage`, { stage: 'approval', from: 'design' })).status, 409);
 });
@@ -376,17 +382,18 @@ test('changing what is wanted asks for a new price, other changes do not', async
   assert.equal((await load()).opportunity.status, 'new');
 });
 
-test('a price off the price list, or a discount, waits for the manager', async () => {
+test('every price waits for the manager, and a change asks again', async () => {
   const customer = await newCustomer();
   const save = (extra: Row) => ok('sales', 'POST', '/proformas', quote(customer, extra));
-  assert.equal((await save({})).approval, 'ok');
+  assert.equal((await save({})).approval, 'waiting', 'also at the price on the list');
+  assert.equal((await save({ vat_rate: 0 })).approval, 'waiting');
   assert.equal((await save({ discount: 100 })).approval, 'waiting');
   assert.equal((await save({ items: [{ description: 'Something new', qty: 1, unit: 'pcs', unit_price: 100 }] })).approval, 'waiting');
   const { id } = await save({ items: [item({ unit_price: 500 })] });
   for (const [path, body] of [['status', { status: 'sent' }], ['accept', { due_date: today }]] as const) assert.equal((await call('sales', 'POST', `/proformas/${id}/${path}`, body)).status, 400, path);
   const load = async () => ok('manager', 'GET', `/proformas/${id}`);
   let { proforma, changes } = await load();
-  assert.deepEqual([changes[0].price, changes[0].listed], [500, 600]);
+  assert.deepEqual([changes[0].price, changes[0].listed], [500, null], 'its choices have no prices yet');
   assert.equal((await call('manager', 'POST', `/proformas/${id}/approve`, { approved: false, updated_at: proforma.updated_at })).status, 400, 'sending back needs a reason');
   await ok('manager', 'POST', `/proformas/${id}/approve`, { approved: false, reason: 'At least 5.50', updated_at: proforma.updated_at });
   assert.deepEqual([(await news('sales'))[0].notice, (await news('sales'))[0].detail], ['proforma_returned', 'At least 5.50']);
@@ -395,10 +402,13 @@ test('a price off the price list, or a discount, waits for the manager', async (
   assert.equal((await call('manager', 'POST', `/proformas/${id}/approve`, { approved: true, updated_at: proforma.updated_at })).status, 409, 'it changed since it was read');
   await ok('manager', 'POST', `/proformas/${id}/approve`, { approved: true, updated_at: (await load()).proforma.updated_at });
   const edit = async (price: number, qty = 1000) => { await ok('sales', 'PUT', `/proformas/${id}`, quote(customer, { items: [item({ unit_price: price, qty })], updated_at: (await load()).proforma.updated_at })); return (await load()).proforma.approval; };
-  assert.equal(await edit(550, 1200), 'ok', 'an agreed price stays agreed for a bigger order');
-  assert.equal(await edit(540, 1200), 'waiting', 'a lower one does not');
-  assert.equal(await edit(600), 'ok', 'back on the list');
-  await ok('sales', 'POST', `/proformas/${id}/status`, { status: 'sent' });
+  assert.equal(await edit(550), 'ok', 'nothing about the price changed');
+  assert.equal(await edit(550, 1200), 'waiting', 'another quantity');
+  await agree(id);
+  await ok('sales', 'PUT', `/proformas/${id}`, quote(customer, { vat_rate: 0, items: [item({ unit_price: 550, qty: 1200 })], updated_at: (await load()).proforma.updated_at }));
+  assert.equal((await load()).proforma.approval, 'waiting', 'leaving out VAT');
+  await agree(id);
+  assert.equal((await call('sales', 'POST', `/proformas/${id}/status`, { status: 'sent' })).status, 200);
   assert.equal((await ok('manager', 'POST', '/proformas', quote(customer, { items: [item({ unit_price: 400 })] }))).approval, 'ok', 'the manager decides on the spot');
 });
 
@@ -565,8 +575,9 @@ test('specs, recipes, 50% deposit gate for GP design, check-off, and watchers wo
     recipe: [{ material_id: mat, material_name: 'Art Card Test 300g', per_qty: 100, qty: 10, waste_percent: 10 }],
   });
 
-  // Sales adds a brand-new option value right to the shared dropdown
-  const added = await ok('sales', 'POST', `/services/${card.id}/option`, { group: 'Lamination', value: 'Gold foil' });
+  // The sales manager adds a brand-new option value right to the shared dropdown; sales choose from it
+  assert.equal((await call('sales', 'POST', `/services/${card.id}/option`, { group: 'Lamination', value: 'Gold foil' })).status, 403);
+  const added = await ok('manager', 'POST', `/services/${card.id}/option`, { group: 'Lamination', value: 'Gold foil' });
   assert.ok(added.options.find((g: Row) => g.name === 'Lamination').choices.includes('Gold foil'));
 
   // Opportunity carries specs and design_by='gp', and auto-suggests material quantities to manager
@@ -612,4 +623,118 @@ test('specs, recipes, 50% deposit gate for GP design, check-off, and watchers wo
   assert.equal(watchOn.watching, true);
   const watchOff = await ok('manager', 'POST', `/jobs/${job.id}/watch`, { watching: false });
   assert.equal(watchOff.watching, false);
+});
+
+const product = async (name: string) => (await ok('owner', 'GET', '/services')).rows.find((row: Row) => row.name === name) as Row;
+const PAPER = (gsm: number) => `Thick card (art card), ${gsm} gsm`;
+/** A business card with every choice priced, and two papers in stock. */
+async function pricedCard() {
+  const row = await product('Standard business card');
+  const extra: Row = { [PAPER(250)]: 0, [PAPER(300)]: 100, [PAPER(350)]: 180, 'One side': 0, 'Two sides': 150, 'No lamination': 0, 'Matt lamination': 80, 'Gloss lamination': 80, 'Soft-touch (velvet) lamination': 200 };
+  await ok('owner', 'PUT', `/services/${row.id}`, { ...row, active: true, price: 500, auto_max_qty: 1000, options: row.options.map((group: Row) => ({ ...group, prices: Object.fromEntries(group.choices.map((name: string) => [name, extra[name]])) })) });
+  return row.id as number;
+}
+const choices = (gsm: number, extra: Row = {}) => ({ Paper: PAPER(gsm), Sides: 'Two sides', Lamination: 'Matt lamination', ...extra });
+
+test('the catalog fills the price list once, without prices', async () => {
+  const { rows } = await ok('owner', 'GET', '/services');
+  const catalog = rows.filter((row: Row) => row.catalog_id);
+  assert.equal(catalog.length, 110);
+  assert.equal(new Set(catalog.map((row: Row) => row.category)).size, 13);
+  assert.equal(new Set(catalog.map((row: Row) => `${row.category}/${row.subcategory}`)).size, 58);
+  assert.equal(catalog.filter((row: Row) => row.pricing_mode === 'auto').length, 14);
+  const fresh = openDb(':memory:');
+  const count = (sql: string) => fresh.prepare(sql).get()!.n;
+  assert.equal(count('SELECT COUNT(*) AS n FROM services WHERE price > 0'), 0);
+  assert.equal(count("SELECT COUNT(*) AS n FROM services WHERE name = 'Letterhead'"), 1, 'a product that was there is not added again');
+  assert.equal(count('SELECT COUNT(*) AS n FROM services WHERE catalog_id IS NOT NULL AND active = 1'), 110);
+  assert.equal(count("SELECT COUNT(*) AS n FROM services WHERE name = 'Company profile' AND category = 'Branding'"), 1, 'designing a profile is not printing one');
+  const before = count('SELECT COUNT(*) AS n FROM services');
+  seedCatalog(fresh);
+  assert.equal(count('SELECT COUNT(*) AS n FROM services'), before);
+  fresh.close();
+});
+
+test('the choices change the calculated price, and a missing one leaves it to the manager', async () => {
+  const id = await pricedCard();
+  const listed = async (extra: Row, specs: Row) => {
+    const made = await ok('sales', 'POST', '/opportunities', { customer_id: await newCustomer(), title: 'Cards', items: [{ service_id: id, description: 'Standard business card', qty: 200, unit: 'pcs', specs, ...extra }] });
+    return (await ok('sales', 'GET', `/opportunities/${made.id}`)).items[0].listed;
+  };
+  assert.equal(await listed({}, choices(300)), 830, '5.00 + 1.00 + 1.50 + 0.80');
+  assert.equal(await listed({}, choices(250)), 730);
+  assert.equal(await listed({ qty: 1000 }, choices(300)), 830);
+  assert.equal(await listed({ qty: 1001 }, choices(300)), null, 'above the largest quantity');
+  assert.equal(await listed({}, { Paper: PAPER(300), Sides: 'One side' }), null, 'lamination was not chosen');
+  const bad = await call('sales', 'POST', '/opportunities', { customer_id: await newCustomer(), title: 'Cards', items: [{ service_id: id, description: 'Standard business card', qty: 200, unit: 'pcs', specs: choices(300, { Paper: '90 gsm' }) }] });
+  assert.equal(bad.status, 400);
+  const box = await product('Product box');
+  assert.equal(await listed({ service_id: box.id, description: 'Product box' }, {}), null);
+});
+
+test('the material follows the paper that was chosen, and the quantity', async () => {
+  const card = await pricedCard();
+  const thick = await newMaterial({ name: 'Art card 350 gsm, A4' });
+  await newMaterial({ name: 'Art card 300 gsm, A4' });
+  const lines = (qty: number) => [{ service_id: card, description: 'Standard business card', qty, unit: 'pcs', unit_price: 910, specs: choices(350, { Lamination: 'No lamination' }) }];
+  const body = (qty: number, extra: Row = {}) => ({ title: 'Cards', due_date: today, discount: 0, vat_rate: 15, items: lines(qty), ...extra });
+  const { id } = await ok('manager', 'POST', '/jobs', { ...body(200), customer_id: await newCustomer() });
+  const load = async () => ok('manager', 'GET', `/jobs/${id}`);
+  const expected = async () => (await load()).expected_materials.map((row: Row) => [row.material_id, row.qty, row.done]);
+  assert.deepEqual(await expected(), [[thick, 21, false]], '20 sheets and 5% waste');
+  await ok('production', 'POST', `/jobs/${id}/materials/check`, { index: 0, done: true });
+  await ok('manager', 'PUT', `/jobs/${id}`, body(2000, { updated_at: (await load()).job.updated_at }));
+  assert.deepEqual(await expected(), [[thick, 21, true], [thick, 189, false]], 'what was used stays, the rest is still to come');
+});
+
+test('a job opened by sales waits for the manager before work or money', async () => {
+  const customer_id = await newCustomer();
+  const body = { customer_id, title: 'Walk-in cards', due_date: today, discount: 0, vat_rate: 15, items: [item({ unit_price: 1 })] };
+  const { id, approval } = await ok('sales', 'POST', '/jobs', body);
+  assert.equal(approval, 'waiting');
+  assert.equal((await news('manager'))[0].notice, 'job_approval');
+  assert.ok((await ok('manager', 'GET', '/today')).todo.some((row: Row) => row.kind === 'approve_job' && row.link === `/jobs/${id}`));
+  const pay = () => call('sales', 'POST', '/payments', { job_id: id, amount: 100, method: 'Cash', paid_on: today });
+  const move = (extra: Row = {}) => call('production', 'POST', `/jobs/${id}/stage`, { stage: 'approval', ...extra });
+  assert.deepEqual([(await pay()).status, (await move()).status, (await call('production', 'POST', `/jobs/${id}/send-design`, {})).status], [400, 400, 400]);
+  assert.equal((await call('sales', 'POST', `/jobs/${id}/approve`, { approved: true })).status, 403);
+  const load = async (who = 'sales') => (await ok(who, 'GET', `/jobs/${id}`)).job;
+  await ok('manager', 'POST', `/jobs/${id}/approve`, { approved: false, reason: 'Far too low', updated_at: (await load()).updated_at });
+  assert.equal((await news('sales'))[0].detail, 'Far too low');
+  await ok('sales', 'PUT', `/jobs/${id}`, { ...body, items: [item()], updated_at: (await load()).updated_at });
+  assert.equal((await load()).approval, 'waiting');
+  await ok('manager', 'POST', `/jobs/${id}/approve`, { approved: true, updated_at: (await load()).updated_at });
+  assert.equal((await pay()).status, 200);
+  await ok('sales', 'PUT', `/jobs/${id}`, { ...body, items: [item()], instructions: 'Call first', updated_at: (await load()).updated_at });
+  assert.equal((await load()).approval, 'ok', 'an instruction is not a price');
+});
+
+test('printing needs the advance and the word of the customer, on every kind of job', async () => {
+  const id = await newJob();
+  const move = (stage: string, extra: Row = {}, who = 'production') => call(who, 'POST', `/jobs/${id}/stage`, { stage, ...extra });
+  assert.equal((await move('printing', { client_approved: true })).data.code, 'deposit', 'no design by us, and still an advance');
+  await ok('sales', 'POST', '/payments', { job_id: id, amount: 345000, method: 'Cash', paid_on: today });
+  assert.equal((await move('printing')).data.code, 'client_approval');
+  assert.equal((await move('approval')).status, 200);
+  assert.equal((await move('printing')).data.code, 'client_approval');
+  assert.equal((await move('printing', { client_approved: true, client_note: 'WhatsApp' })).status, 200);
+  const { job, events } = await ok('sales', 'GET', `/jobs/${id}`);
+  assert.ok(job.client_approved_at && events.some((event: Row) => event.note === 'Customer approved: WhatsApp' && event.user_name === 'Production'));
+  await move('design');
+  assert.equal((await move('printing')).data.code, 'client_approval', 'a new design is approved again');
+  const { settings } = (await call('owner', 'GET', '/session')).data;
+  await ok('owner', 'PUT', '/settings', { ...settings, deposit_for: 'gp' });
+  const other = await newJob();
+  await ok('production', 'POST', `/jobs/${other}/stage`, { stage: 'approval' });
+  await ok('owner', 'PUT', '/settings', { ...settings, deposit_for: 'all' });
+});
+
+test('an expired proforma is not accepted, and a new date asks again', async () => {
+  const customer = await newCustomer();
+  const old = { issue_date: addDays(today, -20), valid_until: addDays(today, -10) };
+  const { id } = await ok('sales', 'POST', '/proformas', quote(customer, old));
+  await agree(id);
+  assert.equal((await call('sales', 'POST', `/proformas/${id}/accept`, { due_date: today })).status, 400);
+  const { updated_at } = (await ok('sales', 'GET', `/proformas/${id}`)).proforma;
+  assert.equal((await ok('sales', 'PUT', `/proformas/${id}`, quote(customer, { updated_at }))).approval, 'waiting');
 });

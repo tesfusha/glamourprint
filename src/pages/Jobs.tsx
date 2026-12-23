@@ -23,6 +23,8 @@ export function StaffSelect({ value, onChange, ...field }: { value: number | nul
 export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode] {
   const [unpaid, setUnpaid] = useState<{ job: Row; message: string } | null>(null);
   const [deposit, setDeposit] = useState<{ job: Row; to: Stage; message: string } | null>(null);
+  const [client, setClient] = useState<{ job: Row; to: Stage } | null>(null);
+  const [how, setHow] = useState('');
   const [reason, setReason] = useState('');
   async function move(job: Row, to: Stage) {
     if (job.stage === to) return;
@@ -32,6 +34,7 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
     } catch (error) {
       if (error instanceof ApiError && error.data.code === 'unpaid') return setUnpaid({ job, message: error.message });
       if (error instanceof ApiError && error.data.code === 'deposit') { setReason(''); return setDeposit({ job, to, message: error.message }); }
+      if (error instanceof ApiError && error.data.code === 'client_approval') { setHow(''); return setClient({ job, to }); }
       window.dispatchEvent(new Event('data-changed'));
       throw error;
     }
@@ -45,11 +48,27 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
           <p>{unpaid.message}</p><p>{t('The balance stays in the unpaid list until it is settled.')}</p>
         </FormDialog>
       )}
+      {client && (
+        <FormDialog title={t('Has the customer approved it?')} submit={t('Yes, the customer approved')} onClose={() => setClient(null)}
+          onSubmit={async () => {
+            await send('POST', `/jobs/${client.job.id}/stage`, { stage: client.to, from: client.job.stage, client_approved: true, client_note: how });
+            toast(t('{number} moved to {stage}', { number: client.job.number, stage: t(STAGE_LABEL[client.to]) }));
+          }}>
+          <p>{t('Printing starts only after the customer has checked the names, numbers and design of {title}. Your name is saved with this answer.', { title: client.job.title })}</p>
+          <Field label={t('How the customer approved')}><input placeholder={t('For example: WhatsApp, today at 10:30')} value={how} onChange={(event) => setHow(event.target.value)} /></Field>
+        </FormDialog>
+      )}
       {deposit && (
-        <FormDialog danger={canOverride} title={t('50% advance needed')} submit={canOverride ? t('Proceed anyway') : t('OK')} onClose={() => setDeposit(null)}
+        <FormDialog danger={canOverride} title={t('Advance payment needed')} submit={canOverride ? t('Proceed anyway') : t('OK')} onClose={() => setDeposit(null)}
           onSubmit={async () => {
             if (!canOverride) return;
-            await send('POST', `/jobs/${deposit.job.id}/stage`, { stage: deposit.to, from: deposit.job.stage, deposit_override: true, deposit_reason: reason });
+            try {
+              await send('POST', `/jobs/${deposit.job.id}/stage`, { stage: deposit.to, from: deposit.job.stage, deposit_override: true, deposit_reason: reason });
+            } catch (error) {
+              // Both questions apply when a job skips ahead: the answer about the customer comes first.
+              if (error instanceof ApiError && error.data.code === 'client_approval') throw new Error(t('Move it to Client approval first'));
+              throw error;
+            }
             toast(t('{number} moved to {stage}', { number: deposit.job.number, stage: t(STAGE_LABEL[deposit.to]) }));
           }}
           extra={may('payments.record') && <Button kind="primary" onClick={() => { const jobId = deposit.job.id; setDeposit(null); navigate(`/jobs/${jobId}?pay=1`); }}>{t('Record payment')}</Button>}>
@@ -65,13 +84,14 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
 function JobCard({ job, move, drag }: { job: Row; move: (job: Row, to: Stage) => Promise<void>; drag: (job: Row | null) => void }) {
   const next = nextStage(job.stage);
   const days = daysBetween(todayInAddis(new Date(job.stage_since)), todayInAddis());
-  const needsDeposit = job.design_by === 'gp' && job.stage === 'design' && job.deposit_met === false;
+  const needsDeposit = job.stage === 'design' && job.deposit_met === false;
   return (
     <article className="job-card" draggable={may('jobs.move')} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', job.number); drag(job); }} onDragEnd={() => drag(null)}>
       <Link to={`/jobs/${job.id}`} draggable={false}>{job.title}</Link>
       <div className="small">{job.customer_name}</div>
       <div className="line"><Due day={job.due_date} />{job.urgent ? <Urgent /> : job.assignee && <Person name={job.assignee} />}</div>
-      {needsDeposit && <div className="line"><span className="warn-text">{t('Needs 50% advance')}</span></div>}
+      {job.approval !== 'ok' && <div className="line"><span className="warn-text">{t('Price not approved')}</span></div>}
+      {needsDeposit && <div className="line"><span className="warn-text">{t('Needs the advance')}</span></div>}
       {job.balance > 0 && job.stage === 'ready' && <div className="line"><span className="bad-text">{t('Owes {amount}', { amount: money(job.balance) })}</span></div>}
       <div className="line">{days > 0 && <span className="muted">{days === 1 ? t('1 day here') : t('{n} days here', { n: days })}</span>}{next && may('jobs.move') && <ActionButton kind="quiet" icon={ArrowRight} run={() => move(job, next)}>{t(STAGE_LABEL[next])}</ActionButton>}</div>
     </article>
@@ -88,7 +108,7 @@ function JobTable({ rows, show, move }: { rows: Row[]; show: string; move: (job:
       <tbody>{rows.map((job) => {
         const next = nextStage(job.stage);
         return (
-          <tr key={job.id} style={patch(job)}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <Urgent /> : null}<span className="sub">{job.number}{job.design_by === 'gp' && job.stage === 'design' && job.deposit_met === false ? ` · ${t('Needs 50% advance')}` : ''}</span></td><td><StageFill job={job} /></td><td>{job.customer_name}</td><td>{day(job)}</td>
+          <tr key={job.id} style={patch(job)}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <Urgent /> : null}<span className="sub">{job.number}{job.approval !== 'ok' ? ` · ${t('Price not approved')}` : ''}{job.stage === 'design' && job.deposit_met === false ? ` · ${t('Needs the advance')}` : ''}</span></td><td><StageFill job={job} /></td><td>{job.customer_name}</td><td>{day(job)}</td>
             <td>{job.assignee ? <Person name={job.assignee} /> : <span className="muted">{t('Nobody yet')}</span>}</td>{may('money.view') && <td className="num">{job.balance ? money(job.balance) : <span className="muted">{job.cancelled_at ? '—' : t('Paid')}</span>}</td>}
             {open && may('jobs.move') && <td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}>{next && <ActionButton kind="quiet" icon={ArrowRight} run={() => move(job, next)}>{t(STAGE_LABEL[next])}</ActionButton>}</div></td>}</tr>
         );
@@ -167,7 +187,7 @@ export function JobEditor({ id }: { id: number }) {
       const saved = await send(id ? 'PUT' : 'POST', id ? `/jobs/${id}` : '/jobs', { ...form, ...chosen.body(), items: toItems(pricing.items), discount: pricing.discount ?? 0, vat_rate: pricing.vat_rate });
       unsaved.saved();
       navigate(`/jobs/${saved.id}`, true);
-      toast(t('Job saved'));
+      toast(saved.approval === 'waiting' ? t('Saved. The sales manager was asked to approve the prices.') : t('Job saved'));
     } catch (problem) { if (!chosen.refused(problem)) setError((problem as Error).message); window.scrollTo(0, 0); }
   }
   const title = id ? t('Edit job') : t('New job');
@@ -186,7 +206,7 @@ export function JobEditor({ id }: { id: number }) {
           <label className="check"><input type="checkbox" checked={form.urgent} onChange={(event) => setForm({ ...form, urgent: event.target.checked })} />{t('Urgent')}</label>
           {form.design_by === 'client' && <label className="check"><input type="checkbox" checked={form.artwork_received} onChange={(event) => setForm({ ...form, artwork_received: event.target.checked })} />{t('Client artwork received')}</label>}
         </div></Panel>
-        <ItemsPanel value={pricing} onChange={setPricing} />
+        <ItemsPanel value={pricing} onChange={setPricing} approval />
         <div className="columns"><Panel><div className="panel-body stack">
           <Field label={t('Instructions for the workshop')}><textarea rows={4} placeholder={t('Paper, colours, finishing, delivery')} value={form.instructions} onChange={(event) => setForm({ ...form, instructions: event.target.value })} /></Field>
           <Field label={t('Where the artwork is')}><input placeholder={t('Folder name or link')} value={form.artwork} onChange={(event) => setForm({ ...form, artwork: event.target.value })} /></Field></div></Panel>
@@ -200,7 +220,7 @@ function SendDesignDialog({ job, onClose }: { job: Row; onClose: () => void }) {
   const [assigned, setAssigned] = useState<number | null>(job.assigned_to ?? null);
   const [override, setOverride] = useState(false);
   const [reason, setReason] = useState('');
-  const needsDeposit = job.design_by === 'gp' && job.deposit_met === false;
+  const needsDeposit = job.deposit_met === false;
   const canOverride = may('prices.set');
   return (
     <FormDialog title={t('Send to designers')} submit={t('Send to design')} onClose={onClose}
@@ -211,14 +231,14 @@ function SendDesignDialog({ job, onClose }: { job: Row; onClose: () => void }) {
       {needsDeposit && (
         <div className="notice bad">
           {may('money.view')
-            ? t('Advance payment ({pct}%): {amount} birr is required before starting design.', { pct: job.deposit_percent, amount: money(job.deposit_needed) })
-            : t('Waiting for the 50% advance payment before starting design.')}
+            ? t('Advance payment ({pct}%): {amount} birr is required before work starts.', { pct: job.deposit_percent, amount: money(job.deposit_needed) })
+            : t('Waiting for the advance payment before work starts.')}
         </div>
       )}
       <Field label={t('Designer / staff')}><StaffSelect value={assigned} onChange={setAssigned} /></Field>
       {needsDeposit && canOverride && (
         <>
-          <label className="check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />{t('Allow starting without 50% deposit (trusted client)')}</label>
+          <label className="check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />{t('Allow starting without the advance (trusted client)')}</label>
           {override && <Field label={t('Reason')}><textarea required rows={2} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>}
         </>
       )}
@@ -229,16 +249,17 @@ function SendDesignDialog({ job, onClose }: { job: Row; onClose: () => void }) {
 export function JobPage({ id }: { id: number }) {
   const { query } = useLocation();
   const { data, error } = useApi(`/jobs/${id}`);
-  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | null>(null);
+  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | null>(null);
   const [move, unpaid] = useMoveJob();
   const pay = query.get('pay');
   useEffect(() => { if (pay) setDialog('pay'); }, [pay]);
   const back = <Link to="/jobs">{t('Jobs')}</Link>;
   if (!data) return <Page title={t('Job')} back={back}><Loading error={error} /></Page>;
-  const { job, items, events, payments, materials, expected_materials = [], watching, watchers = [] } = data;
+  const { job, items, events, payments, materials, expected_materials = [], changes = [], watching, watchers = [] } = data;
   const reached = STAGES.indexOf(job.stage);
   const next = nextStage(job.stage);
   const open = !job.cancelled_at;
+  const waits = open && job.approval !== 'ok';
   const cost = materials.reduce((sum: number, row: Row) => sum + (row.cost ?? 0), 0);
   const company = settings();
   const customerName = job.contact_person || job.customer_name;
@@ -260,11 +281,11 @@ export function JobPage({ id }: { id: number }) {
         ? `ሰላም ${customerName}፣\nስለ "${job.title}" (${job.number}) ቀሪ ክፍያ (${money(job.balance)} ብር) ለማስታወስ ነው።\n${company.company_name}፣ ${company.phone}` : '';
   const shareSummary = `${job.number} — ${job.title} (${t(STAGE_LABEL[job.stage as Stage])}) · ${t('Due')}: ${formatDate(job.due_date, lang())} / ${ethiopianDate(job.due_date, lang())}`;
   const moreItems = [
-    ...(open && may('jobs.move') ? [{ key: 'design', label: t('Send to designers'), icon: Palette, run: () => setDialog('design') }] : []),
+    ...(open && !waits && may('jobs.move') ? [{ key: 'design', label: t('Send to designers'), icon: Palette, run: () => setDialog('design') }] : []),
     { key: 'ticket', label: t('Job ticket'), icon: Printer, run: () => navigate(`/jobs/${id}/ticket`) },
     ...(open && job.stage !== 'delivered' && may('jobs.edit') ? [{ key: 'cancel', label: t('Cancel this job'), danger: true, run: () => setDialog('cancel') }] : []),
   ];
-  const needsDeposit = job.design_by === 'gp' && job.deposit_met === false;
+  const needsDeposit = job.deposit_met === false;
   return (
     <Page title={job.title} back={back} actions={<>
       <ShareLinkButton path={`/jobs/${id}`} summary={shareSummary} />
@@ -272,14 +293,21 @@ export function JobPage({ id }: { id: number }) {
         {watching ? t('Following') : t('Follow')}
       </ActionButton>
       {open && may('jobs.edit') && <Button icon={Pencil} onClick={() => navigate(`/jobs/${id}/edit`)}>{t('Edit')}</Button>}
-      {open && next && may('jobs.move') && <ActionButton kind="primary" icon={ArrowRight} run={() => move(job, next)}>{t('Move to {stage}', { stage: t(STAGE_LABEL[next]) })}</ActionButton>}
+      {waits && may('prices.set') && <><Button onClick={() => setDialog('return')}>{t('Send back')}</Button><ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/jobs/${id}/approve`, { approved: true, updated_at: job.updated_at }); toast(t('Prices approved')); }}>{t('Approve prices')}</ActionButton></>}
+      {open && !waits && next && may('jobs.move') && <ActionButton kind="primary" icon={ArrowRight} run={() => move(job, next)}>{t('Move to {stage}', { stage: t(STAGE_LABEL[next]) })}</ActionButton>}
       <ActionMenu items={moreItems} />
     </>}>
       {!open && <div className="notice bad">{t('Cancelled on {date}.', { date: formatDate(job.cancelled_at, lang()) })} {job.cancel_reason} {may('jobs.edit') && <ActionButton run={() => send('POST', `/jobs/${id}/cancel`, { cancelled: false })}>{t('Restore job')}</ActionButton>}</div>}
-      {open && job.design_by === 'gp' && (
+      {waits && <section className="panel approval" aria-label={t('Price approval')}>
+        <header className="panel-head"><h2>{job.approval === 'returned' ? t('The prices were sent back') : may('prices.set') ? t('{name} asks you to approve these prices', { name: job.created_by_name }) : t('Waiting for the sales manager to approve these prices')}</h2></header>
+        {job.approval === 'returned' && <p className="panel-body"><strong>{job.approved_by_name}:</strong> {job.approval_note}</p>}
+        {changes.length > 0 && <table className="table"><thead><tr><th>{t('What differs from the price list')}</th><th className="num">{t('List price')}</th><th className="num">{t('This job')}</th></tr></thead><tbody>
+          {changes.map((row: Row, index: number) => <tr key={index}><td>{row.description}</td><td className="num">{row.listed === null ? <span className="muted">{t('Not on the list')}</span> : money(row.listed)}</td><td className="num"><strong>{money(row.price)}</strong> / {t(row.unit)}</td></tr>)}</tbody></table>}
+        <p className="panel-note">{job.approval === 'returned' ? t('Change the prices and save the job to ask again') : t('Work does not go on and no payment is taken until then')}</p></section>}
+      {open && !waits && job.deposit_applies && (job.stage === 'design' || job.design_by === 'gp') && (
         <div className={`deposit-bar ${job.deposit_met ? 'ok' : needsDeposit ? 'blocked' : ''}`}>
           <span>
-            <strong>{job.deposit_met ? t('Advance paid / cleared') : t('Needs 50% advance before design')}</strong>
+            <strong>{job.deposit_met ? t('Advance paid / cleared') : t('Needs the advance before work starts')}</strong>
             {may('money.view') && <> · {money(job.paid)} / {money(job.deposit_needed)} ETB</>}
             {job.deposit_override_name && <> · {t('Cleared by {name}', { name: job.deposit_override_name })}</>}
           </span>
@@ -292,6 +320,7 @@ export function JobPage({ id }: { id: number }) {
       <section className="job-head" style={patch(job)} aria-label={t('At a glance')}><div><span className="muted">{t('Stage')}</span><StageFill job={job} /></div>
         <div><span className="muted">{t('Due date')}</span><strong><Due day={job.due_date} done={!open || job.stage === 'delivered'} /></strong></div><div><span className="muted">{t('Assigned to')}</span><strong>{job.assignee ?? t('Nobody yet')}</strong></div>
         <div><span className="muted">{t('Design')}</span><strong>{t(DESIGN_BY_LABEL[(job.design_by ?? 'none') as DesignBy])}</strong></div>
+        {job.client_approved_at && <div><span className="muted">{t('Customer approved')}</span><strong>{formatDate(job.client_approved_at, lang())}</strong></div>}
         {may('money.view') && open && <div><span className="muted">{t('Balance due')}</span><strong className={`num ${job.balance > 0 ? 'bad-text' : ''}`}>{job.balance > 0 ? money(job.balance) : t('Paid')}</strong></div>}{job.urgent && open ? <div><Urgent /></div> : null}</section>
       <div className="stepper" role="group" aria-label={t('Stage')}>{STAGES.map((stage, index) => <button key={stage} type="button" className={`${open && index <= reached ? 'reached' : ''} ${index === reached ? `now ${open ? `fill-${stage}` : ''}` : ''}`} aria-current={index === reached ? 'step' : undefined} disabled={!open || index === reached || !may('jobs.move')} style={{ '--patch': stage === 'delivered' ? 'var(--ready)' : `var(--${stage})` } as React.CSSProperties} onClick={() => move(job, stage).catch((problem) => toast(problem.message))}>{t(STAGE_LABEL[stage])}</button>)}</div>
       <div className="columns">
@@ -327,7 +356,7 @@ export function JobPage({ id }: { id: number }) {
         </div>
         <div className="stack">
           {may('money.view') && <Panel title={t('Payment')}><div className="panel-body stack"><Sum sum={job}><div><span className="muted">{t('Paid')}</span><span className="num">{money(job.paid)}</span></div><div style={{ fontWeight: 600 }}><span>{t('Balance due')}</span><span className={`num ${job.balance > 0 ? 'bad-text' : ''}`}>{money(job.balance)}</span></div></Sum>
-            {open && job.balance > 0 && may('payments.record') && <Button kind={next ? 'plain' : 'primary'} onClick={() => setDialog('pay')}>{t('Record payment')}</Button>}
+            {open && !waits && job.balance > 0 && may('payments.record') && <Button kind={next ? 'plain' : 'primary'} onClick={() => setDialog('pay')}>{t('Record payment')}</Button>}
             {!open && job.paid > 0 && may('payments.void') && <Button onClick={() => setDialog('refund')}>{t('Record refund')}</Button>}</div>
             {payments.length > 0 && <ul className="rows">{payments.map((row: Row) => <li key={row.id}><div><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{formatDate(row.paid_on, lang())} · {t(row.method)}</span></div><div className="side num" style={row.voided_at ? { textDecoration: 'line-through' } : undefined}>{money(row.amount)}</div></li>)}</ul>}</Panel>}
           <Panel title={t('Details')}><dl className="facts panel-body">
@@ -342,6 +371,7 @@ export function JobPage({ id }: { id: number }) {
         </div>
       </div>
       {unpaid}
+      {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: job.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/jobs/${id}/approve`, { approved: false, reason, updated_at: job.updated_at })} />}
       {dialog === 'design' && <SendDesignDialog job={job} onClose={() => setDialog(null)} />}
       {(dialog === 'pay' || dialog === 'refund') && <PaymentDialog job={job} refund={dialog === 'refund'} onClose={() => { setDialog(null); if (pay) navigate(`/jobs/${id}`, true); }} />}
       {dialog === 'use' && <UseMaterialDialog job={job} onClose={() => setDialog(null)} />}

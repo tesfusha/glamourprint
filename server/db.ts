@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { seedCatalog } from './catalog.ts';
 import { DEFAULT_SETTINGS, todayInAddis, type Settings } from '../shared/domain.ts';
 
 export type Db = DatabaseSync;
@@ -250,7 +251,27 @@ export const MIGRATIONS = [
   );
   CREATE INDEX job_watchers_user ON job_watchers(user_id);
   `,
+  // The print catalog, prices that need approval on jobs too, and the customer's approval of the design.
+  `
+  ALTER TABLE services ADD COLUMN catalog_id TEXT;
+  ALTER TABLE services ADD COLUMN subcategory TEXT NOT NULL DEFAULT '';
+  ALTER TABLE services ADD COLUMN info TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE services ADD COLUMN pricing_mode TEXT NOT NULL DEFAULT 'auto' CHECK (pricing_mode IN ('auto','manager'));
+  ALTER TABLE services ADD COLUMN auto_max_qty REAL;
+  CREATE UNIQUE INDEX services_catalog ON services(catalog_id) WHERE catalog_id IS NOT NULL;
+
+  ALTER TABLE jobs ADD COLUMN approval TEXT NOT NULL DEFAULT 'ok' CHECK (approval IN ('ok','waiting','returned'));
+  ALTER TABLE jobs ADD COLUMN approval_note TEXT NOT NULL DEFAULT '';
+  ALTER TABLE jobs ADD COLUMN approved_by INTEGER REFERENCES users(id);
+  ALTER TABLE jobs ADD COLUMN approved_at TEXT;
+  ALTER TABLE jobs ADD COLUMN client_approved_at TEXT;
+  ALTER TABLE jobs ADD COLUMN client_approved_by INTEGER REFERENCES users(id);
+  -- Work that is already being printed is not stopped.
+  UPDATE jobs SET client_approved_at = stage_since WHERE stage NOT IN ('design', 'approval');
+  `,
 ];
+const TEMPLATES_VERSION = 3;
+const CATALOG_VERSION = 4;
 
 // Starter feature options & material recipe templates for common Glamour Design & Print products.
 const STARTER_TEMPLATES: Record<string, { options: { name: string; choices: string[] }[]; recipe: { material_name: string; per_qty: number; qty: number; waste_percent: number }[] }> = {
@@ -355,6 +376,11 @@ export function seedServiceTemplates(db: Db) {
   }
 }
 
+/** The first recipes used one paper whatever was chosen, so the wrong paper left the stock. Recipes somebody edited are kept. */
+export function clearGuessedRecipes(db: Db) {
+  for (const [name, template] of Object.entries(STARTER_TEMPLATES)) db.prepare("UPDATE services SET recipe = '[]' WHERE name = ? AND recipe = ?").run(name, JSON.stringify(template.recipe));
+}
+
 // Names come from the services listed on glamourdesignprint.com. Prices start empty for the owner to fill in.
 const STARTER_SERVICES: [string, string, string][] = [
   ['Logo design', 'Graphic design', 'job'],
@@ -395,8 +421,10 @@ export function openDb(file: string): Db {
         const add = db.prepare('INSERT INTO services (name, category, unit) VALUES (?, ?, ?)');
         for (const service of STARTER_SERVICES) add.run(...service);
       }
-      if (v === MIGRATIONS.length - 1) {
-        seedServiceTemplates(db);
+      if (v === TEMPLATES_VERSION) seedServiceTemplates(db);
+      if (v === CATALOG_VERSION) {
+        clearGuessedRecipes(db);
+        seedCatalog(db);
       }
       if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error(`Database upgrade ${v + 1} would break links between records. Nothing was changed.`);
       db.exec(`PRAGMA user_version = ${v + 1}`);

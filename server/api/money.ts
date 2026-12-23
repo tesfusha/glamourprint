@@ -46,6 +46,7 @@ export function moneyRoutes(route: Route) {
       if (value > paid) bad('Only {paid} birr has been paid on this job', { paid: money(paid) });
     } else {
       if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
+      if (job.approval !== 'ok') bad('The sales manager has not approved the price of this job yet');
       if (value > balance) bad('Only {balance} birr is still due on this job', { balance: money(balance) });
       // The same bank or Telebirr slip must not be counted twice.
       const used = reference && one(db, `SELECT number FROM payments WHERE ${LIVE} AND method = ? AND reference = ? COLLATE NOCASE`, method, reference);

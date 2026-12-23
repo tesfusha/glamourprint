@@ -1,5 +1,5 @@
 // Sample data for trying the system. Every company, person, phone number and price here is invented.
-import { addDays, todayInAddis, type Role } from '../shared/domain.ts';
+import { addDays, todayInAddis, type Role, type SpecGroup } from '../shared/domain.ts';
 import { all, getSettings, insert, now, one, run, saveSettings, transaction, type Db, type Row } from './db.ts';
 import { hashPassword } from './auth.ts';
 import type { Ctx, User } from './http.ts';
@@ -48,7 +48,13 @@ export function seedDemo(db: Db) {
       'Logo design': 8000, 'Social media graphics': 600, 'Brochure design': 4500, 'Company profile': 15000, 'Brand guidelines': 18000, Letterhead: 9, Envelope: 14,
       'Business cards': 6, Flyers: 11, Brochures: 48, Posters: 160, Packaging: 65, Banner: 420, Sticker: 560, 'Roll-up banner': 4200, 'Promotional items': 450,
     };
-    for (const [name, price] of Object.entries(prices)) run(db, 'UPDATE services SET price = ? WHERE name = ?', birr(price), name);
+    for (const [name, price] of Object.entries(prices)) run(db, 'UPDATE services SET price = ?, active = 1 WHERE name = ?', birr(price), name);
+    // Two catalog products with every choice priced, to show a calculated price.
+    const extras: Record<string, number> = { '250 gsm': 0, '300 gsm': 1, '350 gsm': 1.8, '130 gsm': 0, '150 gsm': 0.6, '170 gsm': 1.1, 'One side': 0, 'Two sides': 1.5, 'No lamination': 0, 'Matt lamination': 0.8, 'Gloss lamination': 0.8, 'Soft-touch (velvet) lamination': 2 };
+    for (const [name, price] of [['Standard business card', 5], ['A5 flyer', 7]] as const) {
+      const options = (JSON.parse(one(db, 'SELECT options FROM services WHERE name = ?', name)!.options) as SpecGroup[]).map((group) => ({ ...group, prices: Object.fromEntries(group.choices.map((choice) => [choice, birr(extras[choice.split(', ').pop()!])])) }));
+      run(db, 'UPDATE services SET price = ?, auto_max_qty = 5000, options = ? WHERE name = ?', birr(price), JSON.stringify(options), name);
+    }
     const line = (name: string, qty: number, description = name, size: [number, number] | null = null, price?: number) => {
       const service = one(db, 'SELECT * FROM services WHERE name = ?', name)!;
       return { service_id: service.id, description, width: size?.[0] ?? null, height: size?.[1] ?? null, qty, unit: service.unit, unit_price: price == null ? service.price : birr(price) };
@@ -98,12 +104,15 @@ export function seedDemo(db: Db) {
       const base = { customer_id: sample.customer, discount: birr(sample.discount ?? 0), vat_rate: 15, items: sample.items };
       const details = { due_date: addDays(today, sample.due), urgent: sample.urgent, assigned_to: sample.who?.id ?? null, instructions: sample.note ?? '' };
       let id: number;
-      if (sample.proforma === false) id = post('/jobs', desk, { ...base, ...details, title: sample.title }).id;
+      if (sample.proforma === false) {
+        id = post('/jobs', desk, { ...base, ...details, title: sample.title }).id;
+        post('/jobs/:id/approve', manager, { approved: true, updated_at: one(db, 'SELECT updated_at FROM jobs WHERE id = ?', id)!.updated_at }, id);
+      }
       else {
-        const quote = post('/proformas', desk, { ...base, subject: sample.title, issue_date: addDays(opened, -2), valid_until: addDays(opened, 5), delivery_time: '5 working days', terms: getSettings(db).terms }).id;
+        const quote = post('/proformas', desk, { ...base, subject: sample.title, issue_date: addDays(opened, -2), valid_until: addDays(today, 5), delivery_time: '5 working days', terms: getSettings(db).terms }).id;
         agree(quote);
         id = post('/proformas/:id/accept', desk, details, quote).id;
-        run(db, 'UPDATE proformas SET created_at = ?, decided_at = ? WHERE id = ?', at(addDays(opened, -2)), at(opened), quote);
+        run(db, 'UPDATE proformas SET created_at = ?, decided_at = ?, valid_until = ? WHERE id = ?', at(addDays(opened, -2)), at(opened), addDays(opened, 5), quote);
       }
       const total = one(db, 'SELECT total FROM jobs WHERE id = ?', id)!.total;
       const share = sample.paid ?? 0.5;
@@ -119,7 +128,9 @@ export function seedDemo(db: Db) {
       for (let step = 1; step <= steps; step++) {
         if (step === 3) for (const [materialId, qty] of sample.uses ?? []) post('/materials/:id/use', printer, { type: 'use', qty, job_id: id }, materialId);
         if (step === 5 && share === 1) pay(total - Math.round(total / 2), finish);
-        post('/jobs/:id/stage', step < 3 ? designer : step < 5 ? printer : desk, { stage: path[step], allow_unpaid: true }, id);
+        // A regular customer may start with less than the advance, which only the sales manager allows.
+        const early = step === 1 && share < 0.5;
+        post('/jobs/:id/stage', early ? manager : step < 3 ? designer : step < 5 ? printer : desk, { stage: path[step], allow_unpaid: true, client_approved: true, ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
       }
       // Spread the history over the days between opening and now.
       const events = db.prepare('SELECT id FROM job_events WHERE job_id = ? ORDER BY id').all(id) as Row[];
@@ -258,6 +269,8 @@ export function seedDemo(db: Db) {
     post('/payments', desk, { job_id: banners, amount: birr(2000), method: 'Telebirr', reference: `SAMPLE-${slip++}`, paid_on: today });
     lead('Pharmacy shop sign and labels', 'New branch opens next month. Sign over the door, and labels for medicine bags. Send someone to measure the door.', [line('Banner', 1, 'Shop sign, lit from behind', [3.2, 0.9]), line('Sticker', 1, 'Medicine bag labels', [1.2, 10])],
       { new_customer: { name: 'Adey Pharmacy (sample)', contact_person: 'Betelhem Worku', phone: '0900 00 00 19', address: 'Megenagna, Addis Ababa', source: 'Referral' }, source: 'Referral', needed_on: addDays(today, 9) }, 0);
+    const choices = Object.fromEntries((JSON.parse(one(db, "SELECT options FROM services WHERE name = 'Standard business card'")!.options) as SpecGroup[]).map((group) => [group.name, group.choices[1]]));
+    lead('Cards for two doctors', 'Same design as last year, new phone number.', [{ ...line('Standard business card', 400), specs: choices }], { customer_id: clinic, source: 'Phone', needed_on: addDays(today, 5) }, 0);
     lead('School year calendars', 'A3 wall calendar with 13 pages for each class.', [line('Brochures', 80, 'Wall calendar A3, 13 pages')], { customer_id: school, source: 'Phone', needed_on: addDays(today, 21) }, 0);
     post('/proformas', desk, {
       customer_id: boutique, subject: 'Loyalty cards', items: [line('Business cards', 2000, 'Loyalty card, two sides', null, 4.8)], discount: birr(300), vat_rate: 15, issue_date: today, valid_until: addDays(today, 7), delivery_time: '4 working days', terms: getSettings(db).terms,

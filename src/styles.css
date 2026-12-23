@@ -198,12 +198,12 @@
   .deposit-bar.blocked { background: var(--color-background-tertiary-error); border-color: transparent; }
   .live-dot { display: inline-flex; align-items: center; gap: 6px; @apply text-caption-1-medium; color: var(--muted); }
   .live-dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ready); }
-  .recipe-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px 88px 80px 36px; gap: 8px; align-items: end; }
+  .recipe-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 80px 80px 80px 36px; gap: 8px; align-items: end; }
+  @media (max-width: 640px) { .recipe-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } .recipe-row > :nth-child(-n + 2) { grid-column: 1 / -1; } }
   .opt-group { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
   .opt-group-head { display: flex; gap: 8px; align-items: center; }
-  .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
-  .tag-pill { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-radius: 999px; background: var(--fill); @apply text-body-2-medium; }
-  .tag-pill button { color: var(--muted); display: inline-grid; place-items: center; } .tag-pill button:hover { color: var(--bad); }
+  .choice-prices { display: grid; gap: 6px; } .choice-prices > div { display: grid; grid-template-columns: minmax(0, 1fr) 120px 36px; gap: 8px; align-items: center; }
+  .spec-editor .hint.full { grid-column: 1 / -1; margin: 0; } .items .calculated { grid-column: 1 / -1; margin: 0; }
   .field:has(> .ui-select > .sr-proxy:required, > .ui-date > .sr-proxy:required) > .label::after { content: ' *'; content: ' *' / ''; color: var(--bad); }
 }
 
@@ -281,7 +281,7 @@
     .board { grid-template-columns: repeat(5, 78vw); margin-inline: -16px; padding-inline: 16px; scroll-padding: 16px; } .stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .table.stackable thead { display: none; } .table.stackable, .table.stackable tbody { display: block; } .table.stackable tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); } .table.stackable tbody:last-child tr:last-child { border-bottom: 0; } .table.stackable td { padding: 0 !important; border: 0; } .table.stackable tbody tr:hover td { background: none; } .table.stackable td:first-child { grid-column: 1; } .table.stackable .group-row { display: block; padding: 0; } .table.stackable .group-row td { display: block; } .table.stackable td:empty { display: none; } .table.stackable .hide-small { display: none; } .table.stackable td:nth-child(odd):not(:first-child) { grid-column: 1; } .table.stackable td:nth-child(even) { text-align: right; }
     .scroll { overflow-x: auto; }
-    .item.head { display: none; } .item { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 16px; } .item > * { grid-column: span 3; } .item .wide-cell { grid-column: span 6; } .item .cell > .label { display: block; } .item .amount { padding-top: 32px; } .item .remove { grid-column: span 6; justify-self: end; } .item.buy { grid-template-columns: repeat(6, minmax(0, 1fr)); } .item.buy .product { padding-top: 0; } .item > .wide-cell { grid-column: span 6; }
+    .item.head { display: none; } .item { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 16px; } .item > * { grid-column: span 3; } .item > .spec-editor, .item > .calculated { grid-column: 1 / -1; } .item .wide-cell { grid-column: span 6; } .item .cell > .label { display: block; } .item .amount { padding-top: 32px; } .item .remove { grid-column: span 6; justify-self: end; } .item.buy { grid-template-columns: repeat(6, minmax(0, 1fr)); } .item.buy .product { padding-top: 0; } .item > .wide-cell { grid-column: span 6; }
     .item.plain { grid-template-columns: repeat(6, minmax(0, 1fr)); } .cost { grid-template-columns: minmax(0, 1fr) 96px 44px; } .cost > :first-child { grid-column: 1 / -1; } .cost .amount { padding-top: 12px; } .cost > :nth-child(2) { order: -1; grid-column: 1; } .cost > :first-child { order: -2; } .price-edit > div { grid-template-columns: minmax(0, 1fr); }
     .job-list tr { position: relative; padding-left: 28px !important; } .job-list td:first-child { position: static; padding: 0 !important; } .job-list td:first-child::before { left: 12px; top: 14px; bottom: 14px; } .table:not(.stackable) th { white-space: normal; vertical-align: bottom; } .table:not(.stackable) :is(th, td) { padding-inline: 6px; } .table:not(.stackable) :is(th, td):first-child { padding-left: 16px; } .table:not(.stackable) :is(th, td):last-child { padding-right: 16px; } .notice-row { flex-direction: column; gap: 4px !important; } .notice-row .side { text-align: left; } .view { margin-left: 0; } .job-head { gap: 12px 24px; }
     .pasteboard { padding: 28px 20px; margin-inline: -16px; border-radius: 0; }

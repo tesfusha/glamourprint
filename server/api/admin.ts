@@ -30,11 +30,13 @@ export function adminRoutes(route: Route) {
     if (can(user.role, 'prices.set')) {
       todo.push(...all(db, `SELECT 'price' AS kind, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'new' ORDER BY o.needed_on IS NULL, o.needed_on, o.id LIMIT 20`));
       todo.push(...all(db, `SELECT 'approve_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, c.name || ' · ' || p.number AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id WHERE p.approval = 'waiting' AND p.status IN ('draft', 'sent') ORDER BY p.id LIMIT 20`));
+      todo.push(...all(db, `SELECT 'approve_job' AS kind, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.approval = 'waiting' AND j.cancelled_at IS NULL ORDER BY j.due_date, j.id LIMIT 20`));
     }
     if (can(user.role, 'purchases.approve')) todo.push(...all(db, `SELECT 'approve_purchase' AS kind, '/purchases/' || p.id AS link, s.name AS title, p.number AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'waiting' AND p.cancelled_at IS NULL ORDER BY p.id LIMIT 20`));
     if (can(user.role, 'opportunities.edit')) {
       todo.push(...all(db, `SELECT 'quote' AS kind, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'priced' AND o.created_by = ? ORDER BY o.priced_at LIMIT 20`, user.id));
       todo.push(...all(db, `SELECT 'fix_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, p.approval_note AS detail FROM proformas p WHERE p.approval = 'returned' AND p.status IN ('draft', 'sent') AND p.created_by = ? ORDER BY p.id LIMIT 20`, user.id));
+      todo.push(...all(db, `SELECT 'fix_job' AS kind, '/jobs/' || id AS link, title, approval_note AS detail FROM jobs WHERE approval = 'returned' AND cancelled_at IS NULL AND created_by = ? ORDER BY id LIMIT 20`, user.id));
     }
     if (can(user.role, 'purchases.edit')) todo.push(...all(db, `SELECT 'fix_purchase' AS kind, '/purchases/' || p.id AS link, s.name || ', ' || p.number AS title, p.approval_note AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'rejected' AND p.cancelled_at IS NULL AND p.created_by = ? ORDER BY p.id LIMIT 20`, user.id));
     result.todo = todo;
@@ -108,6 +110,7 @@ export function adminRoutes(route: Route) {
       tin: text(body, 'tin', 'TIN', { max: 30 }), vat_no: text(body, 'vat_no', 'VAT registration number', { max: 30 }),
       phone: text(body, 'phone', 'Phone', { max: 80 }), email: text(body, 'email', 'Email'), address: text(body, 'address', 'Address', { max: 300 }), website: text(body, 'website', 'Website'),
       logo, vat_rate: num(body, 'vat_rate', 'VAT rate', 0, 100), valid_days: Math.round(num(body, 'valid_days', 'Days valid', 1, 365)), deposit_percent: num(body, 'deposit_percent', 'Advance payment', 0, 100),
+      deposit_for: body.deposit_for === 'gp' ? 'gp' : 'all',
       design_fee: body.design_fee == null ? 0 : Math.max(0, Math.round(Number(body.design_fee) || 0)),
       pickup_hours: text(body, 'pickup_hours', 'Pickup hours', { max: 160 }),
       terms: text(body, 'terms', 'Terms', { max: 2000 }),

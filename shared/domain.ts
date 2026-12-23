@@ -91,7 +91,10 @@ export const EXPENSE_CATEGORIES = [
   'Materials', 'Rent', 'Salaries', 'Electricity & internet', 'Machine repair', 'Outsourced work', 'Transport', 'Tax', 'Other',
 ] as const;
 export const MATERIAL_CATEGORIES = ['Paper', 'Banner & vinyl', 'Ink & toner', 'Finishing', 'Packaging', 'Blanks & gifts', 'Other'] as const;
-export const SERVICE_CATEGORIES = ['Graphic design', 'Branding', 'Printing', 'Large format', 'Promotional items'] as const;
+export const SERVICE_CATEGORIES = [
+  'Business stationery', 'Marketing prints', 'Books and publications', 'Forms and receipts', 'Labels and stickers', 'Packaging', 'Banners and signs', 'Events and weddings', 'ID and cards',
+  'Promotional items', 'Clothing and textile', 'Calendars, photo and decor', 'Digital and quick services', 'Graphic design', 'Branding', 'Printing', 'Large format',
+] as const;
 export const SOURCES = ['Walk-in', 'Phone', 'Telegram', 'WhatsApp', 'Facebook', 'Website', 'Referral', 'Returning customer'] as const;
 export const CONTACT_KINDS = ['Call', 'Message', 'Visit', 'Complaint', 'Note'] as const;
 export const MOVE_LABEL = {
@@ -128,9 +131,12 @@ export const NOTICES = {
   job_moved: ['jobs', 'jobs.view', '{title} moved to {stage}'],
   job_assigned: ['jobs', 'jobs.view', 'You are assigned to {title}'],
   job_sent_design: ['jobs', 'jobs.view', 'Sent to design: {title}'],
-  job_deposit_override: ['jobs', 'money.view', 'Design started without 50% deposit: {title}'],
+  job_deposit_override: ['jobs', 'money.view', 'Job started without the advance payment: {title}'],
   job_changed: ['jobs', 'jobs.view', 'Job changed: {title}'],
   job_price: ['jobs', 'prices.set', 'Job prices differ from the price list: {title}'],
+  job_approval: ['jobs', 'prices.set', 'Job prices need approval: {title}'],
+  job_approved: ['jobs', 'jobs.view', 'Job prices approved: {title}'],
+  job_returned: ['jobs', 'money.view', 'Job prices sent back: {title}'],
   job_cancelled: ['jobs', 'jobs.view', 'Job cancelled: {title}'],
   job_restored: ['jobs', 'jobs.view', 'Job restored: {title}'],
   stock_new: ['stock', 'stock.view', 'New material: {title}'],
@@ -167,8 +173,17 @@ export const TOPICS = {
 export type Topic = keyof typeof TOPICS;
 
 /** Product feature groups and material recipes configured per service. */
-export interface SpecGroup { name: string; choices: string[] }
-export interface RecipeLine { material_id?: number | null; material_name: string; per_qty: number; qty: number; waste_percent?: number }
+export interface SpecGroup {
+  name: string;
+  choices: string[];
+  /** Santim added per unit for a choice. 0 means it costs nothing extra; a choice that is not here has no price yet. */
+  prices?: Record<string, number>;
+}
+export interface RecipeLine {
+  material_id?: number | null; material_name: string; unit?: string; per_qty: number; qty: number; waste_percent?: number;
+  /** Counts only when this choice was made, such as 350 gsm paper. */
+  when?: { group: string; choice: string };
+}
 export interface ExpectedMaterial { material_id: number | null; name: string; unit: string; qty: number; done: boolean; move_id?: number | null }
 export const DESIGN_BY = ['none', 'gp', 'client'] as const;
 export type DesignBy = (typeof DESIGN_BY)[number];
@@ -215,11 +230,34 @@ export function billedQuantity(item: LineItem): number {
 }
 export const lineTotal = (item: LineItem) => Math.round(billedQuantity(item) * item.unit_price);
 
-/** Calculates expected materials for a line item from its service recipe. */
+/** What the price list needs to know about a service. */
+export interface Listed { price: number; unit: string; pricing_mode?: string; auto_max_qty?: number | null; options?: SpecGroup[] }
+/**
+ * The price per unit from the price list: the base price plus what each choice adds. Null when somebody has to set it by hand:
+ * the service is priced per job, the order is very large, a question is open, or a price is missing.
+ */
+export function listPrice(service: Listed | null | undefined, item: { unit: string; qty?: number | null; specs?: Record<string, string> | null }): number | null {
+  if (!service || service.price <= 0 || service.unit !== item.unit || service.pricing_mode === 'manager') return null;
+  if (service.auto_max_qty && (item.qty ?? 0) > service.auto_max_qty) return null;
+  const groups = service.options ?? [];
+  if (Object.entries(item.specs ?? {}).some(([name, value]) => value && !groups.some((group) => group.name === name))) return null;
+  let price = service.price;
+  for (const group of groups) {
+    const extra = group.prices?.[item.specs?.[group.name] ?? ''];
+    if (extra === undefined || !group.choices.includes(item.specs![group.name])) return null;
+    price += extra;
+  }
+  return price;
+}
+/** The recipe lines that belong to the choices made. */
+export const recipeFor = (recipe: RecipeLine[], specs?: Record<string, string> | null) => recipe.filter((line) => !line.when || specs?.[line.when.group] === line.when.choice);
+
+/** Calculates expected materials for a line item from its service recipe. Sheets are whole. */
 export function calcRecipeQty(line: RecipeLine, billed: number): number {
   const base = (billed / Math.max(line.per_qty || 1, 0.0001)) * (line.qty || 0);
   const waste = 1 + Math.max(0, line.waste_percent ?? 0) / 100;
-  return Math.round(base * waste * 1000) / 1000;
+  const qty = Math.round(base * waste * 1000) / 1000;
+  return line.unit === 'sheet' ? Math.ceil(qty) : qty;
 }
 
 export function totals(items: LineItem[], discount: number, vatRate: number) {
@@ -245,6 +283,8 @@ export interface Settings {
   vat_rate: number;
   valid_days: number;
   deposit_percent: number;
+  /** Which jobs wait for the advance payment. */
+  deposit_for: 'all' | 'gp';
   design_fee: number; // santim, default fee when designed at GP
   pickup_hours: string;
   terms: string;
@@ -264,6 +304,7 @@ export const DEFAULT_SETTINGS: Settings = {
   vat_rate: 15,
   valid_days: 7,
   deposit_percent: 50,
+  deposit_for: 'all',
   design_fee: 50000,
   pickup_hours: 'Mon–Sat, 8:30 AM – 6:00 PM',
   terms: 'Work starts after design approval and advance payment.\nThe balance is due on delivery.',

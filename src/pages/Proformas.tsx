@@ -93,7 +93,7 @@ function AcceptDialog({ proforma, items, onClose }: { proforma: Row; items: Row[
   return (
     <FormDialog title={t('Open the job')} submit={t('Accept and open job')} onClose={onClose} onSubmit={async () => { const job = await send('POST', `/proformas/${proforma.id}/accept`, form); navigate(`/jobs/${job.id}`); toast(t('Job {number} is open', { number: job.number })); }}>
       <p>{t('The items and price are copied to a new job. The proforma is locked.')}</p>
-      {pct > 0 && form.design_by === 'gp' && <div className="notice">{t('Advance payment ({pct}%): {amount} birr is required before starting design.', { pct, amount: money(advance) })}</div>}
+      {pct > 0 && (settings().deposit_for === 'all' || form.design_by === 'gp') && <div className="notice">{t('Advance payment ({pct}%): {amount} birr is required before work starts.', { pct, amount: money(advance) })}</div>}
       <div className="fields">
         <DateField label={t('Due date')} required soon value={form.due_date} onChange={(due_date) => setForm({ ...form, due_date })} />
         <Field label={t('Send to designer / staff')}><StaffSelect value={form.assigned_to} onChange={(assigned_to) => setForm({ ...form, assigned_to })} /></Field>
@@ -118,6 +118,7 @@ export function ProformaPage({ id }: { id: number }) {
   const edit = may('proformas.edit');
   const agreed = proforma.approval === 'ok' || !open;
   const decide = may('prices.set') && !agreed;
+  const vatDiffers = proforma.vat_rate !== company.vat_rate;
   const setStatus = (next: string) => send('POST', `/proformas/${id}/status`, { status: next });
   const advance = depositNeeded(proforma.total, company.deposit_percent);
   const message = `${t('Hello')} ${customer.contact_person || customer.name},\n${t('Your proforma {number} for {subject} comes to {total} birr. It is valid until {date}.', { number: proforma.number, subject: proforma.subject, total: money(proforma.total), date: formatDate(proforma.valid_until, lang()) })}${company.deposit_percent > 0 ? `\n${t('Advance to start')}: ${money(advance)} ETB (${company.deposit_percent}%).` : ''}\n${company.company_name}, ${company.phone}`;
@@ -135,7 +136,7 @@ export function ProformaPage({ id }: { id: number }) {
       {edit && open && <Button icon={Pencil} onClick={() => navigate(`/proformas/${id}/edit`)}>{t('Edit')}</Button>}
       {decide && <><Button onClick={() => setDialog('return')}>{t('Send back')}</Button><ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/proformas/${id}/approve`, { approved: true, updated_at: proforma.updated_at }); toast(t('Prices approved')); }}>{t('Approve prices')}</ActionButton></>}
       {edit && agreed && proforma.status === 'draft' && <Button kind="primary" icon={Send} onClick={() => setDialog('send')}>{t('Send to customer')}</Button>}
-      {edit && agreed && proforma.status === 'sent' && <Button kind="primary" icon={Check} onClick={() => setDialog('accept')}>{t('Customer approved')}</Button>}
+      {edit && agreed && status === 'sent' && <Button kind="primary" icon={Check} onClick={() => setDialog('accept')}>{t('Customer approved')}</Button>}
       {job && <Button kind="primary" icon={Palette} onClick={() => navigate(`/jobs/${job.id}`)}>{t('Open job {number}', { number: job.number })}</Button>}
       <ActionMenu items={moreItems} />
     </>}>
@@ -151,9 +152,10 @@ export function ProformaPage({ id }: { id: number }) {
         <header className="panel-head"><h2>{decide && proforma.approval === 'waiting' ? t('{name} asks you to approve these prices', { name: proforma.created_by_name }) : proforma.approval === 'waiting' ? t('Waiting for the sales manager to approve these prices') : proforma.approval === 'returned' ? t('The prices were sent back') : t('These prices need approval')}</h2>
           {edit && proforma.approval !== 'waiting' && !decide && <ActionButton run={async () => { await send('POST', `/proformas/${id}/ask`); toast(t('The sales manager was asked')); }}>{proforma.approval === 'returned' ? t('Ask again') : t('Ask for approval')}</ActionButton>}</header>
         {proforma.approval === 'returned' && <p className="panel-body"><strong>{proforma.approved_by_name}:</strong> {proforma.approval_note}</p>}
-        <table className="table"><thead><tr><th>{t('What differs from the price list')}</th><th className="num">{t('List price')}</th><th className="num">{t('This proforma')}</th></tr></thead><tbody>
+        {!changes.length && !proforma.discount && !vatDiffers ? <p className="panel-body">{t('Every price is the one on the price list')}</p> : <table className="table"><thead><tr><th>{t('What differs from the price list')}</th><th className="num">{t('List price')}</th><th className="num">{t('This proforma')}</th></tr></thead><tbody>
           {changes.map((row: Row, index: number) => <tr key={index}><td>{row.description}</td><td className="num">{row.listed === null ? <span className="muted">{t('Not on the list')}</span> : money(row.listed)}</td><td className="num"><strong>{money(row.price)}</strong> / {t(row.unit)}</td></tr>)}
-          {proforma.discount > 0 && <tr><td>{t('Discount')}</td><td className="num">—</td><td className="num"><strong>−{money(proforma.discount)}</strong></td></tr>}</tbody></table>
+          {proforma.discount > 0 && <tr><td>{t('Discount')}</td><td className="num">—</td><td className="num"><strong>−{money(proforma.discount)}</strong></td></tr>}
+          {vatDiffers && <tr><td>{t('VAT')}</td><td className="num">{company.vat_rate}%</td><td className="num"><strong>{proforma.vat_rate}%</strong></td></tr>}</tbody></table>}
         <p className="panel-note">{t('It cannot be printed, sent or accepted until then')}</p></section>}
       <Sheet stamp={agreed ? undefined : <Two en="NOT APPROVED YET" am="ገና አልጸደቀም" />} title="Proforma invoice" am="ፕሮፎርማ ኢንቮይስ" number={proforma.number} sign={[<><Two en="Authorised signature and stamp" am="ፊርማ እና ማህተም" /></>, <><Two en="Customer acceptance" am="የደንበኛ ስምምነት" /></>]}>
         <div className="doc-meta"><DocCustomer customer={customer} />

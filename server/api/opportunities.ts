@@ -1,11 +1,11 @@
 // An opportunity is a customer's request before it has a price. Sales writes down what is wanted, somebody who may
 // set prices works them out from the resource costs, and sales turns the answer into a proforma.
-import { addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
+import { addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeFor, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, day, found, like, num, rowId, text, type Route } from '../http.ts';
 import { notify } from '../notify.ts';
 import { customerFor } from './customers.ts';
-import { cleanSpecs, parseRecipe, parseSpecs, priceFields, readItems, refuseStale, saveItems } from './proformas.ts';
+import { checkSpecs, cleanSpecs, listedPrice, parseRecipe, parseSpecs, priceFields, readItems, recipeMaterial, refuseStale, saveItems } from './proformas.ts';
 import { loadMaterial } from './stock.ts';
 
 const LIST = `SELECT o.id, o.number, o.title, o.status, o.needed_on, o.source, o.total, o.created_at, o.customer_id, c.name AS customer_name, u.name AS created_by_name,
@@ -33,13 +33,9 @@ function suggestMaterials(db: Db, item: Row) {
   if (!recipe.length) return [];
   const materials = all(db, 'SELECT id, name, unit, price FROM materials WHERE active = 1');
   const billed = billedQuantity(item as LineItem);
-  return recipe.flatMap((line) => {
-    const lower = line.material_name.toLowerCase();
-    const mat = line.material_id
-      ? materials.find((m) => m.id === line.material_id)
-      : materials.find((m) => m.name.toLowerCase() === lower) ?? materials.find((m) => lower && (m.name.toLowerCase().includes(lower) || lower.includes(m.name.toLowerCase())));
-    if (!mat) return [];
-    return [{ material_id: mat.id, name: mat.name, unit: mat.unit, qty: calcRecipeQty(line, billed), price: mat.price }];
+  return recipeFor(recipe, item.specs).flatMap((line) => {
+    const mat = recipeMaterial(materials, line.material_id, line.material_name);
+    return mat ? [{ material_id: mat.id, name: mat.name, unit: mat.unit, qty: calcRecipeQty({ ...line, unit: mat.unit }, billed), price: mat.price }] : [];
   });
 }
 
@@ -76,7 +72,7 @@ export function opportunityRoutes(route: Route) {
         const suggested = can(user.role, 'costs') ? suggestMaterials(db, item) : [];
         return {
           ...item,
-          listed: (item.service_id && one(db, 'SELECT price FROM services WHERE id = ? AND unit = ? AND price > 0', item.service_id, item.unit)?.price) || null,
+          listed: listedPrice(db, item as unknown as LineItem),
           ...(can(user.role, 'costs') ? { costing: parsedCosting, suggested_materials: suggested } : {}),
         };
       }),
@@ -87,6 +83,7 @@ export function opportunityRoutes(route: Route) {
   route('post', '/opportunities', 'opportunities.edit', ({ db, user, body }) => {
     const values = read(body);
     const items = readWanted(body);
+    checkSpecs(db, user, items);
     const customer_id = customerFor(db, user, body);
     const number = nextNumber(db, 'OP');
     const id = insert(db, 'opportunities', { ...values, number, customer_id, vat_rate: getSettings(db).vat_rate, created_by: user.id, created_at: now(), updated_at: now() });
@@ -101,8 +98,9 @@ export function opportunityRoutes(route: Route) {
     refuseStale(row, body);
     const values = read(body);
     const items = readWanted(body);
-    const customer_id = customerFor(db, user, body);
     const before = loadLines(db, id);
+    checkSpecs(db, user, items, before);
+    const customer_id = customerFor(db, user, body);
     const changed = items.length !== before.length || items.some((item, index) => !same(item, before[index]));
     if (changed) {
       // Lines that stayed the same keep their price and costs, so only the new ones need work.

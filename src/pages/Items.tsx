@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Palette, Plus, Trash2 } from '../icons.ts';
-import { DESIGN_BY_LABEL, lineTotal, money, totals, UNITS, type DesignBy, type LineItem, type SpecGroup } from '../../shared/domain.ts';
+import { DESIGN_BY_LABEL, lineTotal, listPrice as priceOf, money, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
 import { may, send, settings, toast, useApi, type Row } from '../lib.tsx';
 import { Button, Combo, Field, MoneyInput, NumberInput, Panel, Select } from '../ui.tsx';
@@ -31,7 +31,9 @@ function ServiceInput({ services, value, onChange, ...field }: { services: Row[]
   const exact = services.some((service) => service.name.toLowerCase() === typed);
   // Closest first. Once a service is chosen the others stay in the list, so it can be swapped.
   const distance = (name: string) => (name === typed ? 0 : name.startsWith(typed) ? 1 : name.includes(typed) ? 2 : 3);
-  const options = services.map((service) => ({ service, far: distance(service.name.toLowerCase()) })).filter(({ far }) => exact || far < 3).sort((a, b) => a.far - b.far).map(({ service }) => ({ key: service.id, text: service.name, sub: service.price ? `${money(service.price)} / ${t(service.unit)}` : t(service.category), pick: () => onChange(service.name) }));
+  // "stickers" also finds the products listed under stickers.
+  const nearest = (service: Row) => Math.min(distance(service.name.toLowerCase()), service.subcategory?.toLowerCase().includes(typed) ? 2 : 3);
+  const options = services.map((service) => ({ service, far: nearest(service) })).filter(({ far }) => exact || far < 3).sort((a, b) => a.far - b.far).map(({ service }) => ({ key: service.id, text: service.name, sub: [service.info?.size, service.price && service.pricing_mode !== 'manager' ? `${money(service.price)} / ${t(service.unit)}` : service.subcategory || t(service.category)].filter(Boolean).join(' · '), pick: () => onChange(service.name) }));
   return <Combo {...field} free placeholder={t('Service or description')} text={value} onText={onChange} options={options} open={open} onOpen={setOpen} />;
 }
 
@@ -41,7 +43,7 @@ function SpecEditor({ item, service, onChange, onAddFee, prices }: { item: Draft
   const [newGroup, setNewGroup] = useState('');
   const [showNewGroup, setShowNewGroup] = useState(false);
   const options: SpecGroup[] = service?.options ?? [];
-  const canAdd = may('opportunities.edit') && Boolean(service?.id);
+  const canAdd = may('prices.set') && Boolean(service?.id);
   const defaultFee = Number(service?.design_fee) || settings().design_fee || 0;
   const setSpec = (group: string, value: string) => {
     const next = { ...item.specs };
@@ -64,11 +66,12 @@ function SpecEditor({ item, service, onChange, onAddFee, prices }: { item: Draft
   if (!service && !Object.keys(item.specs).length && item.design_by === 'none') return null;
   return (
     <div className="spec-editor">
+      {service?.info?.size && <p className="hint full">{[service.info.size, service.info.material, service.info.weight].filter(Boolean).join(' · ')}{!options.length && service.info.ask ? <><br />{t('Ask the customer about: {list}', { list: service.info.ask })}</> : null}</p>}
       {options.map((group) => (
         <div key={group.name} className="field">
           <span className="label">{t(group.name)}</span>
           <Select value={item.specs[group.name] ?? ''} empty={t('Not chosen')} aria-label={t(group.name)}
-            options={[...group.choices.map((choice) => [choice, choice] as [string, string]), ...(item.specs[group.name] && !group.choices.includes(item.specs[group.name]) ? [[item.specs[group.name], item.specs[group.name]] as [string, string]] : [])]}
+            options={[...group.choices.map((choice) => [choice, t(choice)] as [string, string]), ...(item.specs[group.name] && !group.choices.includes(item.specs[group.name]) ? [[item.specs[group.name], item.specs[group.name]] as [string, string]] : [])]}
             onChange={(value) => setSpec(group.name, value)} />
           {canAdd && (adding?.group === group.name ? (
             <div className="add-opt">
@@ -116,14 +119,21 @@ function SpecEditor({ item, service, onChange, onAddFee, prices }: { item: Draft
 export function ItemsPanel({ value, onChange, prices = true, approval }: { value: Pricing; onChange: (value: Pricing) => void; prices?: boolean; approval?: boolean }) {
   const { data } = useApi('/services');
   const services: Row[] = (data?.rows ?? []).filter((row: Row) => row.active);
-  const listPrice = (item: DraftItem) => { const service = services.find((row) => row.id === item.service_id); return service && service.price > 0 && service.unit === item.unit ? (service.price as number) : null; };
-  const special = value.items.some((item) => (item.description.trim() || item.unit_price) && listPrice(item) !== (item.unit_price ?? 0)) || Boolean(value.discount);
+  const listPrice = (item: DraftItem) => priceOf(services.find((row) => row.id === item.service_id) as Listed | undefined, item);
   const columns = prices ? 'item' : 'item plain';
-  const set = (key: number, change: Partial<DraftItem>) => onChange({ ...value, items: value.items.map((item) => (item.key === key ? { ...item, ...change } : item)) });
+  // A price that came from the list follows the choices; one typed by hand stays.
+  const set = (key: number, change: Partial<DraftItem>) => onChange({ ...value, items: value.items.map((item) => {
+    if (item.key !== key) return item;
+    const next = { ...item, ...change };
+    if ('unit_price' in change || !prices) return next;
+    const before = listPrice(item);
+    const after = listPrice(next);
+    return after !== null && (item.unit_price === null || item.unit_price === before) ? { ...next, unit_price: after } : before !== null && item.unit_price === before && after !== before ? { ...next, unit_price: null } : next;
+  }) });
   // Choosing a name from the price list fills in its unit and price; typing anything else keeps what is there.
   const describe = (item: DraftItem, description: string) => {
     const service = services.find((row) => row.name === description);
-    set(item.key, service ? { description, service_id: service.id, unit: service.unit, unit_price: service.price || item.unit_price, specs: item.service_id === service.id ? item.specs : {} } : { description });
+    set(item.key, service ? { description, service_id: service.id, unit: service.unit, ...(item.service_id === service.id ? {} : { specs: {} }) } : { description });
   };
   const addDesignFee = (fee: number, forName: string) => {
     const desc = forName ? `GP Design fee — ${forName}` : 'GP Design fee';
@@ -150,13 +160,14 @@ export function ItemsPanel({ value, onChange, prices = true, approval }: { value
               {prices && <><Field className="cell" label={t('Unit price')} hint={listed !== null && listed !== item.unit_price ? t('List price {n}', { n: money(listed) }) : undefined}><MoneyInput aria-label={label('Unit price')} placeholder="0.00" value={item.unit_price} onChange={(unit_price) => set(item.key, { unit_price })} /></Field>
                 <div className="amount">{money(lineTotal(complete(item)))}</div></>}
               <button type="button" className="icon-button remove" aria-label={t('Remove item {n}', { n: index + 1 })} disabled={value.items.length === 1} onClick={() => onChange({ ...value, items: value.items.filter((other) => other.key !== item.key) })}><Trash2 size={18} aria-hidden /></button>
+              {!prices && service && <p className="hint calculated">{listed !== null ? t('Calculated price: {amount} birr before VAT. Not approved yet, so do not tell the customer.', { amount: money(lineTotal({ ...complete(item), unit_price: listed })) }) : t('No calculated price for this. The sales manager sets it.')}</p>}
               <SpecEditor item={item} service={service} prices={prices} onChange={(change) => set(item.key, change)} onAddFee={addDesignFee} />
             </div>
           );
         })}
       </div>
       <div className="add-item"><Button icon={Plus} onClick={() => onChange({ ...value, items: [...value.items, blankItem()] })}>{t('Add item')}</Button></div>
-      {approval && prices && data && special && !may('prices.set') && <p className="panel-note">{t('These prices or the discount differ from the price list. The sales manager approves them before you can send the proforma.')}</p>}
+      {approval && prices && !may('prices.set') && <p className="panel-note">{t('The sales manager approves every price before the customer hears it.')}</p>}
     </Panel>
   );
 }

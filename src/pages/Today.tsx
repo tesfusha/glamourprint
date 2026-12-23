@@ -21,7 +21,7 @@ function JobRows({ rows }: { rows: Row[] }) {
 
 // What the person has to do, and the word on the button-like tag beside it.
 const TODO: Record<string, string> = {
-  price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved',
+  price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved', approve_job: 'Approve the prices', fix_job: 'Prices sent back',
 };
 export function Today() {
   const { data, error } = useApi('/today');

@@ -1,4 +1,4 @@
-import { addDays, billedQuantity, calcRecipeQty, can, DESIGN_BY, lineTotal, money, SERVICE_CATEGORIES, todayInAddis, totals, UNITS, type DesignBy, type ExpectedMaterial, type LineItem, type RecipeLine, type SpecGroup } from '../../shared/domain.ts';
+import { addDays, billedQuantity, calcRecipeQty, can, DESIGN_BY, lineTotal, listPrice, money, recipeFor, SERVICE_CATEGORIES, todayInAddis, totals, UNITS, type DesignBy, type ExpectedMaterial, type LineItem, type Listed, type RecipeLine, type SpecGroup } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
@@ -20,10 +20,11 @@ export function parseOptions(raw: unknown): SpecGroup[] {
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!Array.isArray(parsed)) return [];
-    return parsed.map((group: Row) => ({
-      name: String(group?.name ?? '').trim().slice(0, 60),
-      choices: Array.isArray(group?.choices) ? [...new Set(group.choices.map((c: unknown) => String(c ?? '').trim().slice(0, 100)).filter(Boolean))] : [],
-    })).filter((g) => g.name && g.choices.length);
+    return parsed.map((group: Row) => {
+      const choices = Array.isArray(group?.choices) ? [...new Set<string>(group.choices.map((c: unknown) => String(c ?? '').trim().slice(0, 100)).filter(Boolean))] : [];
+      const prices = Object.fromEntries(choices.flatMap((name) => { const extra = group?.prices?.[name]; return Number.isInteger(extra) && extra >= 0 && extra <= 1e12 ? [[name, extra as number]] : []; }));
+      return { name: String(group?.name ?? '').trim().slice(0, 60), choices, prices };
+    }).filter((g) => g.name && g.choices.length);
   } catch { return []; }
 }
 export function parseRecipe(raw: unknown): RecipeLine[] {
@@ -36,20 +37,40 @@ export function parseRecipe(raw: unknown): RecipeLine[] {
       per_qty: Math.max(0.0001, Number(line?.per_qty) || 1),
       qty: Math.max(0, Number(line?.qty) || 0),
       waste_percent: Math.max(0, Math.min(100, Number(line?.waste_percent) || 0)),
+      ...(UNITS.includes(line?.unit) ? { unit: line.unit as string } : {}),
+      ...(line?.when?.group && line.when.choice ? { when: { group: String(line.when.group).slice(0, 60), choice: String(line.when.choice).slice(0, 100) } } : {}),
     })).filter((l) => (l.material_id || l.material_name) && l.qty > 0);
   } catch { return []; }
 }
 export function parseService(row: Row) {
-  return { ...row, options: parseOptions(row.options), recipe: parseRecipe(row.recipe), design_fee: Number(row.design_fee) || 0 };
+  let info: Row = {};
+  try { info = JSON.parse(row.info || '{}'); } catch { /* shown without details */ }
+  return { ...row, options: parseOptions(row.options), recipe: parseRecipe(row.recipe), design_fee: Number(row.design_fee) || 0, info };
+}
+/** The price list's own price for a line, with the choices made. */
+export function listedPrice(db: Db, item: { service_id?: number | null; unit: string; qty: number; specs?: Record<string, string> }): number | null {
+  const service = item.service_id ? one(db, 'SELECT price, unit, pricing_mode, auto_max_qty, options FROM services WHERE id = ?', item.service_id) : undefined;
+  return service ? listPrice({ ...service, options: parseOptions(service.options) } as Listed, item) : null;
+}
+/** Sales choose from the list, so a paper that does not suit a product cannot be ordered. What a saved record already holds may stay. */
+export function checkSpecs(db: Db, user: User, items: LineItem[], before: Row[] = []) {
+  if (can(user.role, 'prices.set')) return;
+  for (const item of items) {
+    const groups = item.service_id ? parseOptions(one(db, 'SELECT options FROM services WHERE id = ?', item.service_id)?.options) : [];
+    for (const [name, value] of Object.entries(item.specs ?? {})) {
+      if (groups.find((group) => group.name === name)?.choices.includes(value)) continue;
+      if (before.some((row) => row.service_id === item.service_id && row.specs?.[name] === value)) continue;
+      bad('{value} is not on the list for {name}. Write it in the details, and the sales manager decides.', { value, name: item.description });
+    }
+  }
+}
+/** Finds a material by its link, or by exactly the same name. A similar name could be another paper. */
+export function recipeMaterial(materials: Row[], id?: number | null, name?: string) {
+  return id ? materials.find((row) => row.id === id) : materials.find((row) => name && row.name.toLowerCase() === name.toLowerCase());
 }
 export function resolveExpectedMaterials(db: Db, items: LineItem[], opportunityId?: number | null): ExpectedMaterial[] {
   const materials = all(db, 'SELECT id, name, unit FROM materials WHERE active = 1');
-  const findMat = (id?: number | null, name?: string) => {
-    if (id) return materials.find((m) => m.id === id);
-    if (!name) return undefined;
-    const lower = name.toLowerCase();
-    return materials.find((m) => m.name.toLowerCase() === lower) ?? materials.find((m) => m.name.toLowerCase().includes(lower) || lower.includes(m.name.toLowerCase()));
-  };
+  const findMat = (id?: number | null, name?: string) => recipeMaterial(materials, id, name);
   const totalsMap = new Map<string, ExpectedMaterial>();
   const add = (mat: Row | undefined, name: string, unit: string, qty: number) => {
     if (qty <= 0) return;
@@ -75,9 +96,10 @@ export function resolveExpectedMaterials(db: Db, items: LineItem[], opportunityI
       const service = one(db, 'SELECT recipe FROM services WHERE id = ?', item.service_id);
       if (!service) continue;
       const billed = billedQuantity(item);
-      for (const line of parseRecipe(service.recipe)) {
+      for (const line of recipeFor(parseRecipe(service.recipe), item.specs)) {
         const mat = findMat(line.material_id, line.material_name);
-        add(mat, line.material_name || mat?.name || '', mat?.unit ?? 'pcs', calcRecipeQty(line, billed));
+        const unit = mat?.unit ?? line.unit ?? 'pcs';
+        add(mat, line.material_name || mat?.name || '', unit, calcRecipeQty({ ...line, unit }, billed));
       }
     }
   }
@@ -112,24 +134,23 @@ export interface PriceChange { description: string; unit: string; price: number;
 /** Lines whose price is not the one on the price list. */
 export function offList(db: Db, items: LineItem[]): PriceChange[] {
   return items.flatMap((item) => {
-    const service = item.service_id ? one(db, 'SELECT price, unit FROM services WHERE id = ?', item.service_id) : undefined;
-    const listed = service && service.price > 0 && service.unit === item.unit ? (service.price as number) : null;
+    const listed = listedPrice(db, item);
     return listed === item.unit_price ? [] : [{ description: item.description, unit: item.unit, price: item.unit_price, listed }];
   });
 }
-/** The list price for everyone; any other price or a discount only once somebody who may set prices agrees. */
-function approvalOf(db: Db, user: User, items: LineItem[], values: { discount: number; subtotal: number }, before?: { row: Row; items: Row[] }): { approval?: string; approval_note?: string; approved_by?: number | null; approved_at?: string | null } {
-  const changes = offList(db, items);
-  if (!changes.length && !values.discount) return { approval: 'ok', approval_note: '', approved_by: null, approved_at: null };
+const LINE_KEYS = ['service_id', 'description', 'width', 'height', 'qty', 'unit', 'unit_price', 'design_by'];
+/** The same work at the same price. Dates, notes and instructions do not count. */
+export function samePrices(before: Row, beforeItems: Row[], values: Row, items: LineItem[]) {
+  const specs = (row: Row) => JSON.stringify(Object.entries(cleanSpecs(row.specs)).sort());
+  return before.discount === values.discount && before.vat_rate === values.vat_rate && beforeItems.length === items.length
+    && items.every((item, index) => LINE_KEYS.every((key) => ((item as Row)[key] ?? null) === (beforeItems[index][key] ?? null)) && specs(item) === specs(beforeItems[index]));
+}
+/** Every price waits for somebody who may set prices, also one from the price list. What was agreed stays agreed until the work or the price changes. */
+function approvalOf(user: User, items: LineItem[], values: Row, before?: { row: Row; items: Row[] }): { approval?: string; approval_note?: string; approved_by?: number | null; approved_at?: string | null } {
   if (can(user.role, 'prices.set')) return { approval: 'ok', approval_note: '', approved_by: user.id, approved_at: now() };
-  // What was agreed before stays agreed, as long as the customer gets no better deal than that.
-  if (before?.row.approval === 'ok') {
-    const agreed = (change: PriceChange) => {
-      const ordered = (rows: Row[]) => rows.filter((row) => row.description === change.description && row.unit === change.unit && row.unit_price === change.price).reduce((sum, row) => sum + lineTotal(row as LineItem), 0);
-      return ordered(before.items) > 0 && ordered(items) >= ordered(before.items);
-    };
-    if (changes.every(agreed) && (!values.discount || (values.discount <= before.row.discount && values.subtotal >= before.row.subtotal))) return {};
-  }
+  // Giving an expired offer a new date is a new offer.
+  const expired = before && before.row.valid_until < todayInAddis();
+  if (before?.row.approval === 'ok' && !expired && samePrices(before.row, before.items, values, items)) return {};
   return { approval: 'waiting', approval_note: '', approved_by: null, approved_at: null };
 }
 export function saveItems(db: Db, owner: 'proforma_id' | 'job_id', id: number, items: LineItem[]) {
@@ -151,11 +172,12 @@ export function refuseStale(row: Row, body: Row) {
 const LIST = `SELECT p.id, p.number, p.subject, p.status, p.issue_date, p.valid_until, p.total, p.approval, p.customer_id, c.name AS customer_name, u.name AS created_by_name
   FROM proformas p JOIN customers c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.created_by`;
 
-function read(db: Db, user: User, body: Row) {
+function read(db: Db, user: User, body: Row, before: Row[] = []) {
   const issue_date = day(body, 'issue_date', 'Date');
   const valid_until = day(body, 'valid_until', 'Valid until');
   if (valid_until < issue_date) bad('The proforma cannot expire before its own date');
   const items = readItems(body);
+  checkSpecs(db, user, items, before);
   return {
     items,
     values: {
@@ -196,7 +218,7 @@ export function proformaRoutes(route: Route) {
   route('post', '/proformas', 'proformas.edit', ({ db, user, body }) => {
     const { items, values } = read(db, user, body);
     const number = nextNumber(db, 'PF');
-    const approval = approvalOf(db, user, items, values);
+    const approval = approvalOf(user, items, values);
     const id = insert(db, 'proformas', { ...values, ...approval, number, created_by: user.id, created_at: now(), updated_at: now() });
     saveItems(db, 'proforma_id', id, items);
     log(db, user.id, `Created proforma ${number} for ${money(values.total)} birr`, `/proformas/${id}`);
@@ -208,8 +230,9 @@ export function proformaRoutes(route: Route) {
     const row = load(db, id);
     if (row.status !== 'draft' && row.status !== 'sent') bad('This proforma is already closed. Duplicate it to make a new version.');
     refuseStale(row, body);
-    const { items, values } = read(db, user, body);
-    const approval = approvalOf(db, user, items, values, { row, items: loadItems(db, 'proforma_id', id) });
+    const before = loadItems(db, 'proforma_id', id);
+    const { items, values } = read(db, user, body, before);
+    const approval = approvalOf(user, items, values, { row, items: before });
     update(db, 'proformas', id, { ...values, ...approval, updated_at: now() });
     saveItems(db, 'proforma_id', id, items);
     log(db, user.id, `Edited proforma ${row.number}, now ${money(values.total)} birr`, `/proformas/${id}`);
@@ -255,9 +278,8 @@ export function proformaRoutes(route: Route) {
     const number = nextNumber(db, 'PF');
     const { id: _id, decided_at: _decided, decline_reason: _reason, sent_at: _sentAt, sent_by: _sentBy, approval: _approval, approval_note: _note, approved_by: _by, approved_at: _at, ...copy } = row;
     const items = loadItems(db, 'proforma_id', id) as LineItem[];
-    // An old special price is not a promise for today, so a copy asks again.
-    const special = offList(db, items).length > 0 || row.discount > 0;
-    const approval = !special ? {} : can(user.role, 'prices.set') ? { approved_by: user.id, approved_at: now() } : { approval: 'needed' };
+    // An old price is not a promise for today, so a copy asks again.
+    const approval = can(user.role, 'prices.set') ? { approved_by: user.id, approved_at: now() } : { approval: 'needed' };
     const newId = insert(db, 'proformas', {
       ...copy, ...approval, number, status: 'draft', issue_date: today, valid_until: addDays(today, getSettings(db).valid_days), created_by: user.id, created_at: now(), updated_at: now(),
     });
@@ -291,6 +313,7 @@ export function proformaRoutes(route: Route) {
     if (row.status === 'accepted') bad('This proforma already has a job order');
     if (row.total <= 0) bad('Add prices before accepting this proforma');
     if (row.approval !== 'ok') bad(NOT_APPROVED);
+    if (row.valid_until < todayInAddis()) bad('This proforma has expired. Give it a new date first.');
     const assigned_to = body.assigned_to == null ? null : rowId(body, 'assigned_to', 'staff member');
     const items = loadItems(db, 'proforma_id', id) as LineItem[];
     const inferredDesign: DesignBy = items.some((item) => item.design_by === 'gp') ? 'gp' : items.some((item) => item.design_by === 'client') ? 'client' : 'none';
@@ -321,7 +344,7 @@ export function proformaRoutes(route: Route) {
 
   // Price list, product specs & material recipes
   route('get', '/services', 'proformas.view', ({ db }) => ({
-    rows: all(db, 'SELECT * FROM services ORDER BY active DESC, category, name').map(parseService),
+    rows: all(db, 'SELECT * FROM services ORDER BY active DESC, category, subcategory, name').map(parseService),
   }));
   const readService = (body: Row) => ({
     name: text(body, 'name', 'Name', { required: true, max: 120 }), category: choice(body, 'category', 'category', SERVICE_CATEGORIES),
@@ -329,6 +352,8 @@ export function proformaRoutes(route: Route) {
     design_fee: body.design_fee == null ? 0 : Math.max(0, Math.round(Number(body.design_fee) || 0)),
     options: JSON.stringify(parseOptions(body.options)),
     recipe: JSON.stringify(parseRecipe(body.recipe)),
+    ...(body.pricing_mode === undefined ? {} : { pricing_mode: choice(body, 'pricing_mode', 'way of pricing', ['auto', 'manager'] as const) }),
+    ...(body.auto_max_qty === undefined ? {} : { auto_max_qty: body.auto_max_qty === null ? null : num(body, 'auto_max_qty', 'Largest quantity', 0.001, 1e7) }),
     active: body.active === false ? 0 : 1,
   });
   route('post', '/services', 'admin', ({ db, user, body }) => {
@@ -340,12 +365,14 @@ export function proformaRoutes(route: Route) {
     const before = found(one(db, 'SELECT * FROM services WHERE id = ?', id), 'This service');
     const values = readService(body);
     update(db, 'services', id, values);
+    const extras = (raw: string) => JSON.stringify(parseOptions(raw).map((group) => [group.name, group.prices]));
+    if (extras(before.options) !== extras(values.options)) log(db, user.id, `Changed what the choices of ${values.name} cost`, '/settings/prices');
     log(db, user.id, before.price === values.price ? `Edited ${values.name} in the price list` : `Changed the price of ${values.name} from ${money(before.price)} to ${money(values.price)} birr`, '/settings/prices');
     if (before.price !== values.price) notify(db, user, 'service_changed', { title: values.name, link: '', detail: `${money(before.price)} → ${money(values.price)}` });
     return { id };
   });
-  // Sales and managers can add a new spec option value right from an opportunity or proforma; it joins the shared dropdown.
-  route('post', '/services/:id/option', 'opportunities.edit', ({ db, user, body, id }) => {
+  // The sales manager can add a choice right from an opportunity or proforma. It has no price until the admin gives it one.
+  route('post', '/services/:id/option', 'prices.set', ({ db, user, body, id }) => {
     const service = found(one(db, 'SELECT * FROM services WHERE id = ?', id), 'This service');
     const groupName = text(body, 'group', 'Option group', { required: true, max: 60 });
     const value = text(body, 'value', 'Option value', { required: true, max: 100 });

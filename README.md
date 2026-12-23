@@ -31,7 +31,7 @@ The office connection is plain HTTP, so use it only on a network you trust. Do n
 These are blank because only the company knows them:
 
 1. **Settings, Company:** TIN, VAT registration number, registered name and bank accounts. Phone, email and address came from the website, so check them. Set VAT to 0 if the company does not charge it.
-2. **Settings, Price list:** the services from the website are there without prices. Until a service has a price, every proforma from sales waits for approval.
+2. **Settings, Price list:** the print catalog is there without prices: 110 products in 13 categories, and the design services from the website. For the 14 common products, such as business cards and flyers, enter the price of one piece and what each choice adds (300 gsm, two sides, lamination). Enter 0 when a choice costs nothing extra. While a price is missing, the sales manager sets the price. In **Material recipe**, link each paper to the material in Stock and check the sheet size, because the numbers count A4 sheets (A3 for posters).
 3. **Buying & stock, Suppliers:** the shops and importers you buy from, one by one or from a CSV file.
 4. **Buying & stock, Stock:** the materials you have, the same way. Choose the usual supplier of each. Their cost becomes the first resource price.
 5. **Sales, Customers:** the same, one by one or by import.
@@ -55,14 +55,14 @@ The sun and moon at the bottom of the menu switch between light and dark. Each b
 
 ## How work moves through it
 
-1. **Opportunity.** Sales writes down what a customer asks for, without a price. The sales manager is notified, adds up the paper, mugs and other costs, and sets the price. Sales is notified and turns it into a proforma with one click. When the price list already answers the question, start with the proforma.
-2. **Proforma.** Pick the customer and add the work. Banners and stickers are priced by area: width × height × copies. Print it or save it as a PDF. The WhatsApp button opens a ready message, and you attach the PDF yourself. A price that differs from the price list, or a discount, needs the sales manager's approval before it can be printed, sent or accepted.
+1. **Opportunity.** Sales picks the product and its paper, sides and finish, without setting a price. For common products they see a calculated price, marked as not approved. The sales manager is notified, adds up the paper, mugs and other costs, and sets the price. Sales is notified and turns it into a proforma with one click.
+2. **Proforma.** Pick the customer and add the work. Banners and stickers are priced by area: width × height × copies. Print it or save it as a PDF. The WhatsApp button opens a ready message, and you attach the PDF yourself. Every price from sales needs the sales manager's approval before it can be printed, sent or accepted, also one from the price list. A change to the work, the price, the discount or VAT asks again. An expired proforma needs a new date, and approval, before it can be accepted.
 3. **Accepted.** Accepting a proforma opens a job with the same items and prices.
-4. **Job.** It moves through Design, Client approval, Printing, Finishing, Ready and Delivered. Work with the board, or with the list, where each line has the colour of its stage. Drag the card or press its arrow. The job ticket prints without prices.
+4. **Job.** It moves through Design, Client approval, Printing, Finishing, Ready and Delivered. Work with the board, or with the list, where each line has the colour of its stage. Drag the card or press its arrow. Work starts after the advance payment; Settings, Company decides whether that is for every job or only for designs by GP. Printing starts after somebody confirms that the customer approved. The job ticket prints without prices.
 5. **Stock.** Record the material used on the job. Stock goes down and the admin sees what is left after material.
 6. **Payment.** Record the advance and the balance. Each payment gets a numbered voucher. Handing over unpaid work asks first.
 
-A job opened for a walk-in customer at other prices is not held up. The sales manager is only told about it.
+A job that sales open directly, as for a walk-in customer, waits for the sales manager's approval too. Until then it does not move and no payment is taken.
 
 The payment voucher and the proforma are not fiscal receipts. Keep issuing those from the fiscal machine.
 
@@ -96,7 +96,7 @@ They appear inside the app. Nothing is sent by email, SMS or Telegram.
 |---|---|---|---|---|---|
 | Opportunities | Everything | Edit, set the price | Edit, no costs | No | No |
 | Customers and proformas | Everything | Edit, approve prices | Edit | No | View |
-| Jobs | Edit | Edit | Edit | Move, no prices or phone numbers | View |
+| Jobs | Edit, approve prices | Edit, approve prices | Edit | Move, no prices or phone numbers | View |
 | Stock | Everything | Use, receive | Use, receive | Use, receive | Receive, correct |
 | Purchases and suppliers | Everything, approve | Ask for a purchase | View and receive, no prices | View and receive, no prices | Ask for a purchase, pay |
 | Resource prices | Change | View | No | No | View |
@@ -132,6 +132,7 @@ The look is [BoardUI](https://github.com/BoardUI/boardui) (MIT) on Tailwind CSS 
 | `npm run check` | Type check |
 
 - `shared/domain.ts`: roles, stages, totals, VAT, dates and number words, used by both sides
+- `server/catalog.json` and `server/catalog.ts`: the print catalog. It fills the price list once, when the database is upgraded; after that, change products in Settings, Price list
 - `server/notify.ts`: who hears about a change. The sentences are in `NOTICES` in `shared/domain.ts`
 - `server/api/`: one file per area. The server recalculates every total and checks every permission
 - `src/pages/`: one file per area. `src/am.ts` holds the Amharic text
