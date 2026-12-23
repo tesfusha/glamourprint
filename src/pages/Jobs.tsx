@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, Bookmark, BookmarkFill, Check, Columns3, List, Package, Palette, Pencil, Plus, Printer, Save } from '../icons.ts';
-import { addDays, billedQuantity, daysBetween, DESIGN_BY_LABEL, ethiopianDate, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, REQUEST_LABEL, STAGE_LABEL, STAGES, todayInAddis, type DesignBy, type ExpectedMaterial, type LineItem, type Stage } from '../../shared/domain.ts';
+import { mayMoveTo, usesMaterial, addDays, billedQuantity, daysBetween, DESIGN_BY_LABEL, ethiopianDate, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, REQUEST_LABEL, STAGE_LABEL, STAGES, todayInAddis, type DesignBy, type ExpectedMaterial, type LineItem, type Stage } from '../../shared/domain.ts';
 import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, get, Link, may, navigate, params, send, session, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
@@ -12,6 +12,9 @@ import { PaymentDialog } from './Money.tsx';
 import { NoteForm, NoteText } from './Notes.tsx';
 import { UseMaterialDialog } from './Stock.tsx';
 import { Due } from './Today.tsx';
+
+/** The next stage, when this person may move the job there. */
+const movable = (stage: Stage) => { const next = nextStage(stage); return next && mayMoveTo(session().user!.role, stage, next) ? next : null; };
 
 export function StaffSelect({ value, onChange, ...field }: { value: number | null; onChange: (value: number | null) => void; id?: string; 'aria-label'?: string; disabled?: boolean }) {
   const { data } = useApi('/people');
@@ -84,7 +87,7 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
 }
 
 function JobCard({ job, move, drag }: { job: Row; move: (job: Row, to: Stage) => Promise<void>; drag: (job: Row | null) => void }) {
-  const next = nextStage(job.stage);
+  const next = movable(job.stage);
   const days = daysBetween(todayInAddis(new Date(job.stage_since)), todayInAddis());
   const needsDeposit = job.stage === 'design' && job.deposit_met === false;
   return (
@@ -108,7 +111,7 @@ function JobTable({ rows, show, move }: { rows: Row[]; show: string; move: (job:
   return (
     <table className="table stackable job-list"><thead><tr><th>{t('Job')}</th><th>{t('Stage')}</th><th>{t('Customer')}</th><th>{open ? t('Due date') : show === 'delivered' ? t('Delivered') : t('Cancelled')}</th><th>{t('Assigned to')}</th>{may('money.view') && <th className="num">{t('Balance due')}</th>}{open && may('jobs.move') && <th />}</tr></thead>
       <tbody>{rows.map((job) => {
-        const next = nextStage(job.stage);
+        const next = movable(job.stage);
         return (
           <tr key={job.id} style={patch(job)}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <Urgent /> : null}<span className="sub">{job.number}{job.approval !== 'ok' ? ` · ${t('Price not approved')}` : ''}{job.stage === 'design' && job.deposit_met === false ? ` · ${t('Needs the advance')}` : ''}</span></td><td><StageFill job={job} /></td><td>{job.customer_name}</td><td>{day(job)}</td>
             <td>{job.assignee ? <Person name={job.assignee} /> : <span className="muted">{t('Nobody yet')}</span>}</td>{may('money.view') && <td className="num">{job.balance ? money(job.balance) : <span className="muted">{job.cancelled_at ? '—' : t('Paid')}</span>}</td>}
@@ -208,7 +211,7 @@ export function JobEditor({ id }: { id: number }) {
           <label className="check"><input type="checkbox" checked={form.urgent} onChange={(event) => setForm({ ...form, urgent: event.target.checked })} />{t('Urgent')}</label>
           {form.design_by === 'client' && <label className="check"><input type="checkbox" checked={form.artwork_received} onChange={(event) => setForm({ ...form, artwork_received: event.target.checked })} />{t('Client artwork received')}</label>}
         </div></Panel>
-        <ItemsPanel value={pricing} onChange={setPricing} approval />
+        <ItemsPanel value={pricing} onChange={setPricing} approval mustAsk={!id} />
         <div className="columns"><Panel><div className="panel-body stack">
           <Field label={t('Instructions for the workshop')}><textarea rows={4} placeholder={t('Paper, colours, finishing, delivery')} value={form.instructions} onChange={(event) => setForm({ ...form, instructions: event.target.value })} /></Field>
           <Field label={t('Where the artwork is')}><input placeholder={t('Folder name or link')} value={form.artwork} onChange={(event) => setForm({ ...form, artwork: event.target.value })} /></Field></div></Panel>
@@ -289,7 +292,8 @@ export function JobPage({ id }: { id: number }) {
   if (!data) return <Page title={t('Job')} back={back}><Loading error={error} /></Page>;
   const { job, items, events, payments, materials, expected_materials = [], changes = [], watching, watchers = [], requests = [] } = data;
   const reached = STAGES.indexOf(job.stage);
-  const next = nextStage(job.stage);
+  const working = usesMaterial(job.stage);
+  const next = movable(job.stage);
   const open = !job.cancelled_at;
   const waiting = job.paid - job.confirmed;
   const waits = open && job.approval !== 'ok';
@@ -355,7 +359,7 @@ export function JobPage({ id }: { id: number }) {
         <div><span className="muted">{t('Design')}</span><strong>{t(DESIGN_BY_LABEL[(job.design_by ?? 'none') as DesignBy])}</strong></div>
         {job.client_approved_at && <div><span className="muted">{t('Customer approved')}</span><strong>{formatDate(job.client_approved_at, lang())}</strong></div>}
         {may('money.view') && open && <div><span className="muted">{t('Balance due')}</span><strong className={`num ${job.balance > 0 ? 'bad-text' : ''}`}>{job.balance > 0 ? money(job.balance) : t('Paid')}</strong></div>}{job.urgent && open ? <div><Urgent /></div> : null}</section>
-      <div className="stepper" role="group" aria-label={t('Stage')}>{STAGES.map((stage, index) => <button key={stage} type="button" className={`${open && index <= reached ? 'reached' : ''} ${index === reached ? `now ${open ? `fill-${stage}` : ''}` : ''}`} aria-current={index === reached ? 'step' : undefined} disabled={!open || index === reached || !may('jobs.move')} style={{ '--patch': stage === 'delivered' ? 'var(--ready)' : `var(--${stage})` } as React.CSSProperties} onClick={() => move(job, stage).catch((problem) => toast(problem.message))}>{t(STAGE_LABEL[stage])}</button>)}</div>
+      <div className="stepper" role="group" aria-label={t('Stage')}>{STAGES.map((stage, index) => <button key={stage} type="button" className={`${open && index <= reached ? 'reached' : ''} ${index === reached ? `now ${open ? `fill-${stage}` : ''}` : ''}`} aria-current={index === reached ? 'step' : undefined} disabled={!open || index === reached || !mayMoveTo(session().user!.role, job.stage, stage)} style={{ '--patch': stage === 'delivered' ? 'var(--ready)' : `var(--${stage})` } as React.CSSProperties} onClick={() => move(job, stage).catch((problem) => toast(problem.message))}>{t(STAGE_LABEL[stage])}</button>)}</div>
       <div className="columns">
         <div className="stack">
           <Panel title={t('Work to do')}><table className="table"><tbody>{items.map((item: Row, index: number) => {
@@ -369,10 +373,11 @@ export function JobPage({ id }: { id: number }) {
             </div>}</Panel>
           {expected_materials.length > 0 && (
             <Panel title={t('Materials checklist')} side={<span className="muted small">{expected_materials.filter((m: ExpectedMaterial) => m.done).length} / {expected_materials.length}</span>}>
+              {!working && <p className="panel-note">{t('Production ticks these once the job is in printing.')}</p>}
               <div className="expected-list">
                 {expected_materials.map((row: ExpectedMaterial, index: number) => (
                   <div key={index} className={`expected-row ${row.done ? 'done' : ''}`}>
-                    <input type="checkbox" checked={row.done} disabled={!open || !may('stock.use') || Boolean(row.move_id)} aria-label={row.name}
+                    <input type="checkbox" checked={row.done} disabled={!open || !working || !may('stock.use') || Boolean(row.move_id)} aria-label={row.name}
                       onChange={() => send('POST', `/jobs/${id}/materials/check`, { index, done: !row.done }).then(() => toast(row.done ? t('Updated') : t('Material checked off'))).catch((e) => toast(e.message))} />
                     <div><strong>{row.name}</strong>{!row.material_id && <span className="sub">{t('Not linked to stock')}</span>}</div>
                     <span className="num">{quantity(row.qty)} {t(row.unit)}</span>
@@ -383,7 +388,7 @@ export function JobPage({ id }: { id: number }) {
             </Panel>
           )}
           {requests.length > 0 && <Panel title={t('Reprints and extra material')}><ul className="rows">{requests.map((row: Row) => <ExtraRow key={row.id} row={row} />)}</ul></Panel>}
-          <Panel title={t('Material used')} side={open && may('stock.use') && <span className="actions"><Button kind="quiet" onClick={() => setDialog('extra')}>{t('Reprint or extra')}</Button><Button kind="quiet" icon={Package} onClick={() => setDialog('use')}>{t('Use material')}</Button></span>}>{materials.length ? <table className="table"><tbody>{materials.map((row: Row) => <tr key={row.material_id}><td><Link to={`/stock/${row.material_id}`}>{row.name}</Link>{row.wasted > 0 && <span className="sub">{t('{n} wasted', { n: `${quantity(row.wasted)} ${t(row.unit)}` })}</span>}</td><td className="num">{quantity(row.used)} {t(row.unit)}</td>{row.cost !== undefined && <td className="num">{money(row.cost)}</td>}</tr>)}</tbody></table> : <Empty>{t('Record paper, flex and ink here, and stock goes down by the same amount')}</Empty>}</Panel>
+          <Panel title={t('Material used')} side={open && working && may('stock.use') && <span className="actions"><Button kind="quiet" onClick={() => setDialog('extra')}>{t('Reprint or extra')}</Button><Button kind="quiet" icon={Package} onClick={() => setDialog('use')}>{t('Use material')}</Button></span>}>{materials.length ? <table className="table"><tbody>{materials.map((row: Row) => <tr key={row.material_id}><td><Link to={`/stock/${row.material_id}`}>{row.name}</Link>{row.wasted > 0 && <span className="sub">{t('{n} wasted', { n: `${quantity(row.wasted)} ${t(row.unit)}` })}</span>}</td><td className="num">{quantity(row.used)} {t(row.unit)}</td>{row.cost !== undefined && <td className="num">{money(row.cost)}</td>}</tr>)}</tbody></table> : <Empty>{t('Record paper, flex and ink here, and stock goes down by the same amount')}</Empty>}</Panel>
           <Panel title={t('History')} side={watchers.length > 0 && <span className="small muted">{watchers.map((w: Row) => w.name).join(', ')}</span>}>
             <NoteForm topic="job" id={id} />
             <ul className="timeline">{events.map((event: Row) => <li key={event.id}>{event.to_stage && <strong className="moved" style={patch({ stage: event.to_stage })}>{event.from_stage ? t('Moved to {stage}', { stage: t(STAGE_LABEL[event.to_stage as Stage]) }) : t('Job opened')}</strong>}{event.note && <NoteText>{event.note}</NoteText>}<p className="small muted">{formatTime(event.created_at, lang())} · {event.user_name}</p></li>)}</ul></Panel>

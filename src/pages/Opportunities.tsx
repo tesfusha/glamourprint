@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
-import { billedQuantity, costOf, formatDate, formatSpecs, formatTime, lineTotal, money, quantity, SOURCES, totals, type CostLine, type LineItem } from '../../shared/domain.ts';
+import { undecided, billedQuantity, costOf, formatDate, formatSpecs, formatTime, lineTotal, money, quantity, SOURCES, totals, type CostLine, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs } from '../ui.tsx';
@@ -77,7 +77,7 @@ export function OpportunityEditor({ id }: { id: number }) {
           <DateField label={t('Needed by')} soon value={form.needed_on} onChange={(needed_on) => setForm({ ...form, needed_on })} />
           <Field label={t('How the request came in')}><Select value={form.source} options={SOURCES} empty={t('Not recorded')} onChange={(source) => setForm({ ...form, source })} /></Field>
         </div></Panel>
-        <ItemsPanel value={pricing} onChange={setPricing} prices={false} />
+        <ItemsPanel value={pricing} onChange={setPricing} prices={false} mustAsk />
         <Panel><div className="panel-body"><Field label={t('What the customer wants')} hint={t('Size, paper, colours, delivery, and anything the price depends on')}><textarea rows={5} value={form.details} onChange={(event) => setForm({ ...form, details: event.target.value })} /></Field></div></Panel>
       </div>
     </Page>
@@ -126,6 +126,7 @@ function PriceForm({ opportunity, items, onDone }: { opportunity: Row; items: Ro
   return (
     <div className="stack" ref={fields}>
       {error && <div className="notice bad" role="alert">{error}</div>}
+      {undecided(items as { description: string }[]).map(({ item, names }) => <div className="notice" key={item}>{t('Ask the customer first about {name}: {list}. Then press Edit and fill it in.', { name: item, list: names.map((name) => t(name)).join(', ') })}</div>)}
       {lines.map((line) => {
         const own = costing(line);
         const billed = billedQuantity(line.row as LineItem);

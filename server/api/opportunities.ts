@@ -1,6 +1,6 @@
 // An opportunity is a customer's request before it has a price. Sales writes down what is wanted, somebody who may
 // set prices works them out from the resource costs, and sales turns the answer into a proforma.
-import { money, addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeFor, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
+import { undecided, money, addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeFor, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, day, found, like, num, rowId, text, type Route } from '../http.ts';
 import { notify } from '../notify.ts';
@@ -122,6 +122,8 @@ export function opportunityRoutes(route: Route) {
     const row = load(db, id);
     if (row.status === 'quoted' || row.status === 'lost') bad('This opportunity is already closed');
     refuseStale(row, body);
+    const [open] = undecided(loadLines(db, id) as unknown as { description: string; specs: Record<string, string> }[]);
+    if (open) bad('Ask the customer first about {name}: {list}. Then press Edit and fill it in.', { name: open.item, list: open.names.join(', ') });
     const answers: Row[] = Array.isArray(body.items) ? body.items : [];
     const items = loadLines(db, id).map((item) => {
       const answer = answers.find((line) => line.id === item.id);

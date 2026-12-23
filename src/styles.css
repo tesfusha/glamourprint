@@ -189,6 +189,7 @@
   .spec-chip.gp { background: var(--wash); color: var(--text); border: 1px solid var(--wash-edge); }
   .spec-editor { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; padding: 12px; border-radius: 12px; background: var(--card); margin-top: 4px; }
   .spec-editor .design-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .spec-editor .question { grid-column: 1 / -1; } .question .quick { margin-top: 4px; } .question .quick button { border: 1px solid var(--line); } .question .hint.bad-text { color: var(--bad); } .question .quick .later { background: none; border-style: dashed; color: var(--muted); } .question .answer { width: 220px; max-width: 100%; }
   .spec-editor .add-opt { display: flex; gap: 6px; margin-top: 4px; }
   .expected-list { display: grid; }
   .expected-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
@@ -206,6 +207,7 @@
   .flow { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px; list-style: none; padding: 0; color: var(--muted); } .flow li { display: inline-flex; align-items: center; gap: 8px; }
   .flow i { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--fill); font-style: normal; @apply text-caption-1-medium; } .flow .now { color: var(--text); font-weight: 600; } .flow .now i { background: var(--wash); border: 1px solid var(--wash-edge); }
   .close-line { border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; } .close-line dl { display: flex; flex-wrap: wrap; gap: 8px 28px; } .close-line dt { color: var(--muted); } .close-line dd { font-variant-numeric: tabular-nums; }
+  .panel-head h2 > .sub { display: block; }
   .week { background: var(--fill); }
   .day-bar { flex-wrap: nowrap; gap: 8px; } .day-bar > * { flex: none; } .day-bar > .ui-date { flex: 0 1 220px; width: auto; min-width: 0; }
   .count-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px; gap: 12px; align-items: end; padding: 12px 16px; border-bottom: 1px solid var(--line); } .count-row:last-child { border-bottom: 0; } .count-row .count-note { grid-column: 1 / -1; } .count-row .sub { display: block; }

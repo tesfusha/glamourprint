@@ -23,21 +23,25 @@ const PERMISSIONS = {
   'jobs.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
   'jobs.edit': ['owner', 'manager', 'sales'],
   'jobs.move': ['owner', 'manager', 'sales', 'production'],
+  // Only whoever does the work says that it is printed or finished.
+  'jobs.produce': ['owner', 'manager', 'production'],
   'stock.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
-  'stock.use': ['owner', 'manager', 'sales', 'production', 'stock'],
-  'stock.receive': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
+  'stock.use': ['owner', 'manager', 'production', 'stock'],
+  'stock.receive': ['owner', 'manager', 'stock', 'finance'],
   // Corrections and material details can hide losses, so they stay with admin and finance.
   'stock.manage': ['owner', 'finance'],
   // Counting is for the stock keeper; accepting the result is `stock.manage`.
   'stock.count': ['owner', 'stock', 'finance'],
   // A reprint, or more paper than the job was planned with.
   'extra.approve': ['owner', 'manager', 'finance'],
-  // Everyone sees what is on its way; prices need `costs`, and goods arriving need `stock.receive`.
-  'purchases.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
+  // Prices need `costs`, and goods arriving need `stock.receive`.
+  'purchases.view': ['owner', 'manager', 'stock', 'finance'],
   'purchases.edit': ['owner', 'manager', 'finance'],
   // Finance approves what others ask for; its own purchases go to the admin.
   'purchases.approve': ['owner', 'finance'],
+  // What one job or customer paid and owes. The lists of everybody's money need `money.all`.
   'money.view': ['owner', 'manager', 'sales', 'finance'],
+  'money.all': ['owner', 'finance'],
   'payments.record': ['owner', 'manager', 'sales', 'finance'],
   // Work starts on money that finance has seen, not on money somebody wrote down.
   'payments.confirm': ['owner', 'finance'],
@@ -55,6 +59,10 @@ export const can = (role: Role, permission: Permission) =>
 
 export const STAGES = ['design', 'approval', 'printing', 'finishing', 'ready', 'delivered'] as const;
 export type Stage = (typeof STAGES)[number];
+/** Material is used once printing starts, never before. */
+export const usesMaterial = (stage: string) => STAGES.indexOf(stage as Stage) >= STAGES.indexOf('printing');
+/** Sales send a job to printing and hand over what is ready; the steps between belong to production. */
+export const mayMoveTo = (role: Role, from: Stage, to: Stage) => can(role, 'jobs.move') && (can(role, 'jobs.produce') || (to === 'delivered' ? from === 'ready' : !['finishing', 'ready'].includes(to)));
 export const STAGE_LABEL: Record<Stage, string> = {
   design: 'Design',
   approval: 'Client approval',
@@ -197,6 +205,8 @@ export type Topic = keyof typeof TOPICS;
 export interface SpecGroup {
   name: string;
   choices: string[];
+  /** How it is answered. Without it, one of the choices. */
+  kind?: 'many' | 'number' | 'text';
   /** Santim added per unit for a choice. 0 means it costs nothing extra; a choice that is not here has no price yet. */
   prices?: Record<string, number>;
 }
@@ -216,7 +226,7 @@ export const DESIGN_BY_LABEL: Record<DesignBy, string> = {
 
 /** Combines a line's specs cleanly into readable text for proformas, tickets, and messages. */
 export function formatSpecs(specs?: Record<string, string> | null, designBy?: DesignBy | string): string {
-  const parts = Object.entries(specs ?? {}).filter(([, value]) => value && value.trim()).map(([, value]) => value.trim());
+  const parts = Object.entries(specs ?? {}).filter(([, value]) => value && value.trim()).map(([name, value]) => (value === ASK_LATER || value === NOTHING || /^\d+$/.test(value.trim()) ? `${name}: ${value.trim()}` : value.trim()));
   if (designBy === 'gp') parts.push('Designed by GP');
   else if (designBy === 'client') parts.push('Client artwork');
   return parts.join(', ');
@@ -270,6 +280,14 @@ export interface Listed { price: number; unit: string; pricing_mode?: string; au
  * The price per unit from the price list: the base price plus what each choice adds. Null when somebody has to set it by hand:
  * the service is priced per job, the order is very large, a question is open, or a price is missing.
  */
+/** The answer when the customer has not decided. The price waits for it. */
+export const ASK_LATER = 'Not decided yet';
+export const NOTHING = 'None';
+/** Several choices are kept as one text. No choice may hold the sign itself. */
+export const manyOf = (value?: string | null) => (value ? value.split(' + ') : []);
+/** Which questions of these lines still wait for the customer. */
+export const undecided = (items: { description: string; specs?: Record<string, string> | null }[]) =>
+  items.flatMap((item) => { const names = Object.entries(item.specs ?? {}).filter(([, value]) => value === ASK_LATER).map(([name]) => name); return names.length ? [{ item: item.description, names }] : []; });
 export function listPrice(service: Listed | null | undefined, item: { unit: string; qty?: number | null; specs?: Record<string, string> | null }): number | null {
   if (!service || service.price <= 0 || service.unit !== item.unit || service.pricing_mode === 'manager') return null;
   if (service.auto_max_qty && (item.qty ?? 0) > service.auto_max_qty) return null;
@@ -277,14 +295,18 @@ export function listPrice(service: Listed | null | undefined, item: { unit: stri
   if (Object.entries(item.specs ?? {}).some(([name, value]) => value && !groups.some((group) => group.name === name))) return null;
   let price = service.price;
   for (const group of groups) {
-    const extra = group.prices?.[item.specs?.[group.name] ?? ''];
-    if (extra === undefined || !group.choices.includes(item.specs![group.name])) return null;
-    price += extra;
+    const answer = item.specs?.[group.name] ?? '';
+    if (group.kind === 'many' && (!answer || answer === NOTHING)) continue;
+    for (const chosen of group.kind === 'many' ? manyOf(answer) : [answer]) {
+      const extra = group.prices?.[chosen];
+      if (extra === undefined || !group.choices.includes(chosen)) return null;
+      price += extra;
+    }
   }
   return price;
 }
 /** The recipe lines that belong to the choices made. */
-export const recipeFor = (recipe: RecipeLine[], specs?: Record<string, string> | null) => recipe.filter((line) => !line.when || specs?.[line.when.group] === line.when.choice);
+export const recipeFor = (recipe: RecipeLine[], specs?: Record<string, string> | null) => recipe.filter((line) => !line.when || specs?.[line.when.group] === line.when.choice || manyOf(specs?.[line.when.group]).includes(line.when.choice));
 
 /** Calculates expected materials for a line item from its service recipe. Sheets are whole. */
 export function calcRecipeQty(line: RecipeLine, billed: number): number {

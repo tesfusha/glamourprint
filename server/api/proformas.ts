@@ -1,4 +1,4 @@
-import { addDays, billedQuantity, calcRecipeQty, can, DESIGN_BY, lineTotal, listPrice, money, recipeFor, SERVICE_CATEGORIES, todayInAddis, totals, UNITS, type DesignBy, type ExpectedMaterial, type LineItem, type Listed, type RecipeLine, type SpecGroup } from '../../shared/domain.ts';
+import { ASK_LATER, manyOf, NOTHING, addDays, billedQuantity, calcRecipeQty, can, DESIGN_BY, lineTotal, listPrice, money, recipeFor, SERVICE_CATEGORIES, todayInAddis, totals, UNITS, type DesignBy, type ExpectedMaterial, type LineItem, type Listed, type RecipeLine, type SpecGroup } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
@@ -23,8 +23,9 @@ export function parseOptions(raw: unknown): SpecGroup[] {
     return parsed.map((group: Row) => {
       const choices = Array.isArray(group?.choices) ? [...new Set<string>(group.choices.map((c: unknown) => String(c ?? '').trim().slice(0, 100)).filter(Boolean))] : [];
       const prices = Object.fromEntries(choices.flatMap((name) => { const extra = group?.prices?.[name]; return Number.isInteger(extra) && extra >= 0 && extra <= 1e12 ? [[name, extra as number]] : []; }));
-      return { name: String(group?.name ?? '').trim().slice(0, 60), choices, prices };
-    }).filter((g) => g.name && g.choices.length);
+      const kind = ['many', 'number', 'text'].includes(group?.kind) ? { kind: group.kind as SpecGroup['kind'] } : {};
+      return { name: String(group?.name ?? '').trim().slice(0, 60), choices: choices.map((name) => name.replaceAll(' + ', ' & ')), prices, ...kind };
+    }).filter((g) => g.name && (g.choices.length || g.kind === 'number' || g.kind === 'text'));
   } catch { return []; }
 }
 export function parseRecipe(raw: unknown): RecipeLine[] {
@@ -58,7 +59,8 @@ export function checkSpecs(db: Db, user: User, items: LineItem[], before: Row[] 
   for (const item of items) {
     const groups = item.service_id ? parseOptions(one(db, 'SELECT options FROM services WHERE id = ?', item.service_id)?.options) : [];
     for (const [name, value] of Object.entries(item.specs ?? {})) {
-      if (groups.find((group) => group.name === name)?.choices.includes(value)) continue;
+      const group = groups.find((row) => row.name === name);
+      if (group && (value === ASK_LATER || group.kind === 'text' || (group.kind === 'number' && /^\d{1,7}$/.test(value)) || (group.kind === 'many' && (value === NOTHING || manyOf(value).every((part) => group.choices.includes(part)))) || group.choices.includes(value))) continue;
       if (before.some((row) => row.service_id === item.service_id && row.specs?.[name] === value)) continue;
       bad('{value} is not on the list for {name}. Write it in the details, and the sales manager decides.', { value, name: item.description });
     }

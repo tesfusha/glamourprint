@@ -1,8 +1,8 @@
-import { can, EXPENSE_CATEGORIES, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, quantity, todayInAddis, UNITS, type MoveType } from '../../shared/domain.ts';
+import { usesMaterial, can, EXPENSE_CATEGORIES, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, quantity, todayInAddis, UNITS, type MoveType } from '../../shared/domain.ts';
 import { all, insert, log, now, one, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
-import { ASK_EXTRA, loadJob, parseExpected } from './jobs.ts';
+import { NOT_YET, ASK_EXTRA, loadJob, parseExpected } from './jobs.ts';
 
 export const round = (value: number) => Math.round(value * 1000) / 1000;
 const hideCost = <T extends Row>(row: T, user: User): T => {
@@ -120,6 +120,7 @@ export function stockRoutes(route: Route) {
     const qty = num(body, 'qty', 'Quantity', 0.001, 1e9);
     const job_id = body.job_id == null ? null : rowId(body, 'job_id', 'job');
     const job = job_id ? loadJob(db, job_id) : null;
+    if (job && !usesMaterial(job.stage)) bad(NOT_YET);
     if (type === 'return') {
       if (!job) bad('Choose the job this material came back from');
       const used = -(one(db, "SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND job_id = ? AND type IN ('use', 'return')", id, job_id)!.n);

@@ -90,7 +90,7 @@ function Expenses() {
 export function ReceiptPage({ id }: { id: number }) {
   const { data, error } = useApi(`/payments/${id}`);
   const [voiding, setVoiding] = useState(false);
-  const back = <Link to="/money/received">{t('Payments received')}</Link>;
+  const back = may('money.all') ? <Link to="/money/received">{t('Payments received')}</Link> : <Link to="/jobs">{t('Jobs')}</Link>;
   if (!data) return <Page title={t('Receipt')} back={back}><Loading error={error} /></Page>;
   const { payment, job, customer } = data;
   const refund = payment.amount < 0;

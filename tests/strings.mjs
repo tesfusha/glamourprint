@@ -1,6 +1,7 @@
 // Lists every sentence the interface shows, for the translation test.
 import { readdirSync, readFileSync } from 'node:fs';
 import * as domain from '../shared/domain.ts';
+import { loadCatalog, optionsOf } from '../server/catalog.ts';
 
 const files = [...readdirSync('src').map((f) => `src/${f}`), ...readdirSync('src/pages').map((f) => `src/pages/${f}`)].filter((f) => f.endsWith('.tsx'));
 export function strings() {
@@ -20,10 +21,14 @@ export function strings() {
   // The teams a new system starts with.
   for (const match of readFileSync('server/db.ts', 'utf8').matchAll(/\('([^']+)', '\[/g)) add(match[1]);
   for (const list of [domain.UNITS, domain.PAYMENT_METHODS, domain.EXPENSE_CATEGORIES, domain.MATERIAL_CATEGORIES, domain.SERVICE_CATEGORIES, domain.SOURCES, domain.CONTACT_KINDS]) list.forEach(add);
+  // The questions about each product and their answers, apart from plain sizes and numbers.
+  const catalog = loadCatalog();
+  for (const product of catalog.products) for (const group of optionsOf(product, catalog).options) for (const name of [group.name, ...group.choices]) if (!/^[\d×. ]+( (mm|ml|oz|GB))?$/.test(name) && !/^(PDF|JPG|TIFF|A\d \(.*|SRA3 .*)$/.test(name)) add(name);
+  [domain.ASK_LATER, domain.NOTHING].forEach(add);
   // Server messages, and the names slotted into them.
   for (const file of ['server/http.ts', 'server/auth.ts', 'server/app.ts', ...readdirSync('server/api').map((f) => `server/api/${f}`)]) {
     const source = readFileSync(file, 'utf8');
-    for (const match of source.matchAll(/(?:bad\(|HttpError\(\d+, |error: )'((?:[^'\\]|\\.)*)'/g)) add(match[1]);
+    for (const match of source.matchAll(/(?:bad\(|HttpError\(\d+, |error: |NOT_YET = )'((?:[^'\\]|\\.)*)'/g)) add(match[1]);
     for (const match of source.matchAll(/(?:text|num|amount|day|choice|rowId)\((?:\w+|req\.body|\{ \w+ \}), '\w+', '([^']+)'/g)) add(match[1]);
     // Messages chosen between two, such as bad(open ? 'A' : 'B').
     for (const match of source.matchAll(/(?:bad|HttpError)\([^'\n]*'[^\n]*/g)) for (const text of match[0].matchAll(/[?:] '([A-Z][^']* [^']*)'/g)) add(text[1]);

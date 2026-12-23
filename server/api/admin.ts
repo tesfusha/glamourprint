@@ -56,7 +56,7 @@ export function adminRoutes(route: Route) {
       result.followups = all(db, `SELECT k.id, k.note, k.kind, k.follow_up_on, k.customer_id, c.name AS customer_name, c.phone AS customer_phone FROM contacts k JOIN customers c ON c.id = k.customer_id
         WHERE k.done_at IS NULL AND k.follow_up_on <= ? ORDER BY k.follow_up_on LIMIT 12`, today);
     }
-    if (can(user.role, 'money.view')) {
+    if (can(user.role, 'money.all')) {
       result.unpaid = one(db, 'SELECT COALESCE(SUM(balance), 0) AS amount, COUNT(*) AS jobs FROM job_money WHERE balance > 0');
       result.collected_today = one(db, 'SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE voided_at IS NULL AND paid_on = ?', today)!.n;
     }

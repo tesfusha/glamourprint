@@ -100,7 +100,8 @@ function ServiceDialog({ service, onClose }: { service?: Row; onClose: () => voi
               <input value={group.name} placeholder={t('For example: Paper weight')} onChange={(e) => setGroup(idx, { name: e.target.value })} />
               <button type="button" className="icon-button" aria-label={t('Remove')} onClick={() => setForm((old) => ({ ...old, options: old.options.filter((_, i) => i !== idx) }))}><Trash2 size={16} aria-hidden /></button>
             </div>
-            <div className="choice-prices">
+            <Select aria-label={t('How it is answered')} value={group.kind ?? ''} options={[['', t('One of the choices')], ['many', t('Several choices')], ['number', t('A number')], ['text', t('In words')]]} onChange={(kind) => setGroup(idx, { kind: (kind || undefined) as SpecGroup['kind'] })} />
+            {group.kind !== 'number' && group.kind !== 'text' && <><div className="choice-prices">
               {group.choices.map((choice) => <div key={choice}><span>{t(choice)}</span>
                 <MoneyInput aria-label={t('Extra for {name} (birr)', { name: t(choice) })} placeholder={t('No price')} value={group.prices?.[choice] ?? null} onChange={(extra) => { const { [choice]: _old, ...rest } = group.prices ?? {}; setGroup(idx, { prices: extra === null ? rest : { ...rest, [choice]: extra } }); }} />
                 <button type="button" className="icon-button" aria-label={t('Remove {name}', { name: t(choice) })} onClick={() => setGroup(idx, { choices: group.choices.filter((name) => name !== choice) })}><Trash2 size={16} aria-hidden /></button></div>)}
@@ -109,7 +110,7 @@ function ServiceDialog({ service, onClose }: { service?: Row; onClose: () => voi
               <input value={draftChoice[idx] ?? ''} placeholder={t('Add choice')} onChange={(e) => setDraftChoice((old) => ({ ...old, [idx]: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addChoice(idx); } }} />
               <Button onClick={() => addChoice(idx)}>{t('Add')}</Button>
-            </div>
+            </div></>}
           </div>
         ))}
       </div>

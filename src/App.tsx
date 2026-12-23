@@ -107,8 +107,8 @@ const GROUPS: Group[] = [
     { to: '/resources', label: 'Resource prices', icon: CircleDollarSign, show: () => may('costs') },
   ] },
   { key: 'finance', label: 'Finance', icon: Wallet, items: [
-    { to: '/money/unpaid', label: 'Unpaid jobs', icon: Clock, show: () => may('money.view'), also: '/money' },
-    { to: '/money/received', label: 'Payments received', icon: Receipt, show: () => may('money.view'), also: '/payments' },
+    { to: '/money/unpaid', label: 'Unpaid jobs', icon: Clock, show: () => may('money.all'), also: '/money' },
+    { to: '/money/received', label: 'Payments received', icon: Receipt, show: () => may('money.all'), also: '/payments' },
     { to: '/money/expenses', label: 'Expenses', icon: Wallet, show: () => may('expenses') },
     { to: '/closing', label: 'Day closing', icon: CalendarCheck, show: () => may('closing') },
     { to: '/day', label: 'Daily report', icon: FileText, show: () => may('reports') },
@@ -249,7 +249,7 @@ function Routes({ path }: { path: string }) {
       if (action === 'print') return may('costs') && number ? <PurchaseOrder key={number} id={number} /> : missing;
       return number ? <PurchasePage key={number} id={number} /> : missing;
     case 'suppliers': if (!may('purchases.view')) return missing; return !id ? <SuppliersPage /> : number ? <SupplierPage key={number} id={number} /> : missing;
-    case 'money': return may('money.view') ? <MoneyPage tab={id || 'unpaid'} /> : missing;
+    case 'money': return may('money.all') ? <MoneyPage tab={id || 'unpaid'} /> : missing;
     case 'payments': return may('money.view') && number ? <ReceiptPage key={number} id={number} /> : missing;
     case 'counts': if (!may('stock.count')) return missing; return !id ? <CountsPage /> : number ? <CountPage key={number} id={number} /> : missing;
     case 'closing': return may('closing') ? <ClosingPage /> : missing;

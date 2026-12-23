@@ -46,7 +46,7 @@ export function Today() {
       </nav>
       {data.todo.length > 0 && <Panel title={t('Waiting for you')} className="todo"><ul className="rows">{data.todo.map((row: Row) => <li key={row.kind + row.link}><div><Link to={row.link}>{row.kind === 'count_stock' ? t('Stock count') : row.kind === 'close_day' ? formatDate(row.day, lang()) : row.title}</Link><span className="sub">{row.detail}</span></div>
         <div className="side"><Tag color="yellow">{t(TODO[row.kind])}</Tag>{row.day && row.kind !== 'close_day' && <span className="sub"><Due day={row.day} /></span>}</div></li>)}</ul></Panel>}
-      {may('money.view') && (
+      {may('money.all') && (
         <dl className="figures">
           <div><dt>{t('Received today')}</dt><dd>{money(data.collected_today)}</dd></div>
           {data.month && <><div><dt>{t('Received this month')}</dt><dd>{money(data.month.collected)}</dd></div><div><dt>{t('Spent this month')}</dt><dd>{money(data.month.spent)}</dd></div></>}

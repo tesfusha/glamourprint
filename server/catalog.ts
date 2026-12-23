@@ -1,6 +1,7 @@
 // The print catalog: 110 products with their size, paper and finishing. It fills the price list once, without prices.
 import { readFileSync } from 'node:fs';
 import type { RecipeLine, SpecGroup } from '../shared/domain.ts';
+import { QUESTIONS } from './questions.ts';
 import { all, one, run, update, insert, type Db, type Row } from './db.ts';
 
 interface Product {
@@ -20,7 +21,7 @@ const WASTE = 5;
 /** The choices sales may offer, and the material each choice uses. A question with one possible answer is not asked. */
 export function optionsOf(product: Product, catalog: Catalog): { options: SpecGroup[]; recipe: RecipeLine[] } {
   const chosen = product.options;
-  if (!chosen) return { options: [], recipe: [] };
+  if (!chosen) return { options: QUESTIONS[product.id] ?? [], recipe: [] };
   const names = (list: Row[], ids: string[]) => ids.map((id) => list.find((row) => row.id === id)!.name as string);
   const options: SpecGroup[] = [];
   const recipe: RecipeLine[] = [];
@@ -57,4 +58,10 @@ export function seedCatalog(db: Db) {
     if (!existing) insert(db, 'services', { name: product.name, price: 0, active: 1, ...details, ...fresh });
     else update(db, 'services', existing.id, { ...details, ...(unused(existing) ? fresh : {}) });
   }
+}
+
+/** The first catalog left most products without questions. Products whose choices somebody already filled in are kept. */
+export function seedQuestions(db: Db) {
+  const catalog = loadCatalog();
+  for (const product of catalog.products) run(db, "UPDATE services SET options = ? WHERE catalog_id = ? AND options IN ('', '[]')", JSON.stringify(optionsOf(product, catalog).options), product.id);
 }

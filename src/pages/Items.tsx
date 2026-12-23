@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Palette, Plus, Trash2 } from '../icons.ts';
-import { DESIGN_BY_LABEL, lineTotal, listPrice as priceOf, money, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
+import { nearest } from '../find.ts';
+import { ASK_LATER, DESIGN_BY_LABEL, manyOf, NOTHING, lineTotal, listPrice as priceOf, money, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
 import { may, send, settings, toast, useApi, type Row } from '../lib.tsx';
 import { Button, Combo, Field, MoneyInput, NumberInput, Panel, Select } from '../ui.tsx';
@@ -30,15 +31,43 @@ function ServiceInput({ services, value, onChange, ...field }: { services: Row[]
   const typed = value.trim().toLowerCase();
   const exact = services.some((service) => service.name.toLowerCase() === typed);
   // Closest first. Once a service is chosen the others stay in the list, so it can be swapped.
-  const distance = (name: string) => (name === typed ? 0 : name.startsWith(typed) ? 1 : name.includes(typed) ? 2 : 3);
-  // "stickers" also finds the products listed under stickers.
-  const nearest = (service: Row) => Math.min(distance(service.name.toLowerCase()), service.subcategory?.toLowerCase().includes(typed) ? 2 : 3);
-  const options = services.map((service) => ({ service, far: nearest(service) })).filter(({ far }) => exact || far < 3).sort((a, b) => a.far - b.far).map(({ service }) => ({ key: service.id, text: service.name, sub: [service.info?.size, service.price && service.pricing_mode !== 'manager' ? `${money(service.price)} / ${t(service.unit)}` : service.subcategory || t(service.category)].filter(Boolean).join(' · '), pick: () => onChange(service.name) }));
+  const options = nearest(services, value).filter(({ far }) => exact || far < 4).map(({ service }) => ({ key: service.id, text: service.name, sub: [service.info?.size, service.price && service.pricing_mode !== 'manager' ? `${money(service.price)} / ${t(service.unit)}` : service.subcategory || t(service.category)].filter(Boolean).join(' · '), pick: () => onChange(service.name) }));
   return <Combo {...field} free placeholder={t('Service or description')} text={value} onText={onChange} options={options} open={open} onOpen={setOpen} />;
 }
 
+/** One question for the customer, with its answers to tap. */
+function Question({ group, value, required, onChange }: { group: SpecGroup; value: string; required?: boolean; onChange: (value: string) => void }) {
+  const [missed, setMissed] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
+  const open = group.kind === 'number' || group.kind === 'text';
+  const typed = value === ASK_LATER ? '' : value;
+  const picked = group.kind === 'many' ? manyOf(value) : [value];
+  const toggle = (choice: string) => {
+    if (group.kind !== 'many') return onChange(value === choice ? '' : choice);
+    if (choice === NOTHING) return onChange(value === NOTHING ? '' : NOTHING);
+    const next = picked.includes(choice) ? picked.filter((name) => name !== choice) : [...picked.filter((name) => name !== NOTHING && name !== ASK_LATER), choice];
+    onChange(group.choices.filter((name) => next.includes(name)).join(' + '));
+  };
+  const chip = (choice: string, extra = '', ref?: React.Ref<HTMLButtonElement>) => <button key={choice} ref={ref} type="button" className={extra} aria-pressed={picked.includes(choice)} onClick={() => (choice === ASK_LATER ? onChange(value === ASK_LATER ? '' : ASK_LATER) : toggle(choice))}>{t(choice)}</button>;
+  const others = open ? [] : picked.filter((name) => name && name !== ASK_LATER && name !== NOTHING && !group.choices.includes(name));
+  return (
+    <div role="group" aria-label={t(group.name)} style={{ position: 'relative' }}>
+      <span className="label">{t(group.name)}{required && <span className="bad-text" aria-hidden> *</span>}{group.kind === 'many' && <span className="muted"> · {t('more than one is fine')}</span>}</span>
+      <input type="text" className="sr-proxy" tabIndex={-1} aria-hidden value={value} required={required} onChange={() => undefined} onInvalid={() => { setMissed(true); first.current?.scrollIntoView({ block: 'center' }); }} />
+      <div className="quick">
+        {open ? <input className="answer" type="text" inputMode={group.kind === 'number' ? 'numeric' : undefined} maxLength={group.kind === 'number' ? 7 : 100} aria-label={t(group.name)} value={typed} onChange={(event) => onChange(group.kind === 'number' ? event.target.value.replace(/\D/g, '') : event.target.value.replace(/^\s+/, ''))} />
+          : [...group.choices, ...others].map((choice, index) => chip(choice, '', index ? undefined : first))}
+        {group.kind === 'many' && chip(NOTHING)}
+        {chip(ASK_LATER, 'later', open ? first : undefined)}
+      </div>
+      {value === 'Other size' && <p className="hint">{t('Write the size in the details')}</p>}
+      {missed && !value && <p className="hint bad-text" role="alert">{t('Ask the customer, or choose “Not decided yet”')}</p>}
+    </div>
+  );
+}
+
 /** Lets sales pick suggested features for a product and add a new option value directly to the shared dropdown. */
-function SpecEditor({ item, service, onChange, onAddFee, prices }: { item: DraftItem; service?: Row; onChange: (change: Partial<DraftItem>) => void; onAddFee?: (fee: number, forName: string) => void; prices: boolean }) {
+function SpecEditor({ item, service, onChange, onAddFee, prices, mustAsk }: { mustAsk?: boolean; item: DraftItem; service?: Row; onChange: (change: Partial<DraftItem>) => void; onAddFee?: (fee: number, forName: string) => void; prices: boolean }) {
   const [adding, setAdding] = useState<{ group: string; value: string } | null>(null);
   const [newGroup, setNewGroup] = useState('');
   const [showNewGroup, setShowNewGroup] = useState(false);
@@ -66,14 +95,11 @@ function SpecEditor({ item, service, onChange, onAddFee, prices }: { item: Draft
   if (!service && !Object.keys(item.specs).length && item.design_by === 'none') return null;
   return (
     <div className="spec-editor">
-      {service?.info?.size && <p className="hint full">{[service.info.size, service.info.material, service.info.weight].filter(Boolean).join(' · ')}{!options.length && service.info.ask ? <><br />{t('Ask the customer about: {list}', { list: service.info.ask })}</> : null}</p>}
+      {service?.info?.size && !options.some((group) => group.name === 'Size') && <p className="hint full">{[service.info.size, service.info.material, service.info.weight].filter(Boolean).join(' · ')}{!options.length && service.info.ask ? <><br />{t('Ask the customer about: {list}', { list: service.info.ask })}</> : null}</p>}
       {options.map((group) => (
-        <div key={group.name} className="field">
-          <span className="label">{t(group.name)}</span>
-          <Select value={item.specs[group.name] ?? ''} empty={t('Not chosen')} aria-label={t(group.name)}
-            options={[...group.choices.map((choice) => [choice, t(choice)] as [string, string]), ...(item.specs[group.name] && !group.choices.includes(item.specs[group.name]) ? [[item.specs[group.name], item.specs[group.name]] as [string, string]] : [])]}
-            onChange={(value) => setSpec(group.name, value)} />
-          {canAdd && (adding?.group === group.name ? (
+        <div key={group.name} className="field question">
+          <Question group={group} value={item.specs[group.name] ?? ''} required={mustAsk} onChange={(value) => setSpec(group.name, value)} />
+          {canAdd && group.kind !== 'number' && group.kind !== 'text' && (adding?.group === group.name ? (
             <div className="add-opt">
               <input autoFocus placeholder={t('New option')} value={adding.value} onChange={(e) => setAdding({ group: group.name, value: e.target.value })}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveOption(group.name, adding.value); } }} />
@@ -116,7 +142,7 @@ function SpecEditor({ item, service, onChange, onAddFee, prices }: { item: Draft
 }
 
 /** With `prices` off, only what is wanted is asked. With `approval` on, prices off the list say what happens next. */
-export function ItemsPanel({ value, onChange, prices = true, approval }: { value: Pricing; onChange: (value: Pricing) => void; prices?: boolean; approval?: boolean }) {
+export function ItemsPanel({ value, onChange, prices = true, approval, mustAsk }: { value: Pricing; onChange: (value: Pricing) => void; mustAsk?: boolean; prices?: boolean; approval?: boolean }) {
   const { data } = useApi('/services');
   const services: Row[] = (data?.rows ?? []).filter((row: Row) => row.active);
   const listPrice = (item: DraftItem) => priceOf(services.find((row) => row.id === item.service_id) as Listed | undefined, item);
@@ -161,7 +187,12 @@ export function ItemsPanel({ value, onChange, prices = true, approval }: { value
                 <div className="amount">{money(lineTotal(complete(item)))}</div></>}
               <button type="button" className="icon-button remove" aria-label={t('Remove item {n}', { n: index + 1 })} disabled={value.items.length === 1} onClick={() => onChange({ ...value, items: value.items.filter((other) => other.key !== item.key) })}><Trash2 size={18} aria-hidden /></button>
               {!prices && service && <p className="hint calculated">{listed !== null ? t('Calculated price: {amount} birr before VAT. Not approved yet, so do not tell the customer.', { amount: money(lineTotal({ ...complete(item), unit_price: listed })) }) : t('No calculated price for this. The sales manager sets it.')}</p>}
-              <SpecEditor item={item} service={service} prices={prices} onChange={(change) => set(item.key, change)} onAddFee={addDesignFee} />
+              {!service && item.description.trim().length > 1 && !item.unit_price && (() => {
+                const near = nearest(services, item.description).filter(({ far }) => far < 4).slice(0, 8);
+                return near.length > 0 ? <div className="spec-editor"><div className="field question"><span className="label">{t('Which one is it? Choose it to see what to ask.')}</span><div className="quick">{near.map(({ service: row }) => <button key={row.id} type="button" onClick={() => describe(item, row.name)}>{row.name}</button>)}</div></div></div>
+                  : <p className="hint calculated">{t('This is not on the price list. Write the size, paper and finish in the details.')}</p>;
+              })()}
+              <SpecEditor item={item} service={service} mustAsk={mustAsk} prices={prices} onChange={(change) => set(item.key, change)} onAddFee={addDesignFee} />
             </div>
           );
         })}

@@ -18,7 +18,7 @@ function announceDeposit(db: Db, user: User, job: Row, added: number) {
 }
 
 export function moneyRoutes(route: Route) {
-  route('get', '/unpaid', 'money.view', ({ db }) => ({
+  route('get', '/unpaid', 'money.all', ({ db }) => ({
     rows: all(db, `SELECT j.id, j.number, j.title, j.stage, j.created_at, j.delivered_at, j.total, m.paid, m.balance, j.customer_id, c.name AS customer_name, c.phone AS customer_phone
       FROM jobs j JOIN job_money m ON m.job_id = j.id JOIN customers c ON c.id = j.customer_id WHERE m.balance > 0
       ORDER BY j.stage = 'delivered' DESC, COALESCE(j.delivered_at, j.created_at)`),
@@ -26,7 +26,7 @@ export function moneyRoutes(route: Route) {
       WHERE j.cancelled_at IS NOT NULL AND m.paid > 0`),
   }));
 
-  route('get', '/payments', 'money.view', ({ db, query }) => ({
+  route('get', '/payments', 'money.all', ({ db, query }) => ({
     rows: all(db, `SELECT p.*, j.number AS job_number, j.title, c.name AS customer_name, u.name AS user_name FROM payments p JOIN jobs j ON j.id = p.job_id JOIN customers c ON c.id = j.customer_id
       LEFT JOIN users u ON u.id = p.user_id WHERE (p.number LIKE ? ESCAPE '\\' OR p.reference LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR j.number LIKE ? ESCAPE '\\') ${query.show === 'check' ? 'AND p.confirmed_at IS NULL AND p.voided_at IS NULL' : ''}
       ORDER BY p.paid_on DESC, p.id DESC LIMIT 300`, like(query.q), like(query.q), like(query.q), like(query.q)),

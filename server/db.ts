@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { seedCatalog } from './catalog.ts';
+import { seedCatalog, seedQuestions } from './catalog.ts';
 import { DEFAULT_SETTINGS, todayInAddis, type Settings } from '../shared/domain.ts';
 
 export type Db = DatabaseSync;
@@ -327,9 +327,12 @@ export const MIGRATIONS = [
   `,
   // History can be read and added to, never changed or removed.
   HISTORY_LOCK,
+  // Every product of the catalog asks its own questions.
+  '',
 ];
 const TEMPLATES_VERSION = 3;
 const CATALOG_VERSION = 4;
+const QUESTIONS_VERSION = 7;
 
 // Starter feature options & material recipe templates for common Glamour Design & Print products.
 const STARTER_TEMPLATES: Record<string, { options: { name: string; choices: string[] }[]; recipe: { material_name: string; per_qty: number; qty: number; waste_percent: number }[] }> = {
@@ -484,6 +487,7 @@ export function openDb(file: string): Db {
         clearGuessedRecipes(db);
         seedCatalog(db);
       }
+      if (v === QUESTIONS_VERSION) seedQuestions(db);
       if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error(`Database upgrade ${v + 1} would break links between records. Nothing was changed.`);
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });

@@ -1,4 +1,4 @@
-import { can, depositNeeded, DESIGN_BY, money, quantity, STAGE_LABEL, STAGES, type DesignBy, type ExpectedMaterial, type LineItem, type Settings, type Stage } from '../../shared/domain.ts';
+import { mayMoveTo, undecided, usesMaterial, can, depositNeeded, DESIGN_BY, money, quantity, STAGE_LABEL, STAGES, type DesignBy, type ExpectedMaterial, type LineItem, type Settings, type Stage } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
@@ -97,6 +97,7 @@ function takeExtra(db: Db, user: User, job: Row, request: Row): number {
   return stockMove(db, user, material, request.kind === 'reprint' ? 'waste' : 'use', -request.qty, { job_id: job.id, note: `${what}: ${request.reason}` });
 }
 
+export const NOT_YET = 'This job is not in printing yet, so no material can be used on it';
 export function jobRoutes(route: Route) {
   route('get', '/jobs', 'jobs.view', ({ db, user, query }) => {
     const shows: Record<string, string> = {
@@ -201,12 +202,17 @@ export function jobRoutes(route: Route) {
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
     if (body.from && body.from !== job.stage) throw new HttpError(409, 'This job has already moved to {stage}', { vars: { stage: STAGE_LABEL[job.stage as Stage] } });
     if (to === job.stage) return { id };
+    if (!mayMoveTo(user.role, job.stage, to)) bad('Production says when the work is printed and finished');
     if (job.stage === 'delivered' && !can(user.role, 'jobs.edit')) bad('Only the admin, sales manager or front desk can reopen a delivered job');
     const at = now();
     const forward = STAGES.indexOf(to) > STAGES.indexOf(job.stage);
     if (forward) refuseUnapproved(job);
     if (forward && job.stage === 'design') checkDepositGate(db, user, job, body);
     let client: Row = {};
+    if (forward && usesMaterial(to)) {
+      const [open] = undecided(loadItems(db, 'job_id', id) as unknown as { description: string; specs: Record<string, string> }[]);
+      if (open) bad('Ask the customer first about {name}: {list}. Then press Edit and fill it in.', { name: open.item, list: open.names.join(', ') });
+    }
     if (forward && STAGES.indexOf(job.stage) < STAGES.indexOf('printing') && STAGES.indexOf(to) >= STAGES.indexOf('printing')) client = checkClientApproval(db, user, job, body, at);
     // Back to design means there will be something new to approve.
     if (to === 'design') client = { client_approved_at: null, client_approved_by: null };
@@ -281,6 +287,7 @@ export function jobRoutes(route: Route) {
   route('post', '/jobs/:id/materials/check', 'stock.use', ({ db, user, body, id }) => {
     const job = loadJob(db, id);
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
+    if (!usesMaterial(job.stage)) bad(NOT_YET);
     const index = Number(body.index);
     const expected = parseExpected(job.expected_materials);
     if (!Number.isInteger(index) || index < 0 || index >= expected.length) bad('Material not found');
@@ -306,6 +313,7 @@ export function jobRoutes(route: Route) {
   route('post', '/jobs/:id/extra', 'stock.use', ({ db, user, body, id }) => {
     const job = loadJob(db, id);
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
+    if (!usesMaterial(job.stage)) bad(NOT_YET);
     const material = loadMaterial(db, rowId(body, 'material_id', 'material'));
     const request: Row = {
       job_id: id, material_id: material.id, qty: num(body, 'qty', 'Quantity', 0.001, 1e9), kind: choice(body, 'kind', 'reason', ['extra', 'reprint'] as const),
