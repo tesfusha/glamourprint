@@ -74,6 +74,8 @@ function refuseUnapproved(purchase: Row) {
   if (purchase.cancelled_at) bad('This purchase is cancelled');
   if (purchase.approval !== 'ok') bad('This purchase is not approved yet');
 }
+/** The admin buys without asking. Everybody else, finance included, has somebody else look first. */
+const decides = (user: User) => user.role === 'owner';
 const named = (purchase: Row) => `${purchase.supplier_name}, ${purchase.number}`;
 const askApproval = (db: Db, user: User, purchase: Row) => notify(db, user, 'purchase_approval', { title: named(purchase), link: `/purchases/${purchase.id}`, detail: purchase.products, ask: 'purchases.approve' });
 
@@ -181,7 +183,7 @@ export function purchaseRoutes(route: Route) {
 
   // ---------------------------------------------------------------- Purchases
   route('get', '/purchases', 'purchases.view', ({ db, user, query }) => {
-    const filter: Record<string, string> = { open: "AND x.status IN ('ordered', 'part')", unpaid: can(user.role, 'costs') ? 'AND x.balance > 0' : '', cancelled: "AND x.status = 'cancelled'", approval: "AND p.approval = 'waiting' AND p.cancelled_at IS NULL" };
+    const filter: Record<string, string> = { open: "AND x.status IN ('ordered', 'part')", unpaid: can(user.role, 'costs') ? 'AND x.balance > 0' : '', cancelled: "AND x.status = 'cancelled'", approval: "AND p.approval = 'waiting' AND p.cancelled_at IS NULL", receipt: "AND x.counted AND p.vat_rate > 0 AND p.invoice_no = ''" };
     const where = `WHERE (p.number LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\' OR p.invoice_no LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM purchase_items i WHERE i.purchase_id = p.id AND i.description LIKE ? ESCAPE '\\'))
       ${filter[String(query.show ?? '')] ?? "AND x.status <> 'cancelled'"}`;
     const args = [like(query.q), like(query.q), like(query.q), like(query.q)];
@@ -208,8 +210,8 @@ export function purchaseRoutes(route: Route) {
 
   route('post', '/purchases', 'purchases.edit', ({ db, user, body }) => {
     const { supplier, items, values } = readPurchase(db, body);
-    const approver = can(user.role, 'purchases.approve');
-    if (!approver && (body.received === true || body.payment)) bad('The admin approves a purchase before goods are received or paid');
+    const approver = decides(user);
+    if (!approver && (body.received === true || body.payment)) bad('A purchase is approved before goods are received or paid');
     const number = nextNumber(db, 'PO');
     const approval = approver ? { approval: 'ok', approved_by: user.id, approved_at: now() } : { approval: 'waiting' };
     const id = insert(db, 'purchases', { number, ...values, ...approval, created_by: user.id, created_at: now(), updated_at: now() });
@@ -246,7 +248,7 @@ export function purchaseRoutes(route: Route) {
     });
     // Spending more, another supplier or another product is a new decision. Dates, notes and smaller orders are not.
     const bigger = values.total > purchase.total || supplier.id !== purchase.supplier_id || items.some(({ values: item }) => !before.some((old) => old.material_id === item.material_id && old.description === item.description));
-    const approver = can(user.role, 'purchases.approve');
+    const approver = decides(user);
     const approval = approver ? { approval: 'ok', approval_note: '', ...(purchase.approval === 'ok' ? {} : { approved_by: user.id, approved_at: now() }) }
       : bigger || purchase.approval === 'rejected' ? { approval: 'waiting', approval_note: '', approved_by: null, approved_at: null } : { approval: purchase.approval };
     update(db, 'purchases', id, { ...values, ...approval, updated_at: now() });
@@ -260,6 +262,7 @@ export function purchaseRoutes(route: Route) {
     const purchase = loadPurchase(db, id);
     if (purchase.cancelled_at) bad('This purchase is cancelled');
     if (purchase.approval === 'ok') return { id };
+    if (purchase.created_by === user.id && !decides(user)) bad('Somebody else approves a purchase you asked for');
     if (body.updated_at !== purchase.updated_at) throw new HttpError(409, 'Someone else changed this purchase while you were reading it. Check it again before you decide.');
     const approved = body.approved === true;
     const reason = approved ? '' : text(body, 'reason', 'Reason', { required: true, max: 300 });
@@ -273,6 +276,14 @@ export function purchaseRoutes(route: Route) {
     receive(db, user, purchase, Array.isArray(body.items) ? body.items : null);
     const invoice_no = text(body, 'invoice_no', 'Supplier invoice number', { max: 80 });
     if (invoice_no) update(db, 'purchases', id, { invoice_no });
+    return { id };
+  });
+  route('post', '/purchases/:id/receipt', 'purchases.edit', ({ db, user, body, id }) => {
+    const purchase = loadPurchase(db, id);
+    if (purchase.cancelled_at) bad('This purchase is cancelled');
+    const invoice_no = text(body, 'invoice_no', 'VAT receipt number', { required: true, max: 80 });
+    update(db, 'purchases', id, { invoice_no, updated_at: now() });
+    log(db, user.id, `Added receipt ${invoice_no} to ${purchase.number}`, `/purchases/${id}`);
     return { id };
   });
   route('post', '/purchases/:id/return', 'stock.manage', ({ db, user, body, id }) => {

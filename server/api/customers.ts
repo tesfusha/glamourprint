@@ -42,6 +42,13 @@ export function customerFor(db: Db, user: User, body: Row): number {
   return id;
 }
 
+/** Writes what happened with an opportunity or proforma into the customer's calls and messages, so nobody has to. */
+export function recordContact(db: Db, user: User, customer_id: number, note: string, link: string, options: { kind?: string; follow_up_on?: string | null } = {}) {
+  insert(db, 'contacts', { customer_id, kind: options.kind ?? 'Note', note, link, follow_up_on: options.follow_up_on ?? null, user_id: user.id, created_at: now() });
+}
+/** The customer answered, so nobody has to call about this page any more. */
+export const contactAnswered = (db: Db, link: string) => run(db, 'UPDATE contacts SET done_at = ? WHERE link = ? AND follow_up_on IS NOT NULL AND done_at IS NULL', now(), link);
+
 export function customerRoutes(route: Route) {
   route('get', '/customers', 'customers.view', ({ db, query }) => {
     const q = String(query.q ?? '').trim();
@@ -93,6 +100,7 @@ export function customerRoutes(route: Route) {
     return {
       id: insert(db, 'contacts', {
         customer_id: id, kind: choice(body, 'kind', 'contact type', CONTACT_KINDS), note: text(body, 'note', 'Note', { required: true, max: 1000 }),
+        link: /^\/(opportunities|proformas|jobs)\/\d+$/.test(String(body.link ?? '')) ? String(body.link) : '',
         follow_up_on: body.follow_up_on ? day(body, 'follow_up_on', 'Follow-up date') : null, user_id: user.id, created_at: now(),
       }),
     };

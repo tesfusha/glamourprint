@@ -16,6 +16,8 @@ import { moneyRoutes } from './api/money.ts';
 import { purchaseRoutes } from './api/purchases.ts';
 import { adminRoutes, readUsername } from './api/admin.ts';
 import { teamRoutes } from './api/team.ts';
+import { closingRoutes } from './api/closing.ts';
+import { countRoutes } from './api/counts.ts';
 import { addLiveClient, emitLive } from './live.ts';
 
 const isLocal = (req: Request) =>
@@ -148,6 +150,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
   moneyRoutes(route);
   adminRoutes(route);
   teamRoutes(route);
+  closingRoutes(route);
+  countRoutes(route);
 
   api.use(() => { throw new HttpError(404, 'Page not found'); });
   api.use((error: any, _req: Request, res: Response, _next: unknown) => {

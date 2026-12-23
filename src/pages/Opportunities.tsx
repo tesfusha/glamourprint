@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileText, Pencil, Plus, Save, Send, Trash2 } from '../icons.ts';
+import { FileText, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
 import { billedQuantity, costOf, formatDate, formatSpecs, formatTime, lineTotal, money, quantity, SOURCES, totals, type CostLine, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, DateField, Empty, Field, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs } from '../ui.tsx';
-import { useCustomer, usePresetCustomer } from './Customers.tsx';
+import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs } from '../ui.tsx';
+import { ContactDialog, useCustomer, usePresetCustomer } from './Customers.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { NotesPanel } from './Notes.tsx';
 import { Due } from './Today.tsx';
@@ -17,6 +17,7 @@ export function OpportunitiesPage() {
   const create = may('opportunities.edit') && <Button kind="primary" icon={Plus} onClick={() => navigate('/opportunities/new')}>{t('New opportunity')}</Button>;
   return (
     <Page title={t('Opportunities')} actions={create}>
+      <p className="lead">{t('Start here when a customer asks for something. Write what they want; the sales manager approves the price, and then you make the proforma.')}</p>
       <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Number, customer or title')} />
         <Tabs label={t('Status')} value={show} onChange={setShow} options={[['open', <>{t('Open')}{count('open')}</>], ['new', <>{t('Waiting for price')}{count('new')}</>], ['priced', <>{t('Price ready')}{count('priced')}</>], ['quoted', t('Proforma made')], ['lost', t('Lost')]]} /></div>
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? (
@@ -176,6 +177,7 @@ export function OpportunityPage({ id }: { id: number }) {
   const { data, error } = useApi(`/opportunities/${id}`);
   const [repricing, setRepricing] = useState(false);
   const [losing, setLosing] = useState(false);
+  const [talking, setTalking] = useState(false);
   const back = <Link to="/opportunities">{t('Opportunities')}</Link>;
   if (!data) return <Page title={t('Opportunity')} back={back}><Loading error={error} /></Page>;
   const { opportunity: row, items, proforma } = data;
@@ -187,10 +189,12 @@ export function OpportunityPage({ id }: { id: number }) {
   return (
     <Page title={row.title} back={back} actions={<>
       <ShareLinkButton path={`/opportunities/${id}`} summary={`${row.number} — ${row.title}`} />
+      {may('customers.edit') && <Button icon={Phone} onClick={() => setTalking(true)}>{t('Record a contact')}</Button>}
       {edit && <Button icon={Pencil} onClick={() => navigate(`/opportunities/${id}/edit`)}>{t('Edit')}</Button>}
       {may('prices.set') && row.status === 'priced' && !repricing && <Button onClick={() => setRepricing(true)}>{t('Change the price')}</Button>}
       {row.status === 'priced' && !repricing && may('proformas.edit') && <ActionButton kind="primary" icon={FileText} run={makeProforma}>{t('Make the proforma')}</ActionButton>}
     </>}>
+      <Flow now={row.status === 'quoted' ? 'proforma' : row.status === 'priced' ? 'proforma' : 'price'} links={{ proforma: proforma ? `/proformas/${proforma.id}` : undefined }} />
       <div className="toolbar"><OpportunityTag status={row.status} /><span className="muted">{row.number}</span>
         <span>{t('Added by {name} on {date}', { name: row.created_by_name, date: formatDate(row.created_at, lang()) })}</span>
         {proforma && <span><Link to={`/proformas/${proforma.id}`}>{proforma.number}</Link> <ProformaTag proforma={proforma} /></span>}
@@ -211,6 +215,7 @@ export function OpportunityPage({ id }: { id: number }) {
           {row.status === 'lost' && may('opportunities.edit') && <div><ActionButton run={() => send('POST', `/opportunities/${id}/lost`, { lost: false })}>{t('Reopen')}</ActionButton></div>}</div>}
         {pricing && <><NotesPanel topic="opportunity" id={id} /><div><Button onClick={() => setLosing(true)}>{t('Mark as lost')}</Button></div></>}
       </div>
+      {talking && <ContactDialog id={row.customer_id} link={`/opportunities/${id}`} onClose={() => setTalking(false)} />}
       {losing && <ReasonDialog title={t('Mark as lost?')} submit={t('Mark as lost')} required={false} note={t('The reason helps you see why offers are lost')} onClose={() => setLosing(false)} onSubmit={(reason) => send('POST', `/opportunities/${id}/lost`, { reason })} />}
     </Page>
   );

@@ -4,7 +4,7 @@ import { addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeF
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, day, found, like, num, rowId, text, type Route } from '../http.ts';
 import { notify } from '../notify.ts';
-import { customerFor } from './customers.ts';
+import { contactAnswered, customerFor, recordContact } from './customers.ts';
 import { checkSpecs, cleanSpecs, listedPrice, parseRecipe, parseSpecs, priceFields, readItems, recipeMaterial, refuseStale, saveItems } from './proformas.ts';
 import { loadMaterial } from './stock.ts';
 
@@ -89,6 +89,7 @@ export function opportunityRoutes(route: Route) {
     const id = insert(db, 'opportunities', { ...values, number, customer_id, vat_rate: getSettings(db).vat_rate, created_by: user.id, created_at: now(), updated_at: now() });
     items.forEach((item, position) => insert(db, 'opportunity_items', { opportunity_id: id, position, ...item, service_id: item.service_id ?? null, specs: JSON.stringify(cleanSpecs(item.specs)), design_by: item.design_by ?? 'none' }));
     log(db, user.id, `Added opportunity ${number}: ${values.title}`, `/opportunities/${id}`);
+    recordContact(db, user, customer_id, `Asked for: ${values.title} (${number})`, `/opportunities/${id}`, { kind: ({ 'Walk-in': 'Visit', Phone: 'Call' } as Record<string, string>)[values.source] ?? 'Message' });
     notify(db, user, 'opportunity_new', { title: values.title, link: `/opportunities/${id}`, detail: number, ask: 'prices.set' });
     return { id, number };
   });
@@ -167,6 +168,8 @@ export function opportunityRoutes(route: Route) {
     if (row.status === 'lost') return { id };
     const reason = text(body, 'reason', 'Reason', { max: 300 });
     update(db, 'opportunities', id, { status: 'lost', lost_reason: reason, updated_at: now() });
+    contactAnswered(db, `/opportunities/${id}`);
+    recordContact(db, user, row.customer_id, `Did not go on with ${row.number}${reason ? `: ${reason}` : ''}`, `/opportunities/${id}`);
     log(db, user.id, `Marked opportunity ${row.number} as lost${reason ? `: ${reason}` : ''}`, `/opportunities/${id}`);
     notify(db, user, 'opportunity_lost', { title: row.title, link: `/opportunities/${id}`, detail: reason || row.number, to: [row.created_by] });
     return { id };

@@ -55,12 +55,14 @@ The sun and moon at the bottom of the menu switch between light and dark. Each b
 
 ## How work moves through it
 
+An **opportunity** is what a customer asked for, before there is a price. A **proforma** is the written price given to the customer. Sales always start from an opportunity, because the price is approved there; the sales manager and the admin can also open a proforma directly. The call and the sent offer are written down with the customer by themselves, and a sent proforma gets a follow-up two days later.
+
 1. **Opportunity.** Sales picks the product and its paper, sides and finish, without setting a price. For common products they see a calculated price, marked as not approved. The sales manager is notified, adds up the paper, mugs and other costs, and sets the price. Sales is notified and turns it into a proforma with one click.
 2. **Proforma.** Pick the customer and add the work. Banners and stickers are priced by area: width × height × copies. Print it or save it as a PDF. The WhatsApp button opens a ready message, and you attach the PDF yourself. Every price from sales needs the sales manager's approval before it can be printed, sent or accepted, also one from the price list. A change to the work, the price, the discount or VAT asks again. An expired proforma needs a new date, and approval, before it can be accepted.
 3. **Accepted.** Accepting a proforma opens a job with the same items and prices.
 4. **Job.** It moves through Design, Client approval, Printing, Finishing, Ready and Delivered. Work with the board, or with the list, where each line has the colour of its stage. Drag the card or press its arrow. Work starts after the advance payment; Settings, Company decides whether that is for every job or only for designs by GP. Printing starts after somebody confirms that the customer approved. The job ticket prints without prices.
-5. **Stock.** Record the material used on the job. Stock goes down and the admin sees what is left after material.
-6. **Payment.** Record the advance and the balance. Each payment gets a numbered voucher. Handing over unpaid work asks first.
+5. **Stock.** Record the material used on the job. Stock goes down and the admin sees what is left after material. For a reprint, or more than was planned, production presses **Reprint or extra** and gives the reason. In Settings the admin chooses whether the manager or finance approves it first, or it is taken at once and they are told.
+6. **Payment.** Record the advance and the balance. Each payment gets a numbered voucher. A payment recorded by sales waits until finance presses **It arrived**, and only confirmed money lets work start or a job be handed over. Handing over unpaid work asks first.
 
 A job that sales open directly, as for a walk-in customer, waits for the sales manager's approval too. Until then it does not move and no payment is taken.
 
@@ -69,7 +71,7 @@ The payment voucher and the proforma are not fiscal receipts. Keep issuing those
 ## How buying works
 
 1. **Purchase.** Choose the supplier and add products. **Order low stock** fills in what is at or below its reorder level and not already on order. New suppliers and products can be added on the same page.
-2. **Approval.** The admin approves it or sends it back with a reason. Until then nothing can be received or paid. A bigger order, another supplier or a new product needs approval again.
+2. **Approval.** Finance or the admin approves it or sends it back with a reason. Finance cannot approve its own purchase; the admin does that. Until then nothing can be received or paid. A bigger order, another supplier or a new product needs approval again.
 3. **Send it.** Print the purchase order or send it by WhatsApp.
 4. **Receive.** Enter what arrived. Stock goes up by that amount and the rest stays on order. Late deliveries show on Today.
 5. **Pay.** Pay all or part. The payment appears in Expenses by itself, so do not enter it there again.
@@ -77,6 +79,18 @@ The payment voucher and the proforma are not fiscal receipts. Keep issuing those
 For a purchase at the counter, the admin can tick "The goods are here" and "Paid in full" to do all of it at once.
 
 Stock cost is the average purchase price. It leaves out VAT when the company charges VAT, and includes it when the company's VAT rate is 0. Damaged goods, or a wrong price on goods already received, go through **Send back**.
+
+Every purchase and expense says whether it was bought with a VAT receipt. **Purchases** lists the ones whose receipt number is still missing, and **Reports** shows the VAT paid beside the VAT on sales.
+
+## Closing the day
+
+Finance opens **Finance, Day closing** every evening, counts the cash, reads the bank and wallet statements, and types what is there. A difference needs a reason. The next day starts with the cash that was left. Something written down late, or voided after closing, is counted in the next closing. Only the last closed day can be opened again. The list adds the days up by week.
+
+**Daily report** shows one day: money in and out, new and delivered jobs, stages, purchases with and without VAT, material used and reprints.
+
+## Counting the stock
+
+**Stock counts** reminds the stock keeper every week or month, as chosen in Settings. The keeper writes what is good and what is damaged, without seeing what the system expects. Finance or the admin sees the difference and its cost, then accepts it or asks for another count. The stock changes only when it is accepted, and nobody accepts their own count except the admin.
 
 ## Resource prices
 
@@ -92,17 +106,20 @@ They appear inside the app. Nothing is sent by email, SMS or Telegram.
 
 ## Who can do what
 
-| | Admin | Sales manager | Sales & front desk | Design & production | Finance |
-|---|---|---|---|---|---|
-| Opportunities | Everything | Edit, set the price | Edit, no costs | No | No |
-| Customers and proformas | Everything | Edit, approve prices | Edit | No | View |
-| Jobs | Edit, approve prices | Edit, approve prices | Edit | Move, no prices or phone numbers | View |
-| Stock | Everything | Use, receive | Use, receive | Use, receive | Receive, correct |
-| Purchases and suppliers | Everything, approve | Ask for a purchase | View and receive, no prices | View and receive, no prices | Ask for a purchase, pay |
-| Resource prices | Change | View | No | No | View |
-| Payments | Everything | Record | Record | No | Record, void |
-| Expenses and reports | Yes | No | No | No | Yes |
-| Price list, staff, teams, settings, backup | Yes | No | No | No | No |
+| | Admin | Sales manager | Sales & front desk | Design & production | Stock keeper | Finance |
+|---|---|---|---|---|---|---|
+| Opportunities | Everything | Edit, set the price | Edit, no costs | No | No | No |
+| Customers and proformas | Everything | Edit, approve prices | Edit, from an opportunity | No | No | View |
+| Jobs | Edit, approve prices | Edit, approve prices | Edit | Move, no prices or phone numbers | View, no prices | View |
+| Stock | Everything | Use, receive | Use, receive | Use, receive | Use, receive | Receive, correct |
+| Stock counts | Count, accept | No | No | No | Count | Count, accept |
+| Reprints and extra material | Approve | Approve | No | Ask | No | Approve |
+| Purchases and suppliers | Everything, approve | Ask for a purchase | View and receive, no prices | View and receive, no prices | View and receive, no prices | Ask, approve others', pay |
+| Resource prices | Change | View | No | No | No | View |
+| Payments | Everything | Record | Record | No | No | Record, confirm, void |
+| Day closing, daily report | Yes | No | No | No | No | Yes |
+| Expenses and reports | Yes | No | No | No | No | Yes |
+| Price list, staff, teams, settings, backup | Yes | No | No | No | No | No |
 
 Payments and stock movements are never deleted. They are voided or corrected with a reason, and Settings, Activity shows who did it.
 

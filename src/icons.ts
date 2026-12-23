@@ -1,7 +1,7 @@
 // Remix icons, the set BoardUI is drawn with, under the short names used on the pages.
 export {
   RiArrowLeftSLine as ChevronLeft, RiArrowRightLine as ArrowRight, RiArrowRightSLine as ChevronRight, RiAtLine as AtSign, RiBarChart2Line as BarChart3, RiNotification3Line as Bell, RiBookmarkFill as BookmarkFill, RiBookmarkLine as Bookmark, RiStackLine as Boxes,
-  RiBuilding2Line as Building2, RiCalendarLine as Calendar, RiCheckLine as Check, RiCheckDoubleLine as CheckCheck, RiCheckboxCircleFill as CheckCircle2,
+  RiBuilding2Line as Building2, RiCalendarLine as Calendar, RiCalendarCheckLine as CalendarCheck, RiCheckLine as Check, RiCheckDoubleLine as CheckCheck, RiCheckboxCircleFill as CheckCircle2,
   RiArrowDownSLine as ChevronDown, RiCircleLine as Circle, RiErrorWarningLine as CircleAlert, RiMoneyDollarCircleLine as CircleDollarSign,
   RiFileCheckLine as ClipboardCheck, RiClipboardLine as ClipboardList, RiTimeLine as Clock, RiLayoutColumnLine as Columns3, RiFileCopyLine as Copy,
   RiDatabase2Line as Database, RiDatabase2Line as DatabaseBackup, RiDownload2Line as Download, RiEyeLine as Eye, RiEyeOffLine as EyeOff,

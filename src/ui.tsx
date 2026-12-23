@@ -7,7 +7,7 @@ import { Button as BoardButton, ButtonLink } from '@/components/base/buttons/but
 import { PillTab, PillTabList } from '@/components/base/tabs/pill-tab';
 import { addDays, APPROVAL_LABEL, ethiopianDate, formatDate, money, OPEN_STAGES, OPPORTUNITY_LABEL, phoneDigits, PROFORMA_LABEL, PURCHASE_LABEL, shownStatus, STAGE_LABEL, STAGES, todayInAddis, type Approval, type OpportunityStatus, type PurchaseStatus, type Stage } from '../shared/domain.ts';
 import { lang, t } from './i18n.ts';
-import { params, toast, useApi, useDebounced, type ApiError, type Row } from './lib.tsx';
+import { params, toast, useApi, useDebounced, type ApiError, type Row, Link } from './lib.tsx';
 
 // ---------------------------------------------------------------- page parts
 export function Page({ title, back, actions, children, wide }: { title: ReactNode; back?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean }) {
@@ -100,6 +100,18 @@ const OPPORTUNITY_TAG: Record<OpportunityStatus, ChipColor> = { new: 'yellow', p
 export const OpportunityTag = ({ status }: { status: OpportunityStatus }) => <Tag color={OPPORTUNITY_TAG[status]}>{t(OPPORTUNITY_LABEL[status])}</Tag>;
 const PURCHASE_TAG: Record<PurchaseStatus, ChipColor> = { waiting: 'yellow', rejected: 'rose', ordered: 'blue', part: 'orange', received: 'lime', cancelled: 'neutral' };
 export const PurchaseTag = ({ status }: { status: PurchaseStatus }) => <Tag color={PURCHASE_TAG[status]}>{t(PURCHASE_LABEL[status])}</Tag>;
+
+/** Where a piece of work is on its way from a question to a job, with a link to each step that exists. */
+export function Flow({ now, links = {} }: { now: 'opportunity' | 'price' | 'proforma' | 'job'; links?: Partial<Record<'opportunity' | 'proforma' | 'job', string>> }) {
+  const steps = [['opportunity', t('What the customer wants')], ['price', t('Price approved')], ['proforma', t('Proforma to the customer')], ['job', t('Job')]] as const;
+  const at = steps.findIndex(([key]) => key === now);
+  return (
+    <ol className="flow no-print" aria-label={t('Steps')}>{steps.map(([key, label], index) => {
+      const to = key === 'price' ? undefined : links[key];
+      return <li key={key} className={index < at ? 'past' : index === at ? 'now' : ''} aria-current={index === at ? 'step' : undefined}><i aria-hidden>{index < at ? '✓' : index + 1}</i>{to && index !== at ? <Link to={to}>{label}</Link> : <span>{label}</span>}</li>;
+    })}</ol>
+  );
+}
 
 // ---------------------------------------------------------------- groups that open and close
 /** Reads and saves a small choice in this browser. */

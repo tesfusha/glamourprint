@@ -39,6 +39,8 @@ const quote = (customer_id: number, extra: Row = {}) => ({ customer_id, subject:
 let phone = 100;
 const newCustomer = async () => (await ok('owner', 'POST', '/customers', { name: `Customer ${++phone}`, phone: `0911000${phone}` })).id as number;
 const agree = async (id: number) => ok('manager', 'POST', `/proformas/${id}/approve`, { approved: true, updated_at: (await ok('manager', 'GET', `/proformas/${id}`)).proforma.updated_at });
+/** Finance writes it down, so it is confirmed at once. */
+const paid = (job_id: number, amount: number) => ok('finance', 'POST', '/payments', { job_id, amount, method: 'Cash', paid_on: today });
 async function newJob(extra: Row = {}) {
   const { id } = await ok('sales', 'POST', '/proformas', quote(await newCustomer(), extra));
   await agree(id);
@@ -56,7 +58,7 @@ before(async () => {
   cards = rows.find((row: Row) => row.name === 'Business cards').id;
   db.prepare("UPDATE services SET price = 600, unit = 'pcs' WHERE id = ?").run(cards);
   // Teams 2, 3 and 4 come with a new system: sales, production and finance.
-  for (const [role, team_id] of Object.entries({ manager: 2, sales: 2, production: 3, finance: 4 })) {
+  for (const [role, team_id] of Object.entries({ manager: 2, sales: 2, production: 3, stock: 5, finance: 4 })) {
     people[role] = (await ok('owner', 'POST', '/staff', { name: role[0].toUpperCase() + role.slice(1), username: role, role, team_id, password: PASSWORD })).id;
     cookies[role] = (await call('', 'POST', '/login', { username: role, password: PASSWORD })).cookie;
   }
@@ -89,7 +91,7 @@ test('each role reaches only its own work', async () => {
     ['production', 'GET', '/customers'], ['production', 'GET', '/proformas'], ['production', 'GET', '/payments'], ['production', 'GET', '/unpaid'], ['production', 'GET', '/reports'],
     ['sales', 'GET', '/reports'], ['sales', 'GET', '/expenses'], ['sales', 'GET', '/staff'], ['sales', 'GET', '/activity'], ['sales', 'PUT', '/settings', {}], ['sales', 'GET', '/backup'],
     ['finance', 'POST', '/proformas', {}], ['finance', 'POST', '/staff', {}], ['finance', 'POST', '/jobs/1/stage', {}], ['sales', 'POST', '/materials/1/count', {}],
-    ['manager', 'GET', '/reports'], ['manager', 'GET', '/expenses'], ['manager', 'GET', '/staff'], ['manager', 'POST', '/purchases/1/approve', {}], ['manager', 'POST', '/materials/prices', {}], ['finance', 'POST', '/purchases/1/approve', {}],
+    ['manager', 'GET', '/reports'], ['manager', 'GET', '/expenses'], ['manager', 'GET', '/staff'], ['manager', 'POST', '/purchases/1/approve', {}], ['manager', 'POST', '/materials/prices', {}], ['sales', 'POST', '/payments/1/confirm', {}], ['manager', 'POST', '/payments/1/confirm', {}], ['sales', 'GET', '/closings'], ['manager', 'GET', '/day'], ['production', 'GET', '/counts'], ['stock', 'POST', '/counts/1/decide', {}], ['production', 'POST', '/material-requests/1/decide', {}], ['stock', 'GET', '/customers'], ['stock', 'GET', '/payments'],
     ['sales', 'POST', '/opportunities/1/price', {}], ['sales', 'POST', '/proformas/1/approve', {}], ['production', 'GET', '/opportunities'], ['finance', 'GET', '/opportunities'], ['sales', 'GET', '/teams'], ['manager', 'POST', '/teams', {}],
   ];
   for (const [who, method, path, body] of denied) assert.equal((await call(who, method, path, body)).status, 403, `${who} ${method} ${path}`);
@@ -151,7 +153,7 @@ test('payments cannot exceed the balance or reuse a bank slip', async () => {
 
 test('handing over an unpaid job needs a clear decision', async () => {
   const id = await newJob();
-  await ok('sales', 'POST', '/payments', { job_id: id, amount: 345000, method: 'Cash', paid_on: today });
+  await paid(id, 345000);
   for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage, client_approved: true });
   assert.equal((await call('production', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true })).status, 400);
   const warning = await call('sales', 'POST', `/jobs/${id}/stage`, { stage: 'delivered' });
@@ -163,7 +165,7 @@ test('handing over an unpaid job needs a clear decision', async () => {
 
 test('a job moved by someone else is not moved twice', async () => {
   const id = await newJob();
-  await ok('sales', 'POST', '/payments', { job_id: id, amount: 345000, method: 'Cash', paid_on: today });
+  await paid(id, 345000);
   await ok('production', 'POST', `/jobs/${id}/stage`, { stage: 'approval', from: 'design' });
   assert.equal((await call('sales', 'POST', `/jobs/${id}/stage`, { stage: 'approval', from: 'design' })).status, 409);
 });
@@ -301,7 +303,8 @@ test('stock never goes below zero and history explains every balance', async () 
   assert.equal((await ok('owner', 'GET', `/materials/${id}`)).material.unit_cost, 17500, 'average of 10 at 100 birr and 30 at 200 birr');
   assert.equal((await call('production', 'POST', `/materials/${id}/use`, { type: 'use', qty: 40.5, job_id })).status, 400);
   await ok('production', 'POST', `/materials/${id}/use`, { type: 'use', qty: 12.5, job_id });
-  await ok('production', 'POST', `/materials/${id}/use`, { type: 'waste', qty: 1.5, job_id });
+  assert.equal((await call('production', 'POST', `/materials/${id}/use`, { type: 'waste', qty: 1.5, note: 'Torn', job_id })).data.code, 'extra', 'wasted paper on a job is a reprint');
+  await ok('manager', 'POST', `/materials/${id}/use`, { type: 'waste', qty: 1.5, note: 'Torn', job_id });
   assert.equal((await call('production', 'POST', `/materials/${id}/use`, { type: 'return', qty: 13, job_id })).status, 400, 'cannot return more than was used');
   await ok('production', 'POST', `/materials/${id}/use`, { type: 'return', qty: 2, job_id });
   await ok('finance', 'POST', `/materials/${id}/count`, { counted: 27, note: 'Monthly count' });
@@ -610,7 +613,7 @@ test('specs, recipes, 50% deposit gate for GP design, check-off, and watchers wo
   assert.deepEqual([blocked.status, blocked.data.code], [409, 'deposit']);
 
   // Paying 50% unlocks Design -> Client approval
-  await ok('sales', 'POST', '/payments', { job_id: job.id, amount: jobDetail.job.deposit_needed, method: 'Telebirr', paid_on: today });
+  await paid(job.id, jobDetail.job.deposit_needed);
   await ok('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'approval' });
 
   // Production checks off expected material -> stock deducts cleanly once
@@ -713,7 +716,7 @@ test('printing needs the advance and the word of the customer, on every kind of 
   const id = await newJob();
   const move = (stage: string, extra: Row = {}, who = 'production') => call(who, 'POST', `/jobs/${id}/stage`, { stage, ...extra });
   assert.equal((await move('printing', { client_approved: true })).data.code, 'deposit', 'no design by us, and still an advance');
-  await ok('sales', 'POST', '/payments', { job_id: id, amount: 345000, method: 'Cash', paid_on: today });
+  await paid(id, 345000);
   assert.equal((await move('printing')).data.code, 'client_approval');
   assert.equal((await move('approval')).status, 200);
   assert.equal((await move('printing')).data.code, 'client_approval');
@@ -737,4 +740,145 @@ test('an expired proforma is not accepted, and a new date asks again', async () 
   assert.equal((await call('sales', 'POST', `/proformas/${id}/accept`, { due_date: today })).status, 400);
   const { updated_at } = (await ok('sales', 'GET', `/proformas/${id}`)).proforma;
   assert.equal((await ok('sales', 'PUT', `/proformas/${id}`, quote(customer, { updated_at }))).approval, 'waiting');
+});
+
+test('work starts on money that finance has seen', async () => {
+  const id = await newJob();
+  const { id: receipt, confirmed } = await ok('sales', 'POST', '/payments', { job_id: id, amount: 690000, method: 'Telebirr', reference: 'SEEN1', paid_on: today });
+  assert.equal(confirmed, false);
+  assert.equal((await news('finance'))[0].notice, 'payment_check');
+  const move = (stage: string, who = 'production') => call(who, 'POST', `/jobs/${id}/stage`, { stage, client_approved: true });
+  const early = await move('approval');
+  assert.deepEqual([early.status, early.data.code], [409, 'deposit']);
+  assert.ok((await ok('finance', 'GET', '/today')).todo.some((row: Row) => row.kind === 'confirm_payment' && row.link === `/payments/${receipt}`));
+  await ok('finance', 'POST', `/payments/${receipt}/confirm`, {});
+  assert.equal((await news('sales')).find((row) => row.link === `/jobs/${id}`)!.notice, 'job_deposit_met');
+  assert.equal((await move('approval')).status, 200);
+  const other = await newJob();
+  await paid(other, 345000);
+  await ok('sales', 'POST', '/payments', { job_id: other, amount: 345000, method: 'Cash', paid_on: today });
+  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${other}/stage`, { stage, client_approved: true });
+  assert.equal((await call('sales', 'POST', `/jobs/${other}/stage`, { stage: 'delivered' })).data.code, 'unpaid', 'paid in full, and not seen yet');
+});
+
+test('calls and offers are written down with the customer by themselves', async () => {
+  const customer = await newCustomer();
+  await ok('sales', 'POST', '/opportunities', { customer_id: customer, title: 'Mugs', source: 'Phone', items: [wanted()] });
+  const { id } = await ok('sales', 'POST', '/proformas', quote(customer));
+  await agree(id);
+  await ok('sales', 'POST', `/proformas/${id}/status`, { status: 'sent' });
+  const load = async () => (await ok('sales', 'GET', `/customers/${customer}`)).contacts as Row[];
+  let [sent, asked] = await load();
+  assert.deepEqual([asked.kind, sent.kind, sent.link, sent.follow_up_on], ['Call', 'Message', `/proformas/${id}`, addDays(today, 2)]);
+  await ok('sales', 'POST', `/proformas/${id}/accept`, { due_date: today });
+  assert.ok((await load()).find((row) => row.id === sent.id)!.done_at, 'nobody has to call any more');
+});
+
+test('finance approves what others buy, and says whether it had VAT', async () => {
+  const supplier = await newSupplier();
+  const lines = [{ description: 'Glue', unit: 'pcs', qty: 1, unit_price: 10000 }];
+  const own = await ok('finance', 'POST', '/purchases', order(supplier, lines));
+  const load = async (id: number) => (await ok('finance', 'GET', `/purchases/${id}`)).purchase;
+  assert.equal((await call('finance', 'POST', `/purchases/${own.id}/approve`, { approved: true, updated_at: (await load(own.id)).updated_at })).status, 400, 'not its own');
+  const { id } = await ok('manager', 'POST', '/purchases', order(supplier, lines));
+  await ok('finance', 'POST', `/purchases/${id}/approve`, { approved: true, updated_at: (await load(id)).updated_at });
+  assert.ok((await ok('finance', 'GET', '/purchases?show=receipt')).rows.some((row: Row) => row.id === id), 'the VAT receipt is missing');
+  await ok('finance', 'POST', `/purchases/${id}/receipt`, { invoice_no: 'FS-1' });
+  assert.ok(!(await ok('finance', 'GET', '/purchases?show=receipt')).rows.some((row: Row) => row.id === id));
+  const expense = (extra: Row) => call('finance', 'POST', '/expenses', { spent_on: today, category: 'Other', description: 'Tape', amount: 11500, method: 'Cash', ...extra });
+  assert.deepEqual([(await expense({})).status, (await expense({ with_vat: true })).status, (await expense({ with_vat: false })).status], [400, 400, 200]);
+  const saved = (await expense({ with_vat: true, receipt_no: 'FS-2' })).data.id;
+  assert.equal((await ok('finance', 'GET', '/expenses')).rows.find((row: Row) => row.id === saved).vat, 1500, '15% inside 115.00');
+});
+
+test('a day is closed against what was counted, and nothing is counted twice', async () => {
+  const get = async (day = today) => ok('finance', 'GET', `/closings?day=${day}`);
+  for (const row of (await get()).waiting) await ok('finance', 'POST', `/payments/${row.id}/confirm`, {});
+  const book = await get();
+  assert.equal(book.first, true);
+  const answer = (lines: Row[], opening: number, off = 0) => lines.map((line) => ({ method: line.method, counted: line.expected + (line.method === 'Cash' ? opening + off : 0), reason: line.method === 'Cash' && off ? 'Taxi' : '', banked: line.method === 'Cash' ? 1000 : 0 }));
+  // Enough in the drawer whatever the other tests paid out.
+  const opening = 100_000_000;
+  const wrong = answer(book.lines, opening, -500).map((line) => ({ ...line, reason: '' }));
+  assert.equal((await call('finance', 'POST', '/closings', { day: today, opening, lines: wrong })).status, 400, 'a difference needs a reason');
+  assert.equal((await call('finance', 'POST', '/closings', { day: addDays(today, 1), opening, lines: [] })).status, 400);
+  const { id, difference } = await ok('finance', 'POST', '/closings', { day: today, opening, lines: answer(book.lines, opening, -500) });
+  assert.equal(difference, -500);
+  assert.equal((await call('finance', 'POST', '/closings', { day: today, lines: [] })).status, 400, 'closed once');
+  const cash = book.lines.find((line: Row) => line.method === 'Cash').expected + opening - 500 - 1000;
+  // Move this closing a day back, so there is a new day to close.
+  db.prepare('UPDATE closings SET day = ? WHERE id = ?').run(addDays(today, -1), id);
+  let next = await get();
+  assert.deepEqual([next.opening, next.lines], [cash, [{ method: 'Cash', opening: cash, in: 0, out: 0, expected: cash }]]);
+  const job = await newJob();
+  const late = await ok('finance', 'POST', '/payments', { job_id: job, amount: 5000, method: 'Cash', paid_on: addDays(today, -3) });
+  const old = (await ok('finance', 'GET', '/payments')).rows.find((row: Row) => row.method === 'Cash' && row.amount > 0 && !row.voided_at && row.id !== late.id);
+  await ok('finance', 'POST', `/payments/${old.id}/void`, { reason: 'Bounced' });
+  next = await get();
+  assert.equal(next.lines[0].in, 5000 - old.amount, 'written down late, and voided late');
+  await ok('finance', 'POST', `/closings/${id}/redo`, {});
+  assert.equal((await get()).first, true, 'the last closing can be done again');
+  const report = await ok('owner', 'GET', `/day?day=${today}`);
+  assert.ok(report.opened.length && report.expenses.length && report.received.length);
+});
+
+test('the keeper counts blind, and the stock changes once finance accepts', async () => {
+  const material = await newMaterial({ category: 'Packaging' });
+  await ok('owner', 'PUT', '/settings', { ...(await call('owner', 'GET', '/session')).data.settings, count_every: 'week' });
+  assert.ok((await ok('stock', 'GET', '/today')).todo.some((row: Row) => row.kind === 'count_stock'));
+  const { id } = await ok('stock', 'POST', '/counts', { category: 'Packaging' });
+  assert.equal((await call('finance', 'POST', '/counts', {})).status, 400, 'one count at a time');
+  const load = async (who = 'stock') => ok(who, 'GET', `/counts/${id}`);
+  let { count, lines } = await load();
+  assert.ok(!JSON.stringify(lines).includes('system_qty'));
+  const line = lines.find((row: Row) => row.material_id === material);
+  const save = (extra: Row, submit = true) => call('stock', 'PUT', `/counts/${id}`, { updated_at: count.updated_at, submit, lines: lines.map((row: Row) => ({ id: row.id, counted: 0, ...(row.id === line.id ? extra : {}) })) });
+  assert.equal((await save({ counted: null })).status, 400, 'every line');
+  assert.equal((await save({ counted: 90, damaged: 6 })).status, 400, 'what happened to the damaged ones');
+  assert.equal((await save({ counted: 90, damaged: 6, note: 'Wet' })).status, 200);
+  assert.deepEqual(await stockOf(material), [100, 1000, 0], 'not yet');
+  // Work goes on while finance looks.
+  await ok('stock', 'POST', `/materials/${material}/use`, { type: 'use', qty: 10 });
+  const seen = (await load('finance')).lines.find((row: Row) => row.id === line.id);
+  assert.deepEqual([seen.system_qty, seen.difference, seen.loss], [100, -4, 10000]);
+  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: true });
+  assert.deepEqual(await stockOf(material), [80, 1000, 0]);
+  const { moves } = await ok('owner', 'GET', `/materials/${material}`);
+  assert.deepEqual(moves.slice(0, 2).map((row: Row) => [row.type, row.qty]), [['waste', -6], ['adjust', -4]]);
+  assert.ok((await ok('stock', 'GET', '/today')).todo.some((row: Row) => row.kind === 'count_stock'), 'part of the stock is not the weekly count');
+});
+
+test('a reprint is asked for, or taken with a reason', async () => {
+  const job = await newJob();
+  const material = await newMaterial();
+  const ask = (extra: Row = {}) => call('production', 'POST', `/jobs/${job}/extra`, { material_id: material, qty: 2, kind: 'reprint', reason: 'Wrong colour', ...extra });
+  assert.equal((await ask({ reason: '' })).status, 400);
+  const { data } = await ask();
+  assert.equal(data.status, 'waiting');
+  assert.equal((await stockOf(material))[0], 100);
+  assert.equal((await news('manager'))[0].notice, 'material_request');
+  await ok('manager', 'POST', `/material-requests/${data.id}/decide`, { approved: true });
+  assert.equal((await call('finance', 'POST', `/material-requests/${data.id}/decide`, { approved: true })).status, 400, 'answered once');
+  assert.equal((await stockOf(material))[0], 98);
+  assert.equal((await ok('production', 'GET', `/jobs/${job}`)).materials[0].wasted, 2);
+  const { settings } = (await call('owner', 'GET', '/session')).data;
+  await ok('owner', 'PUT', '/settings', { ...settings, extra_material: 'take' });
+  assert.equal((await ask({ kind: 'extra' })).data.status, 'approved');
+  assert.equal((await stockOf(material))[0], 96);
+  await ok('owner', 'PUT', '/settings', { ...settings, extra_material: 'ask' });
+});
+
+test('money recorded before this version stays confirmed', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'glamour-')), 'paid.db');
+  const old = new DatabaseSync(file);
+  for (const sql of MIGRATIONS.slice(0, 5)) old.exec(sql);
+  old.exec(`PRAGMA user_version = 5;
+    INSERT INTO customers (id, name, created_at) VALUES (1, 'C', '2026-01-01');
+    INSERT INTO jobs (id, number, customer_id, title, due_date, subtotal, discount, vat_rate, vat, total, created_at, updated_at, stage_since) VALUES (1, 'J', 1, 'T', '2026-01-01', 100, 0, 0, 0, 100, 'x', 'x', 'x');
+    INSERT INTO payments (number, job_id, amount, method, paid_on, created_at) VALUES ('R', 1, 60, 'Cash', '2026-01-01', 'x');`);
+  old.close();
+  const now = openDb(file);
+  assert.deepEqual({ ...now.prepare('SELECT paid, confirmed, balance FROM job_money').get() }, { paid: 60, confirmed: 60, balance: 40 });
+  assert.equal(now.prepare('SELECT closing_id FROM payments').get()!.closing_id, 0);
+  now.close();
 });

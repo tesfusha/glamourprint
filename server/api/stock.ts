@@ -2,7 +2,7 @@ import { can, EXPENSE_CATEGORIES, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, q
 import { all, insert, log, now, one, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
-import { loadJob } from './jobs.ts';
+import { ASK_EXTRA, loadJob, parseExpected } from './jobs.ts';
 
 export const round = (value: number) => Math.round(value * 1000) / 1000;
 const hideCost = <T extends Row>(row: T, user: User): T => {
@@ -125,7 +125,15 @@ export function stockRoutes(route: Route) {
       const used = -(one(db, "SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND job_id = ? AND type IN ('use', 'return')", id, job_id)!.n);
       if (qty > round(used)) bad('This job only used {used} {unit}', { used: quantity(used), unit: material.unit });
     }
-    move(db, user, material, type, type === 'return' ? qty : -qty, { job_id, note: text(body, 'note', 'Note', { max: 300 }) });
+    const note = text(body, 'note', type === 'waste' ? 'What happened' : 'Note', { max: 300, required: type === 'waste' });
+    if (job && type !== 'return' && !can(user.role, 'extra.approve')) {
+      const planned = parseExpected(job.expected_materials).filter((row) => row.material_id === id).reduce((sum, row) => sum + row.qty, 0);
+      const used = -(one(db, 'SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND job_id = ?', id, job_id)!.n);
+      // A job without a plan takes what it needs. Wasted paper on a job is always a reprint.
+      if (type === 'waste' || (planned && round(used + qty) > planned)) throw new HttpError(409, ASK_EXTRA, { code: 'extra' });
+    }
+    move(db, user, material, type, type === 'return' ? qty : -qty, { job_id, note });
+    if (type === 'waste') notify(db, user, 'stock_damaged', { title: material.name, link: `/stock/${id}`, detail: `${quantity(qty)} ${material.unit}: ${note}`, ask: 'stock.manage' });
     const verb = { use: 'Used', waste: 'Wasted', return: 'Returned' }[type];
     log(db, user.id, `${verb} ${quantity(qty)} ${material.unit} of ${material.name}${job ? ` on job ${job.number}` : ''}`, job ? `/jobs/${job.id}` : `/stock/${id}`);
     return { id };

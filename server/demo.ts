@@ -11,6 +11,8 @@ import { moneyRoutes } from './api/money.ts';
 import { opportunityRoutes } from './api/opportunities.ts';
 import { purchaseRoutes } from './api/purchases.ts';
 import { teamRoutes } from './api/team.ts';
+import { closingRoutes } from './api/closing.ts';
+import { countRoutes } from './api/counts.ts';
 import { randomBytes } from 'node:crypto';
 
 const birr = (value: number) => Math.round(value * 100);
@@ -19,19 +21,21 @@ export function seedDemo(db: Db) {
   // Run the real route handlers, so sample records follow the same rules as real ones.
   const handlers = new Map<string, (c: Ctx) => unknown>();
   const register = (method: string, path: string, _permission: string, handler: (c: Ctx) => unknown) => { handlers.set(`${method} ${path}`, handler); };
-  for (const add of [customerRoutes, opportunityRoutes, proformaRoutes, jobRoutes, stockRoutes, purchaseRoutes, moneyRoutes, teamRoutes]) add(register);
+  for (const add of [customerRoutes, opportunityRoutes, proformaRoutes, jobRoutes, stockRoutes, purchaseRoutes, moneyRoutes, teamRoutes, closingRoutes, countRoutes]) add(register);
 
   transaction(db, () => {
     const staff = (name: string, username: string, role: Role): User => ({
-      id: insert(db, 'users', { name, username, role, team_id: { owner: 1, manager: 2, sales: 2, production: 3, finance: 4 }[role], password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
+      id: insert(db, 'users', { name, username, role, team_id: { owner: 1, manager: 2, sales: 2, production: 3, stock: one(db, "SELECT id FROM teams WHERE name = 'Stock keeping'")!.id as number, finance: 4 }[role], password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
     });
     const owner = staff('Hana', 'hana', 'owner');
     const desk = staff('Meron', 'meron', 'sales');
     const designer = staff('Dawit', 'dawit', 'production');
     const printer = staff('Yared', 'yared', 'production');
+    const keeper = staff('Bekele', 'bekele', 'stock');
     const finance = staff('Selam', 'selam', 'finance');
     const manager = staff('Abel', 'abel', 'manager');
-    const post = (path: string, user: User, body: Row, id = 0) => handlers.get(`post ${path}`)!({ db, user, body, id, query: {} }) as { id: number };
+    const call = (method: string, path: string, user: User, body: Row, id = 0) => handlers.get(`${method} ${path}`)!({ db, user, body, id, query: {} }) as { id: number };
+    const post = (path: string, user: User, body: Row, id = 0) => call('post', path, user, body, id);
     const today = todayInAddis();
     /** Special prices in the sample were agreed by the sales manager, as the rules ask. */
     const agree = (id: number) => {
@@ -119,6 +123,7 @@ export function seedDemo(db: Db) {
       const pay = (amount: number, on: string) => {
         const method = sample.method ?? 'Bank transfer';
         const paidId = post('/payments', desk, { job_id: id, amount, method, reference: method === 'Cash' ? '' : `SAMPLE-${slip++}`, paid_on: on }).id;
+        post('/payments/:id/confirm', finance, {}, paidId);
         run(db, 'UPDATE payments SET created_at = ? WHERE id = ?', at(on, 8), paidId);
       };
       const finish = addDays(today, -(sample.done ?? 0));
@@ -222,7 +227,7 @@ export function seedDemo(db: Db) {
         ['Rent', 'Shop rent', 22000, 24], ['Electricity & internet', 'Electricity and internet', 3100 + month * 140, 20], ['Transport', 'Deliveries', 1800 + month * 90, 9],
       ];
       for (const [category, description, value, back] of costs) {
-        post('/expenses', finance, { category, description, amount: birr(value), method: 'Bank transfer', spent_on: addDays(today, -(month * 30 + back)) });
+        post('/expenses', finance, { category, description, amount: birr(value), method: 'Bank transfer', with_vat: category !== 'Transport', receipt_no: category === 'Transport' ? '' : `SAMPLE-${month}${back}`, spent_on: addDays(today, -(month * 30 + back)) });
       }
     }
     // Resource prices move over the year.
@@ -235,6 +240,20 @@ export function seedDemo(db: Db) {
     reprice(gloss, 14.5, 'New price list from Paper House', 95);
     reprice(flex, 152, 'Dollar rate changed', 40);
     reprice(mug, 168, 'New shipment', 12);
+
+    // The books start three days ago. Yesterday is closed with a small difference.
+    for (const [table, date] of [['payments', 'paid_on'], ['expenses', 'spent_on']]) run(db, `UPDATE ${table} SET closing_id = 0 WHERE ${date} < ?`, addDays(today, -3));
+    const books = handlers.get('get /closings')!({ db, user: finance, body: {}, id: 0, query: { day: addDays(today, -1) } }) as Row;
+    post('/closings', finance, { day: addDays(today, -1), opening: birr(6000), lines: (books.lines as Row[]).map((line) => (line.method === 'Cash'
+      ? { method: 'Cash', counted: line.expected + birr(6000) - birr(50), banked: 0, reason: 'Change given for a taxi, no receipt' } : { method: line.method, counted: line.expected, reason: '' })) });
+    // A finished count waiting for finance, and a reprint waiting for the manager.
+    const { id: counting } = post('/counts', keeper, { category: '' });
+    const lines = all(db, 'SELECT l.id, m.quantity, m.id AS material FROM stock_count_lines l JOIN materials m ON m.id = l.material_id WHERE l.count_id = ?', counting);
+    call('put', '/counts/:id', keeper, {
+      updated_at: one(db, 'SELECT updated_at FROM stock_counts WHERE id = ?', counting)!.updated_at, submit: true, note: '',
+      lines: lines.map((row) => ({ id: row.id, counted: row.material === card ? row.quantity - 14 : row.material === mug ? row.quantity - 3 : row.quantity, damaged: row.material === card ? 6 : 0, note: row.material === card ? 'Wet from the window' : '' })),
+    }, counting);
+    post('/jobs/:id/extra', printer, { material_id: flex, qty: 4.5, kind: 'reprint', reason: 'The blue came out too dark on one banner' }, banners);
 
     // Requests from customers, before they have a price.
     const wanted = ({ unit_price: _price, ...item }: Row) => item;

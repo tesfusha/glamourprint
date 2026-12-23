@@ -269,6 +269,58 @@ export const MIGRATIONS = [
   -- Work that is already being printed is not stopped.
   UPDATE jobs SET client_approved_at = stage_since WHERE stage NOT IN ('design', 'approval');
   `,
+  // Finance confirms payments and closes each day, stock is counted, extra material is asked for, and contacts keep themselves.
+  `
+  ALTER TABLE payments ADD COLUMN confirmed_at TEXT;
+  ALTER TABLE payments ADD COLUMN confirmed_by INTEGER REFERENCES users(id);
+  UPDATE payments SET confirmed_at = created_at;
+  DROP VIEW job_money;
+  CREATE VIEW job_money AS
+    SELECT j.id AS job_id, COALESCE(SUM(p.amount), 0) AS paid, COALESCE(SUM(CASE WHEN p.confirmed_at IS NOT NULL THEN p.amount END), 0) AS confirmed,
+      CASE WHEN j.cancelled_at IS NULL THEN j.total - COALESCE(SUM(p.amount), 0) ELSE 0 END AS balance
+    FROM jobs j LEFT JOIN payments p ON p.job_id = j.id AND p.voided_at IS NULL GROUP BY j.id;
+
+  -- 1 with VAT, 0 without, NULL when nobody said.
+  ALTER TABLE expenses ADD COLUMN with_vat INTEGER;
+  ALTER TABLE expenses ADD COLUMN vat INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE expenses ADD COLUMN receipt_no TEXT NOT NULL DEFAULT '';
+
+  CREATE TABLE closings (
+    id INTEGER PRIMARY KEY, day TEXT NOT NULL UNIQUE, lines TEXT NOT NULL, difference INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  -- The closing a record was counted in, and the one that took it out again after it was voided. 0 is before the first closing.
+  ALTER TABLE payments ADD COLUMN closing_id INTEGER;
+  ALTER TABLE payments ADD COLUMN void_closing_id INTEGER;
+  ALTER TABLE expenses ADD COLUMN closing_id INTEGER;
+  ALTER TABLE expenses ADD COLUMN void_closing_id INTEGER;
+  UPDATE payments SET closing_id = 0, void_closing_id = CASE WHEN voided_at IS NULL THEN NULL ELSE 0 END;
+  UPDATE expenses SET closing_id = 0, void_closing_id = CASE WHEN voided_at IS NULL THEN NULL ELSE 0 END;
+
+  CREATE TABLE stock_counts (
+    id INTEGER PRIMARY KEY, number TEXT NOT NULL UNIQUE, category TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','submitted','approved','cancelled')),
+    note TEXT NOT NULL DEFAULT '', decision_note TEXT NOT NULL DEFAULT '', created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    submitted_by INTEGER REFERENCES users(id), submitted_at TEXT, decided_by INTEGER REFERENCES users(id), decided_at TEXT
+  );
+  CREATE TABLE stock_count_lines (
+    id INTEGER PRIMARY KEY, count_id INTEGER NOT NULL REFERENCES stock_counts(id) ON DELETE CASCADE, material_id INTEGER NOT NULL REFERENCES materials(id),
+    counted REAL, damaged REAL NOT NULL DEFAULT 0, system_qty REAL, note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX stock_count_lines_count ON stock_count_lines(count_id);
+
+  CREATE TABLE material_requests (
+    id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id), material_id INTEGER NOT NULL REFERENCES materials(id), qty REAL NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('extra','reprint')), reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','approved','refused')),
+    decision_note TEXT NOT NULL DEFAULT '', move_id INTEGER REFERENCES stock_moves(id), created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL,
+    decided_by INTEGER REFERENCES users(id), decided_at TEXT
+  );
+  CREATE INDEX material_requests_job ON material_requests(job_id);
+
+  -- Contacts the system wrote itself carry the page they are about.
+  ALTER TABLE contacts ADD COLUMN link TEXT NOT NULL DEFAULT '';
+  INSERT INTO teams (name, sections, created_at)
+    SELECT 'Stock keeping', '["stock","purchases"]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE NOT EXISTS (SELECT 1 FROM teams WHERE name = 'Stock keeping' COLLATE NOCASE);
+  `,
 ];
 const TEMPLATES_VERSION = 3;
 const CATALOG_VERSION = 4;
@@ -462,7 +514,7 @@ export function update(db: Db, table: string, id: number, row: Row) {
 }
 
 /** PF-2026-0001, PF-2026-0002 … restarting each year. Call inside a transaction. */
-export function nextNumber(db: Db, prefix: 'OP' | 'PF' | 'JO' | 'RC' | 'PO'): string {
+export function nextNumber(db: Db, prefix: 'OP' | 'PF' | 'JO' | 'RC' | 'PO' | 'SC'): string {
   const name = `${prefix}-${todayInAddis().slice(0, 4)}`;
   const row = one(db, 'INSERT INTO counters (name, value) VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET value = value + 1 RETURNING value', name)!;
   return `${name}-${String(row.value).padStart(4, '0')}`;

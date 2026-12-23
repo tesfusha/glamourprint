@@ -1,4 +1,4 @@
-import { can, depositNeeded, DESIGN_BY, money, STAGE_LABEL, STAGES, type DesignBy, type ExpectedMaterial, type LineItem, type Settings, type Stage } from '../../shared/domain.ts';
+import { can, depositNeeded, DESIGN_BY, money, quantity, STAGE_LABEL, STAGES, type DesignBy, type ExpectedMaterial, type LineItem, type Settings, type Stage } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
@@ -6,18 +6,18 @@ import { customerFor } from './customers.ts';
 import { checkSpecs, loadItems, offList, priceFields, readItems, refuseStale, resolveExpectedMaterials, samePrices, saveItems } from './proformas.ts';
 import { loadMaterial, move as stockMove } from './stock.ts';
 
-const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'balance', 'unit_price', 'line_total', 'unit_cost', 'deposit_needed'];
+const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'confirmed', 'balance', 'unit_price', 'line_total', 'unit_cost', 'deposit_needed'];
 /** Workshop staff see the work, never the prices. */
 export function hideMoney<T extends Row>(row: T, user: User): T {
   if (can(user.role, 'money.view')) return row;
   return Object.fromEntries(Object.entries(row).filter(([key]) => !MONEY_KEYS.includes(key))) as T;
 }
 export const JOB_LIST = `SELECT j.id, j.number, j.title, j.stage, j.urgent, j.due_date, j.assigned_to, u.name AS assignee, j.customer_id, c.name AS customer_name,
-    j.design_by, j.deposit_override_by, j.approval, j.client_approved_at, j.total, m.paid, m.balance, j.stage_since, j.created_at, j.delivered_at, j.cancelled_at
+    j.design_by, j.deposit_override_by, j.approval, j.client_approved_at, j.total, m.paid, m.confirmed, m.balance, j.stage_since, j.created_at, j.delivered_at, j.cancelled_at
   FROM jobs j JOIN customers c ON c.id = j.customer_id JOIN job_money m ON m.job_id = j.id LEFT JOIN users u ON u.id = j.assigned_to`;
 
 export const loadJob = (db: Db, id: number) => found(one(db, 'SELECT * FROM jobs WHERE id = ?', id), 'This job');
-const parseExpected = (raw: unknown): ExpectedMaterial[] => {
+export const parseExpected = (raw: unknown): ExpectedMaterial[] => {
   try { const parsed = JSON.parse(String(raw ?? '[]')); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
 };
 const watch = (db: Db, jobId: number, userId: number | null | undefined) => {
@@ -26,14 +26,14 @@ const watch = (db: Db, jobId: number, userId: number | null | undefined) => {
 const watchersOf = (db: Db, jobId: number) => all(db, 'SELECT user_id FROM job_watchers WHERE job_id = ?', jobId).map((r) => r.user_id as number);
 
 /** Whether this job waits for the advance payment, how much it is, and whether it is settled. */
-function depositState(settings: Settings, job: Row) {
+export function depositState(settings: Settings, job: Row) {
   const applies = settings.deposit_percent > 0 && (settings.deposit_for === 'all' || job.design_by === 'gp');
   const needed = depositNeeded(job.total, settings.deposit_percent);
-  return { deposit_applies: applies, deposit_percent: settings.deposit_percent, deposit_needed: needed, deposit_met: !applies || job.paid >= needed || Boolean(job.deposit_override_by) };
+  return { deposit_applies: applies, deposit_percent: settings.deposit_percent, deposit_needed: needed, deposit_met: !applies || job.confirmed >= needed || Boolean(job.deposit_override_by) };
 }
 function checkDepositGate(db: Db, user: User, job: Row, body: Row) {
-  const paid = one(db, 'SELECT paid FROM job_money WHERE job_id = ?', job.id)!.paid;
-  const { deposit_met, deposit_needed, deposit_percent: pct } = depositState(getSettings(db), { ...job, paid });
+  const { paid, confirmed } = one(db, 'SELECT paid, confirmed FROM job_money WHERE job_id = ?', job.id)!;
+  const { deposit_met, deposit_needed, deposit_percent: pct } = depositState(getSettings(db), { ...job, confirmed });
   if (deposit_met) return;
   if (body.deposit_override && can(user.role, 'prices.set')) {
     const reason = text(body, 'deposit_reason', 'Reason', { required: true, max: 300 });
@@ -43,6 +43,7 @@ function checkDepositGate(db: Db, user: User, job: Row, body: Row) {
     notify(db, user, 'job_deposit_override', { title: job.title, link: `/jobs/${job.id}`, detail: reason, to: [...watchersOf(db, job.id), job.created_by] });
     return;
   }
+  if (paid >= deposit_needed) throw new HttpError(409, 'Finance has not confirmed the advance payment yet', { code: 'deposit' });
   if (can(user.role, 'money.view')) throw new HttpError(409, 'Collect the {pct}% advance payment ({needed} birr) before work starts', { code: 'deposit', vars: { pct, needed: money(deposit_needed) } });
   throw new HttpError(409, 'Waiting for the {pct}% advance payment before this job can move ahead. Ask sales or the admin.', { code: 'deposit', vars: { pct } });
 }
@@ -87,6 +88,15 @@ function announceAssigned(db: Db, user: User, id: number, title: string, number:
   if (assigned_to) notify(db, user, 'job_assigned', { title, link: `/jobs/${id}`, detail: number, to: [assigned_to], only: true });
 }
 
+export const ASK_EXTRA = 'This is more than the job was planned with. Use “Reprint or extra” and say why.';
+/** Takes the material out of stock. A reprint is waste, so reports show what mistakes cost. */
+function takeExtra(db: Db, user: User, job: Row, request: Row): number {
+  const material = loadMaterial(db, request.material_id);
+  const what = request.kind === 'reprint' ? 'Reprint' : 'Extra material';
+  insert(db, 'job_events', { job_id: job.id, note: `${what}: ${request.qty} ${material.unit} ${material.name}. ${request.reason}`, user_id: request.created_by, created_at: now() });
+  return stockMove(db, user, material, request.kind === 'reprint' ? 'waste' : 'use', -request.qty, { job_id: job.id, note: `${what}: ${request.reason}` });
+}
+
 export function jobRoutes(route: Route) {
   route('get', '/jobs', 'jobs.view', ({ db, user, query }) => {
     const shows: Record<string, string> = {
@@ -104,7 +114,7 @@ export function jobRoutes(route: Route) {
   });
 
   route('get', '/jobs/:id', 'jobs.view', ({ db, user, id }) => {
-    const job = found(one(db, `SELECT j.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, u.name AS assignee, m.paid, m.balance, p.number AS proforma_number, o.name AS deposit_override_name, a.name AS approved_by_name, w.name AS created_by_name
+    const job = found(one(db, `SELECT j.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, u.name AS assignee, m.paid, m.confirmed, m.balance, p.number AS proforma_number, o.name AS deposit_override_name, a.name AS approved_by_name, w.name AS created_by_name
       FROM jobs j JOIN customers c ON c.id = j.customer_id JOIN job_money m ON m.job_id = j.id LEFT JOIN users u ON u.id = j.assigned_to
       LEFT JOIN proformas p ON p.id = j.proforma_id LEFT JOIN users o ON o.id = j.deposit_override_by LEFT JOIN users a ON a.id = j.approved_by LEFT JOIN users w ON w.id = j.created_by WHERE j.id = ?`, id), 'This job');
     if (!can(user.role, 'customers.view')) { delete job.customer_phone; delete job.contact_person; }
@@ -124,6 +134,7 @@ export function jobRoutes(route: Route) {
       expected_materials: parseExpected(job.expected_materials),
       watching,
       watchers,
+      requests: all(db, `SELECT r.*, a.name, a.unit, u.name AS user_name, d.name AS decided_by_name FROM material_requests r JOIN materials a ON a.id = r.material_id LEFT JOIN users u ON u.id = r.created_by LEFT JOIN users d ON d.id = r.decided_by WHERE r.job_id = ? ORDER BY r.id DESC`, id),
     };
   });
 
@@ -199,15 +210,24 @@ export function jobRoutes(route: Route) {
     if (forward && STAGES.indexOf(job.stage) < STAGES.indexOf('printing') && STAGES.indexOf(to) >= STAGES.indexOf('printing')) client = checkClientApproval(db, user, job, body, at);
     // Back to design means there will be something new to approve.
     if (to === 'design') client = { client_approved_at: null, client_approved_by: null };
-    const balance = one(db, 'SELECT balance FROM job_money WHERE job_id = ?', id)!.balance;
+    const held = one(db, 'SELECT balance, paid - confirmed AS unconfirmed FROM job_money WHERE job_id = ?', id)!;
+    const balance = held.balance + held.unconfirmed;
     if (to === 'delivered' && balance > 0) {
       if (!can(user.role, 'money.view')) bad('This job is not fully paid. Ask the front desk before handing it over.');
+      if (!body.allow_unpaid && !held.balance) throw new HttpError(409, 'Finance has not confirmed the last {amount} birr on this job yet', { code: 'unpaid', vars: { amount: money(balance) } });
       if (!body.allow_unpaid) throw new HttpError(409, 'The customer still owes {balance} birr on this job', { code: 'unpaid', vars: { balance: money(balance) } });
     }
-    update(db, 'jobs', id, { ...client, stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
+    // The designer hands the job on to whoever prints it.
+    const next = to === 'printing' && body.assigned_to != null && body.assigned_to !== job.assigned_to ? found(one(db, 'SELECT id, name FROM users WHERE id = ? AND active = 1', rowId(body, 'assigned_to', 'staff member')), 'This staff member') : null;
+    update(db, 'jobs', id, { ...client, ...(next ? { assigned_to: next.id } : {}), stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
     insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
     log(db, user.id, `Moved job ${job.number} to ${STAGE_LABEL[to]}${to === 'delivered' && balance > 0 ? ` with ${money(balance)} birr unpaid` : ''}`, `/jobs/${id}`);
     watch(db, id, user.id);
+    if (next) {
+      watch(db, id, next.id);
+      insert(db, 'job_events', { job_id: id, note: `Assigned to ${next.name}`, user_id: user.id, created_at: at });
+      announceAssigned(db, user, id, job.title, job.number, next.id);
+    }
     // Notify everyone watching/involved in the job (creator, assignee, commenters, mentions) in real time.
     const recipients = [...new Set([...watchersOf(db, id), ...(to === 'approval' || to === 'ready' ? [job.created_by] : []), job.assigned_to])];
     notify(db, user, 'job_moved', { title: job.title, link: `/jobs/${id}`, vars: { stage: STAGE_LABEL[to] }, detail: job.number, to: recipients });
@@ -268,6 +288,7 @@ export function jobRoutes(route: Route) {
     const done = Boolean(body.done);
     if (done && !row.done) {
       const qty = body.qty == null ? row.qty : num(body, 'qty', 'Quantity', 0.001, 1e9);
+      if (qty > row.qty && !can(user.role, 'extra.approve')) bad(ASK_EXTRA);
       row.qty = qty;
       if (row.material_id && body.deduct !== false) {
         const material = loadMaterial(db, row.material_id);
@@ -280,6 +301,36 @@ export function jobRoutes(route: Route) {
     }
     update(db, 'jobs', id, { expected_materials: JSON.stringify(expected), updated_at: now() });
     return { expected_materials: expected };
+  });
+
+  route('post', '/jobs/:id/extra', 'stock.use', ({ db, user, body, id }) => {
+    const job = loadJob(db, id);
+    if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
+    const material = loadMaterial(db, rowId(body, 'material_id', 'material'));
+    const request: Row = {
+      job_id: id, material_id: material.id, qty: num(body, 'qty', 'Quantity', 0.001, 1e9), kind: choice(body, 'kind', 'reason', ['extra', 'reprint'] as const),
+      reason: text(body, 'reason', 'Reason', { required: true, max: 300 }), created_by: user.id, created_at: now(),
+    };
+    if (request.qty > material.quantity) bad('Only {left} {unit} of {name} is in stock', { left: quantity(material.quantity), unit: material.unit, name: material.name });
+    const free = can(user.role, 'extra.approve') || getSettings(db).extra_material === 'take';
+    const about = { title: job.title, link: `/jobs/${id}`, detail: `${quantity(request.qty)} ${material.unit} ${material.name}: ${request.reason}`, ask: 'extra.approve' as const };
+    if (free) Object.assign(request, { status: 'approved', decided_at: now(), decided_by: can(user.role, 'extra.approve') ? user.id : null, move_id: takeExtra(db, user, job, request) });
+    const requestId = insert(db, 'material_requests', request);
+    log(db, user.id, `${free ? 'Took' : 'Asked for'} ${quantity(request.qty)} ${material.unit} of ${material.name} on job ${job.number} (${request.kind})`, `/jobs/${id}`);
+    notify(db, user, free ? 'material_taken' : 'material_request', about);
+    return { id: requestId, status: free ? 'approved' : 'waiting' };
+  });
+  route('post', '/material-requests/:id/decide', 'extra.approve', ({ db, user, body, id }) => {
+    const request = found(one(db, 'SELECT * FROM material_requests WHERE id = ?', id), 'This request');
+    if (request.status !== 'waiting') bad('Somebody already answered this request');
+    const job = loadJob(db, request.job_id);
+    const approved = body.approved === true;
+    if (approved && job.cancelled_at) bad('This job is cancelled. Restore it first.');
+    const note = approved ? '' : text(body, 'reason', 'Reason', { required: true, max: 300 });
+    update(db, 'material_requests', id, { status: approved ? 'approved' : 'refused', decision_note: note, decided_by: user.id, decided_at: now(), move_id: approved ? takeExtra(db, user, job, request) : null });
+    log(db, user.id, `${approved ? 'Approved' : 'Did not approve'} extra material on job ${job.number}`, `/jobs/${job.id}`);
+    notify(db, user, approved ? 'material_approved' : 'material_refused', { title: job.title, link: `/jobs/${job.id}`, detail: note || job.number, to: [request.created_by], only: true });
+    return { id };
   });
 
   route('post', '/jobs/:id/assign', 'jobs.move', ({ db, user, body, id }) => {

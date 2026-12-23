@@ -1,12 +1,13 @@
 // Business rules shared by the server and the browser.
 // All money is stored as whole santim (1 birr = 100) so totals never drift.
 
-export type Role = 'owner' | 'manager' | 'sales' | 'production' | 'finance';
+export type Role = 'owner' | 'manager' | 'sales' | 'production' | 'stock' | 'finance';
 export const ROLES: Record<Role, string> = {
   owner: 'Admin',
   manager: 'Sales manager',
   sales: 'Sales & front desk',
   production: 'Design & production',
+  stock: 'Stock keeper',
   finance: 'Finance',
 };
 
@@ -19,21 +20,29 @@ const PERMISSIONS = {
   'proformas.edit': ['owner', 'manager', 'sales'],
   // Sets the price of an opportunity, and approves a proforma that differs from the price list.
   'prices.set': ['owner', 'manager'],
-  'jobs.view': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'jobs.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
   'jobs.edit': ['owner', 'manager', 'sales'],
   'jobs.move': ['owner', 'manager', 'sales', 'production'],
-  'stock.view': ['owner', 'manager', 'sales', 'production', 'finance'],
-  'stock.use': ['owner', 'manager', 'sales', 'production'],
-  'stock.receive': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'stock.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
+  'stock.use': ['owner', 'manager', 'sales', 'production', 'stock'],
+  'stock.receive': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
   // Corrections and material details can hide losses, so they stay with admin and finance.
   'stock.manage': ['owner', 'finance'],
+  // Counting is for the stock keeper; accepting the result is `stock.manage`.
+  'stock.count': ['owner', 'stock', 'finance'],
+  // A reprint, or more paper than the job was planned with.
+  'extra.approve': ['owner', 'manager', 'finance'],
   // Everyone sees what is on its way; prices need `costs`, and goods arriving need `stock.receive`.
-  'purchases.view': ['owner', 'manager', 'sales', 'production', 'finance'],
+  'purchases.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
   'purchases.edit': ['owner', 'manager', 'finance'],
-  'purchases.approve': ['owner'],
+  // Finance approves what others ask for; its own purchases go to the admin.
+  'purchases.approve': ['owner', 'finance'],
   'money.view': ['owner', 'manager', 'sales', 'finance'],
   'payments.record': ['owner', 'manager', 'sales', 'finance'],
+  // Work starts on money that finance has seen, not on money somebody wrote down.
+  'payments.confirm': ['owner', 'finance'],
   'payments.void': ['owner', 'finance'],
+  closing: ['owner', 'finance'],
   expenses: ['owner', 'finance'],
   costs: ['owner', 'manager', 'finance'],
   reports: ['owner', 'finance'],
@@ -139,6 +148,15 @@ export const NOTICES = {
   job_returned: ['jobs', 'money.view', 'Job prices sent back: {title}'],
   job_cancelled: ['jobs', 'jobs.view', 'Job cancelled: {title}'],
   job_restored: ['jobs', 'jobs.view', 'Job restored: {title}'],
+  job_deposit_met: ['jobs', 'jobs.view', 'Advance confirmed, work can start: {title}'],
+  material_request: ['stock', 'jobs.view', 'Extra material needs approval: {title}'],
+  material_approved: ['stock', 'jobs.view', 'Extra material approved: {title}'],
+  material_refused: ['stock', 'jobs.view', 'Extra material not approved: {title}'],
+  material_taken: ['stock', 'jobs.view', 'Extra material taken: {title}'],
+  stock_damaged: ['stock', 'stock.view', 'Damaged stock: {title}'],
+  count_done: ['stock', 'stock.view', 'Stock count to check: {title}'],
+  count_approved: ['stock', 'stock.view', 'Stock count accepted: {title}'],
+  count_returned: ['stock', 'stock.view', 'Count again: {title}'],
   stock_new: ['stock', 'stock.view', 'New material: {title}'],
   stock_in: ['stock', 'stock.view', 'Stock received: {title}'],
   stock_low: ['stock', 'stock.view', 'Low stock: {title}'],
@@ -155,8 +173,11 @@ export const NOTICES = {
   purchase_cancelled: ['purchases', 'purchases.view', 'Purchase cancelled: {title}'],
   purchase_paid: ['money', 'costs', 'Supplier paid: {title}'],
   payment_in: ['money', 'money.view', 'Payment received: {title}'],
+  payment_check: ['money', 'payments.confirm', 'Check that this payment arrived: {title}'],
+  payment_confirmed: ['money', 'money.view', 'Payment confirmed: {title}'],
   payment_refund: ['money', 'money.view', 'Payment refunded: {title}'],
   payment_void: ['money', 'money.view', 'Receipt voided: {title}'],
+  day_closed: ['money', 'closing', 'Day closed: {title}'],
   expense_new: ['money', 'expenses', 'New expense: {title}'],
   expense_void: ['money', 'expenses', 'Expense voided: {title}'],
 } as const satisfies Record<string, readonly [Section, Permission, string]>;
@@ -204,6 +225,19 @@ export function formatItemDescription(base: string, specs?: Record<string, strin
   const detail = formatSpecs(specs, designBy);
   if (!detail) return base;
   return base.toLowerCase().includes(detail.toLowerCase()) ? base : `${base} — ${detail}`;
+}
+
+export const COUNT_LABEL = { open: 'Counting', submitted: 'Waiting for a check', approved: 'Accepted', cancelled: 'Cancelled' } as const;
+export type CountStatus = keyof typeof COUNT_LABEL;
+export const REQUEST_LABEL = { waiting: 'Waiting for approval', approved: 'Approved', refused: 'Not approved' } as const;
+
+/** The VAT inside an amount that was paid with VAT. */
+export const vatInside = (amount: number, rate: number) => Math.round((amount * rate) / (100 + rate));
+
+/** The first day of the week (Monday) or month a day is in. */
+export function periodStart(day: string, every: 'week' | 'month'): string {
+  if (every === 'month') return `${day.slice(0, 7)}-01`;
+  return addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 }
 
 /** One material in a cost calculation, at the price it had that day. */
@@ -287,6 +321,10 @@ export interface Settings {
   deposit_for: 'all' | 'gp';
   design_fee: number; // santim, default fee when designed at GP
   pickup_hours: string;
+  /** Extra paper for a job: ask first, or take it at once and write why. */
+  extra_material: 'ask' | 'take';
+  count_every: 'week' | 'month' | 'off';
+  count_by: number | null; // a person, or every stock keeper
   terms: string;
   bank_accounts: BankAccount[];
 }
@@ -307,6 +345,9 @@ export const DEFAULT_SETTINGS: Settings = {
   deposit_for: 'all',
   design_fee: 50000,
   pickup_hours: 'Mon–Sat, 8:30 AM – 6:00 PM',
+  extra_material: 'ask',
+  count_every: 'month',
+  count_by: null,
   terms: 'Work starts after design approval and advance payment.\nThe balance is due on delivery.',
   bank_accounts: [],
 };

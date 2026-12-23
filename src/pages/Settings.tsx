@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Database, Pencil, Plus, Trash2 } from '../icons.ts';
-import { formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type RecipeLine, type Role, type Section, type Settings, type SpecGroup } from '../../shared/domain.ts';
+import { can, formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type RecipeLine, type Role, type Section, type Settings, type SpecGroup } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, Choice, Choices, Empty, Field, FileInput, FormDialog, GroupRow, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups } from '../ui.tsx';
@@ -15,6 +15,7 @@ export function SettingsPage({ tab }: { tab: string }) {
 }
 
 function Company() {
+  const people: Row[] = useApi('/people').data?.rows ?? [];
   const [form, setForm] = useState<Settings>(() => structuredClone(settings()));
   const set = (change: Partial<Settings>) => setForm((old) => ({ ...old, ...change }));
   const field = (key: 'company_name' | 'legal_name' | 'tin' | 'vat_no' | 'phone' | 'email' | 'address' | 'website' | 'pickup_hours') => ({ value: form[key] ?? '', onChange: (event: React.ChangeEvent<HTMLInputElement>) => set({ [key]: event.target.value }) });
@@ -44,11 +45,14 @@ function Company() {
           <Field label={t('Bank or wallet')}><input value={item.bank} placeholder="CBE, Telebirr…" onChange={(event) => account(index, { bank: event.target.value })} /></Field><Field label={t('Account number')}><input value={item.number} onChange={(event) => account(index, { number: event.target.value })} /></Field><Field label={t('Account holder')}><input value={item.holder} onChange={(event) => account(index, { holder: event.target.value })} /></Field>
           <div><Button kind="quiet" icon={Trash2} onClick={() => set({ bank_accounts: form.bank_accounts.filter((_, i) => i !== index) })}>{t('Remove')}</Button></div></div>)}
         <div><Button icon={Plus} onClick={() => set({ bank_accounts: [...form.bank_accounts, { bank: '', number: '', holder: form.legal_name || form.company_name }] })}>{t('Add account')}</Button></div></div></Panel>
-      <Panel title={t('New proformas start with')}><div className="panel-body fields">
+      <Panel title={t('Rules for proformas, jobs and stock')}><div className="panel-body fields">
         <Field label={t('VAT rate (%)')} hint={t('Use 0 if the company does not charge VAT')}><NumberInput value={form.vat_rate} onChange={(value) => set({ vat_rate: value ?? 0 })} /></Field><Field label={t('Days valid')}><NumberInput value={form.valid_days} onChange={(value) => set({ valid_days: value ?? 0 })} /></Field>
         <Field label={t('Advance payment (%)')} hint={t('Use 0 to leave it off the proforma')}><NumberInput value={form.deposit_percent} onChange={(value) => set({ deposit_percent: value ?? 0 })} /></Field>
         <Choice label={t('Jobs that wait for the advance')} value={form.deposit_for} options={[['all', t('Every job')], ['gp', t('Only when designed by GP')]]} onChange={(value) => set({ deposit_for: value as Settings['deposit_for'] })} />
         <Field label={t('Default design fee (birr)')} hint={t('Used when designed by GP')}><MoneyInput value={form.design_fee || null} onChange={(value) => set({ design_fee: value ?? 0 })} /></Field>
+        <Choice label={t('Reprints and extra material')} value={form.extra_material} options={[['ask', t('Ask first'), t('The manager or finance approves each one')], ['take', t('Take it and write why'), t('Work does not wait. The manager and finance are told.')]]} onChange={(value) => set({ extra_material: value as Settings['extra_material'] })} />
+        <Choice label={t('Count the whole stock')} value={form.count_every} options={[['week', t('Every week')], ['month', t('Every month')], ['off', t('No reminder')]]} onChange={(value) => set({ count_every: value as Settings['count_every'] })} />
+        {form.count_every !== 'off' && <Field label={t('Who counts')} hint={t('A stock keeper, somebody in finance, or the admin')}><Select value={form.count_by ? String(form.count_by) : ''} empty={t('Every stock keeper')} options={people.filter((person) => can(person.role, 'stock.count')).map((person) => [String(person.id), person.name] as [string, string])} onChange={(value) => set({ count_by: value ? Number(value) : null })} /></Field>}
         <Field label={t('Terms')} className="full"><textarea rows={4} value={form.terms} onChange={(event) => set({ terms: event.target.value })} /></Field></div></Panel>
       <div><ActionButton kind="primary" run={save}>{t('Save settings')}</ActionButton></div>
     </div>
@@ -150,7 +154,7 @@ function Prices() {
 const ROLE_HELP: Record<Role, string> = {
   owner: 'Sees and changes everything, and approves purchases', manager: 'Everything sales does, and also sees costs, sets prices and approves changed proformas.',
   sales: 'Customers, opportunities, proformas, jobs and receiving payments. No costs, reports or expenses.',
-  production: 'Jobs and stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
+  production: 'Jobs and stock. Never sees prices or phone numbers.', stock: 'Receives, gives out and counts the stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
 };
 function StaffDialog({ person, teams, onClose }: { person?: Row; teams: Row[]; onClose: () => void }) {
   const [form, setForm] = useState({ name: person?.name ?? '', username: person?.username ?? '', phone: person?.phone ?? '', role: (person?.role ?? 'sales') as Role, team_id: (person?.team_id ?? null) as number | null, active: person ? Boolean(person.active) : true, password: '' });

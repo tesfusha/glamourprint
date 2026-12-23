@@ -1,7 +1,9 @@
-import { addDays, can, ROLES, todayInAddis, type Role, type Settings } from '../../shared/domain.ts';
+import { addDays, can, formatDate, ROLES, todayInAddis, type Role, type Settings } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, now, one, run, saveSettings, update, type Db, type Row } from '../db.ts';
 import { hashPassword, newPassword } from '../auth.ts';
 import { bad, choice, found, like, num, rowId, text, type Route } from '../http.ts';
+import { unclosedDay } from './closing.ts';
+import { countDue } from './counts.ts';
 import { hideMoney, JOB_LIST } from './jobs.ts';
 
 const ROLE_KEYS = Object.keys(ROLES) as Role[];
@@ -32,7 +34,15 @@ export function adminRoutes(route: Route) {
       todo.push(...all(db, `SELECT 'approve_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, c.name || ' · ' || p.number AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id WHERE p.approval = 'waiting' AND p.status IN ('draft', 'sent') ORDER BY p.id LIMIT 20`));
       todo.push(...all(db, `SELECT 'approve_job' AS kind, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.approval = 'waiting' AND j.cancelled_at IS NULL ORDER BY j.due_date, j.id LIMIT 20`));
     }
-    if (can(user.role, 'purchases.approve')) todo.push(...all(db, `SELECT 'approve_purchase' AS kind, '/purchases/' || p.id AS link, s.name AS title, p.number AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'waiting' AND p.cancelled_at IS NULL ORDER BY p.id LIMIT 20`));
+    if (can(user.role, 'purchases.approve')) todo.push(...all(db, `SELECT 'approve_purchase' AS kind, '/purchases/' || p.id AS link, s.name AS title, p.number AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'waiting' AND p.cancelled_at IS NULL AND (? = 'owner' OR p.created_by <> ?) ORDER BY p.id LIMIT 20`, user.role, user.id));
+    if (can(user.role, 'extra.approve')) todo.push(...all(db, `SELECT 'approve_extra' AS kind, '/jobs/' || j.id AS link, j.title, r.qty || ' ' || m.unit || ' ' || m.name || ': ' || r.reason AS detail FROM material_requests r JOIN jobs j ON j.id = r.job_id JOIN materials m ON m.id = r.material_id WHERE r.status = 'waiting' AND j.cancelled_at IS NULL ORDER BY r.id LIMIT 20`));
+    if (can(user.role, 'payments.confirm')) todo.push(...all(db, `SELECT 'confirm_payment' AS kind, '/payments/' || p.id AS link, j.title, c.name || ' · ' || p.method || ' · ' || p.number AS detail FROM payments p JOIN jobs j ON j.id = p.job_id JOIN customers c ON c.id = j.customer_id WHERE p.confirmed_at IS NULL AND p.voided_at IS NULL ORDER BY p.id LIMIT 20`));
+    if (can(user.role, 'closing')) {
+      const day = unclosedDay(db, today);
+      if (day) todo.push({ kind: 'close_day', link: `/closing?day=${day}`, title: formatDate(day), detail: '', day });
+    }
+    if (can(user.role, 'stock.manage')) todo.push(...all(db, "SELECT 'check_count' AS kind, '/counts/' || id AS link, number AS title, category AS detail FROM stock_counts WHERE status = 'submitted' AND (? = 'owner' OR submitted_by <> ?) ORDER BY id", user.role, user.id));
+    if (countDue(db, user, today)) todo.push({ kind: 'count_stock', link: '/counts', title: 'Stock count', detail: '' });
     if (can(user.role, 'opportunities.edit')) {
       todo.push(...all(db, `SELECT 'quote' AS kind, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'priced' AND o.created_by = ? ORDER BY o.priced_at LIMIT 20`, user.id));
       todo.push(...all(db, `SELECT 'fix_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, p.approval_note AS detail FROM proformas p WHERE p.approval = 'returned' AND p.status IN ('draft', 'sent') AND p.created_by = ? ORDER BY p.id LIMIT 20`, user.id));
@@ -111,6 +121,8 @@ export function adminRoutes(route: Route) {
       phone: text(body, 'phone', 'Phone', { max: 80 }), email: text(body, 'email', 'Email'), address: text(body, 'address', 'Address', { max: 300 }), website: text(body, 'website', 'Website'),
       logo, vat_rate: num(body, 'vat_rate', 'VAT rate', 0, 100), valid_days: Math.round(num(body, 'valid_days', 'Days valid', 1, 365)), deposit_percent: num(body, 'deposit_percent', 'Advance payment', 0, 100),
       deposit_for: body.deposit_for === 'gp' ? 'gp' : 'all',
+      extra_material: body.extra_material === 'take' ? 'take' : 'ask', count_every: body.count_every === 'week' || body.count_every === 'off' ? body.count_every : 'month',
+      count_by: body.count_by == null ? null : (found(one(db, 'SELECT id, role FROM users WHERE id = ? AND active = 1', rowId(body, 'count_by', 'staff member')), 'This staff member').id as number),
       design_fee: body.design_fee == null ? 0 : Math.max(0, Math.round(Number(body.design_fee) || 0)),
       pickup_hours: text(body, 'pickup_hours', 'Pickup hours', { max: 160 }),
       terms: text(body, 'terms', 'Terms', { max: 2000 }),

@@ -2,7 +2,7 @@ import { addDays, billedQuantity, calcRecipeQty, can, DESIGN_BY, lineTotal, list
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
-import { customerFor } from './customers.ts';
+import { contactAnswered, customerFor, recordContact } from './customers.ts';
 
 // ---------------------------------------------------------------- shared with jobs
 export function cleanSpecs(value: unknown): Record<string, string> {
@@ -267,6 +267,14 @@ export function proformaRoutes(route: Route) {
       decline_reason: status === 'declined' ? text(body, 'reason', 'Reason', { max: 300 }) : '',
     });
     log(db, user.id, `Marked proforma ${row.number} as ${status}`, `/proformas/${id}`);
+    const page = `/proformas/${id}`;
+    if (status !== row.status) {
+      contactAnswered(db, page);
+      // Two days is enough time to read an offer, and an offer that ends sooner is asked about on its last day.
+      const ask = [addDays(todayInAddis(), 2), row.valid_until as string].sort()[0];
+      if (status === 'sent') recordContact(db, user, row.customer_id, `Sent proforma ${row.number}, ${money(row.total)} birr`, page, { kind: 'Message', follow_up_on: ask });
+      if (status === 'declined') recordContact(db, user, row.customer_id, `Declined proforma ${row.number}${body.reason ? `: ${text(body, 'reason', 'Reason', { max: 300 })}` : ''}`, page);
+    }
     if (status !== 'draft') notify(db, user, status === 'sent' ? 'proforma_sent' : 'proforma_declined', { title: row.subject, link: `/proformas/${id}`, detail: status === 'declined' ? text(body, 'reason', 'Reason', { max: 300 }) : row.number, to: [row.created_by] });
     return { id };
   });
@@ -336,6 +344,8 @@ export function proformaRoutes(route: Route) {
     insert(db, 'job_events', { job_id: jobId, to_stage: 'design', note: `From proforma ${row.number}`, user_id: user.id, created_at: at });
     update(db, 'proformas', id, { status: 'accepted', decided_at: at, updated_at: at });
     log(db, user.id, `Accepted proforma ${row.number} and opened job ${number}`, `/jobs/${jobId}`);
+    contactAnswered(db, `/proformas/${id}`);
+    recordContact(db, user, row.customer_id, `Accepted proforma ${row.number}`, `/proformas/${id}`);
     notify(db, user, 'proforma_accepted', { title: row.subject, link: `/proformas/${id}`, detail: row.number, to: [row.created_by] });
     notify(db, user, 'job_new', { title: row.subject, link: `/jobs/${jobId}`, detail: number, skip: [assigned_to ?? 0] });
     if (assigned_to) notify(db, user, 'job_assigned', { title: row.subject, link: `/jobs/${jobId}`, detail: number, to: [assigned_to], only: true });

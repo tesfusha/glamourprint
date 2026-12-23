@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, Bookmark, BookmarkFill, Check, Columns3, List, Package, Palette, Pencil, Plus, Printer, Save } from '../icons.ts';
-import { addDays, billedQuantity, daysBetween, DESIGN_BY_LABEL, ethiopianDate, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, STAGE_LABEL, STAGES, todayInAddis, type DesignBy, type ExpectedMaterial, type LineItem, type Stage } from '../../shared/domain.ts';
+import { addDays, billedQuantity, daysBetween, DESIGN_BY_LABEL, ethiopianDate, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, REQUEST_LABEL, STAGE_LABEL, STAGES, todayInAddis, type DesignBy, type ExpectedMaterial, type LineItem, type Stage } from '../../shared/domain.ts';
 import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, get, Link, may, navigate, params, send, session, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Empty, Field, FormDialog, Loading, MessageButtons, Page, Panel, ReasonDialog, remember, remembered, SearchBox, Select, ShareLinkButton, StageFill, Tabs, Person, Urgent } from '../ui.tsx';
+import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Empty, Field, FormDialog, Loading, MessageButtons, NumberInput, Page, Panel, Picked, Picker, ReasonDialog, remember, remembered, SearchBox, Select, ShareLinkButton, StageFill, Tabs, Tag, Person, Urgent } from '../ui.tsx';
 import { useCustomer, usePresetCustomer } from './Customers.tsx';
 import { DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
@@ -25,6 +25,7 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
   const [deposit, setDeposit] = useState<{ job: Row; to: Stage; message: string } | null>(null);
   const [client, setClient] = useState<{ job: Row; to: Stage } | null>(null);
   const [how, setHow] = useState('');
+  const [printer, setPrinter] = useState<number | null>(null);
   const [reason, setReason] = useState('');
   async function move(job: Row, to: Stage) {
     if (job.stage === to) return;
@@ -34,7 +35,7 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
     } catch (error) {
       if (error instanceof ApiError && error.data.code === 'unpaid') return setUnpaid({ job, message: error.message });
       if (error instanceof ApiError && error.data.code === 'deposit') { setReason(''); return setDeposit({ job, to, message: error.message }); }
-      if (error instanceof ApiError && error.data.code === 'client_approval') { setHow(''); return setClient({ job, to }); }
+      if (error instanceof ApiError && error.data.code === 'client_approval') { setHow(''); setPrinter(job.assigned_to ?? null); return setClient({ job, to }); }
       window.dispatchEvent(new Event('data-changed'));
       throw error;
     }
@@ -51,11 +52,12 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
       {client && (
         <FormDialog title={t('Has the customer approved it?')} submit={t('Yes, the customer approved')} onClose={() => setClient(null)}
           onSubmit={async () => {
-            await send('POST', `/jobs/${client.job.id}/stage`, { stage: client.to, from: client.job.stage, client_approved: true, client_note: how });
+            await send('POST', `/jobs/${client.job.id}/stage`, { stage: client.to, from: client.job.stage, client_approved: true, client_note: how, assigned_to: printer });
             toast(t('{number} moved to {stage}', { number: client.job.number, stage: t(STAGE_LABEL[client.to]) }));
           }}>
           <p>{t('Printing starts only after the customer has checked the names, numbers and design of {title}. Your name is saved with this answer.', { title: client.job.title })}</p>
           <Field label={t('How the customer approved')}><input placeholder={t('For example: WhatsApp, today at 10:30')} value={how} onChange={(event) => setHow(event.target.value)} /></Field>
+          <Field label={t('Who does the printing')}><StaffSelect value={printer} onChange={setPrinter} /></Field>
         </FormDialog>
       )}
       {deposit && (
@@ -246,19 +248,50 @@ function SendDesignDialog({ job, onClose }: { job: Row; onClose: () => void }) {
   );
 }
 
+/** More paper than planned, because of a mistake or because the plan was short. The reason protects whoever keeps the stock. */
+function ExtraDialog({ job, planned, onClose }: { job: Row; planned: ExpectedMaterial[]; onClose: () => void }) {
+  const known = planned.filter((row) => row.material_id);
+  const [form, setForm] = useState({ kind: 'reprint', qty: null as number | null, reason: '' });
+  const [chosen, setChosen] = useState<Row | undefined>(known.length === 1 ? { id: known[0].material_id, name: known[0].name, unit: known[0].unit } : undefined);
+  const free = may('extra.approve') || settings().extra_material === 'take';
+  return (
+    <FormDialog title={t('Reprint or extra')} submit={free ? t('Take from stock') : t('Ask for approval')} onClose={onClose} onSubmit={async () => {
+      const saved = await send('POST', `/jobs/${job.id}/extra`, { ...form, material_id: chosen!.id });
+      toast(saved.status === 'approved' ? t('Stock updated') : t('Asked. You get a notification with the answer.'));
+    }}>
+      <p>{free ? t('It leaves the stock now, and your reason is kept with it.') : t('The manager or finance answers, and the material leaves the stock when they approve.')}</p>
+      <Choice label={t('Why')} value={form.kind} options={[['reprint', t('Reprint after a mistake')], ['extra', t('The planned amount is not enough')]]} onChange={(kind) => setForm({ ...form, kind })} />
+      <Field label={t('Material')}>{chosen ? <Picked name={chosen.name} onChange={() => setChosen(undefined)} /> : <Picker path="/materials" required problem={t('Choose a material from the list')} placeholder={t('Material')} sub={(row) => t('{n} in stock', { n: `${quantity(row.quantity)} ${t(row.unit)}` })} onPick={setChosen} />}</Field>
+      <Field label={`${t('Quantity')}${chosen ? ` (${t(chosen.unit)})` : ''}`}><NumberInput required positive value={form.qty} onChange={(qty) => setForm({ ...form, qty })} /></Field>
+      <Field label={t('What happened')}><textarea required rows={2} placeholder={t('For example: The colour was wrong on two sheets')} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></Field>
+    </FormDialog>
+  );
+}
+function ExtraRow({ row }: { row: Row }) {
+  const [refusing, setRefusing] = useState(false);
+  const decide = row.status === 'waiting' && may('extra.approve');
+  return (
+    <li><div><strong>{quantity(row.qty)} {t(row.unit)} {row.name}</strong><span className="sub">{row.kind === 'reprint' ? t('Reprint') : t('Extra material')} · {row.reason} · {row.user_name}</span>{row.decision_note && <span className="sub bad-text">{row.decision_note}</span>}</div>
+      <div className="side">{decide ? <span className="actions"><Button onClick={() => setRefusing(true)}>{t('Do not approve')}</Button><ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/material-requests/${row.id}/decide`, { approved: true }); toast(t('Approved. The stock is updated.')); }}>{t('Approve')}</ActionButton></span>
+        : <Tag color={row.status === 'approved' ? 'lime' : row.status === 'refused' ? 'rose' : 'yellow'}>{t(REQUEST_LABEL[row.status as keyof typeof REQUEST_LABEL])}</Tag>}</div>
+      {refusing && <ReasonDialog title={t('Do not approve this?')} submit={t('Do not approve')} note={t('Say what to change. {name} is told right away.', { name: row.user_name })} onClose={() => setRefusing(false)} onSubmit={(reason) => send('POST', `/material-requests/${row.id}/decide`, { approved: false, reason })} />}</li>
+  );
+}
+
 export function JobPage({ id }: { id: number }) {
   const { query } = useLocation();
   const { data, error } = useApi(`/jobs/${id}`);
-  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | null>(null);
+  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | 'extra' | null>(null);
   const [move, unpaid] = useMoveJob();
   const pay = query.get('pay');
   useEffect(() => { if (pay) setDialog('pay'); }, [pay]);
   const back = <Link to="/jobs">{t('Jobs')}</Link>;
   if (!data) return <Page title={t('Job')} back={back}><Loading error={error} /></Page>;
-  const { job, items, events, payments, materials, expected_materials = [], changes = [], watching, watchers = [] } = data;
+  const { job, items, events, payments, materials, expected_materials = [], changes = [], watching, watchers = [], requests = [] } = data;
   const reached = STAGES.indexOf(job.stage);
   const next = nextStage(job.stage);
   const open = !job.cancelled_at;
+  const waiting = job.paid - job.confirmed;
   const waits = open && job.approval !== 'ok';
   const cost = materials.reduce((sum: number, row: Row) => sum + (row.cost ?? 0), 0);
   const company = settings();
@@ -307,12 +340,12 @@ export function JobPage({ id }: { id: number }) {
       {open && !waits && job.deposit_applies && (job.stage === 'design' || job.design_by === 'gp') && (
         <div className={`deposit-bar ${job.deposit_met ? 'ok' : needsDeposit ? 'blocked' : ''}`}>
           <span>
-            <strong>{job.deposit_met ? t('Advance paid / cleared') : t('Needs the advance before work starts')}</strong>
-            {may('money.view') && <> · {money(job.paid)} / {money(job.deposit_needed)} ETB</>}
+            <strong>{job.deposit_met ? t('Advance paid / cleared') : waiting > 0 && job.paid >= job.deposit_needed ? t('Finance has not confirmed the advance yet') : t('Needs the advance before work starts')}</strong>
+            {may('money.view') && <> · {money(job.confirmed)} / {money(job.deposit_needed)} ETB</>}
             {job.deposit_override_name && <> · {t('Cleared by {name}', { name: job.deposit_override_name })}</>}
           </span>
           <div className="actions">
-            {needsDeposit && may('payments.record') && <Button kind="primary" onClick={() => setDialog('pay')}>{t('Record payment')}</Button>}
+            {needsDeposit && job.paid < job.deposit_needed && may('payments.record') && <Button kind="primary" onClick={() => setDialog('pay')}>{t('Record payment')}</Button>}
             {open && may('jobs.move') && <Button icon={Palette} onClick={() => setDialog('design')}>{t('Send to designers')}</Button>}
           </div>
         </div>
@@ -349,7 +382,8 @@ export function JobPage({ id }: { id: number }) {
               </div>
             </Panel>
           )}
-          <Panel title={t('Material used')} side={open && may('stock.use') && <Button kind="quiet" icon={Package} onClick={() => setDialog('use')}>{t('Use material')}</Button>}>{materials.length ? <table className="table"><tbody>{materials.map((row: Row) => <tr key={row.material_id}><td><Link to={`/stock/${row.material_id}`}>{row.name}</Link>{row.wasted > 0 && <span className="sub">{t('{n} wasted', { n: `${quantity(row.wasted)} ${t(row.unit)}` })}</span>}</td><td className="num">{quantity(row.used)} {t(row.unit)}</td>{row.cost !== undefined && <td className="num">{money(row.cost)}</td>}</tr>)}</tbody></table> : <Empty>{t('Record paper, flex and ink here, and stock goes down by the same amount')}</Empty>}</Panel>
+          {requests.length > 0 && <Panel title={t('Reprints and extra material')}><ul className="rows">{requests.map((row: Row) => <ExtraRow key={row.id} row={row} />)}</ul></Panel>}
+          <Panel title={t('Material used')} side={open && may('stock.use') && <span className="actions"><Button kind="quiet" onClick={() => setDialog('extra')}>{t('Reprint or extra')}</Button><Button kind="quiet" icon={Package} onClick={() => setDialog('use')}>{t('Use material')}</Button></span>}>{materials.length ? <table className="table"><tbody>{materials.map((row: Row) => <tr key={row.material_id}><td><Link to={`/stock/${row.material_id}`}>{row.name}</Link>{row.wasted > 0 && <span className="sub">{t('{n} wasted', { n: `${quantity(row.wasted)} ${t(row.unit)}` })}</span>}</td><td className="num">{quantity(row.used)} {t(row.unit)}</td>{row.cost !== undefined && <td className="num">{money(row.cost)}</td>}</tr>)}</tbody></table> : <Empty>{t('Record paper, flex and ink here, and stock goes down by the same amount')}</Empty>}</Panel>
           <Panel title={t('History')} side={watchers.length > 0 && <span className="small muted">{watchers.map((w: Row) => w.name).join(', ')}</span>}>
             <NoteForm topic="job" id={id} />
             <ul className="timeline">{events.map((event: Row) => <li key={event.id}>{event.to_stage && <strong className="moved" style={patch({ stage: event.to_stage })}>{event.from_stage ? t('Moved to {stage}', { stage: t(STAGE_LABEL[event.to_stage as Stage]) }) : t('Job opened')}</strong>}{event.note && <NoteText>{event.note}</NoteText>}<p className="small muted">{formatTime(event.created_at, lang())} · {event.user_name}</p></li>)}</ul></Panel>
@@ -358,7 +392,7 @@ export function JobPage({ id }: { id: number }) {
           {may('money.view') && <Panel title={t('Payment')}><div className="panel-body stack"><Sum sum={job}><div><span className="muted">{t('Paid')}</span><span className="num">{money(job.paid)}</span></div><div style={{ fontWeight: 600 }}><span>{t('Balance due')}</span><span className={`num ${job.balance > 0 ? 'bad-text' : ''}`}>{money(job.balance)}</span></div></Sum>
             {open && !waits && job.balance > 0 && may('payments.record') && <Button kind={next ? 'plain' : 'primary'} onClick={() => setDialog('pay')}>{t('Record payment')}</Button>}
             {!open && job.paid > 0 && may('payments.void') && <Button onClick={() => setDialog('refund')}>{t('Record refund')}</Button>}</div>
-            {payments.length > 0 && <ul className="rows">{payments.map((row: Row) => <li key={row.id}><div><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{formatDate(row.paid_on, lang())} · {t(row.method)}</span></div><div className="side num" style={row.voided_at ? { textDecoration: 'line-through' } : undefined}>{money(row.amount)}</div></li>)}</ul>}</Panel>}
+            {payments.length > 0 && <ul className="rows">{payments.map((row: Row) => <li key={row.id}><div><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{formatDate(row.paid_on, lang())} · {t(row.method)}{!row.confirmed_at && !row.voided_at && ` · ${t('Not confirmed yet')}`}</span></div><div className="side num" style={row.voided_at ? { textDecoration: 'line-through' } : undefined}>{money(row.amount)}</div></li>)}</ul>}</Panel>}
           <Panel title={t('Details')}><dl className="facts panel-body">
             <dt>{t('Customer')}</dt><dd>{may('customers.view') ? <Link to={`/customers/${job.customer_id}`}>{job.customer_name}</Link> : job.customer_name}</dd>
             {job.customer_phone && <><dt>{t('Phone')}</dt><dd><a href={`tel:${job.customer_phone}`}>{job.customer_phone}</a></dd></>}
@@ -374,6 +408,7 @@ export function JobPage({ id }: { id: number }) {
       {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: job.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/jobs/${id}/approve`, { approved: false, reason, updated_at: job.updated_at })} />}
       {dialog === 'design' && <SendDesignDialog job={job} onClose={() => setDialog(null)} />}
       {(dialog === 'pay' || dialog === 'refund') && <PaymentDialog job={job} refund={dialog === 'refund'} onClose={() => { setDialog(null); if (pay) navigate(`/jobs/${id}`, true); }} />}
+      {dialog === 'extra' && <ExtraDialog job={job} planned={expected_materials} onClose={() => setDialog(null)} />}
       {dialog === 'use' && <UseMaterialDialog job={job} onClose={() => setDialog(null)} />}
       {dialog === 'cancel' && <ReasonDialog title={t('Cancel this job?')} submit={t('Cancel the job')} note={job.paid > 0 ? t('The customer has paid {amount} birr. It will show under refunds until you return it.', { amount: money(job.paid) }) : undefined} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/jobs/${id}/cancel`, { reason })} />}
     </Page>
