@@ -1002,4 +1002,12 @@ export const am: Record<string, string> = {
   '{n} is needed': '{n} ያስፈልጋል',
   '{n} is in stock': '{n} ስቶክ ውስጥ አለ',
   '{n} is for other jobs': '{n} ለሌሎች ሥራዎች የተያዘ ነው',
+  'What it was for': 'ለምን እንደዋለ',
+  'For example: The cover, two sides': 'ለምሳሌ፦ ለሽፋኑ፣ ሁለት ገጽ',
+  'As planned': 'በታቀደው መሠረት',
+  'For {name}': 'ለ{name}',
+  'What really left the stock for this job. The stock goes down by it, and the cost of the job comes from it.': 'ለዚህ ሥራ በእውነት ከስቶክ የወጣ። ስቶኩ በዚሁ ይቀንሳል፤ የሥራው ወጪም ከዚሁ ይሰላል።',
+  'Nothing is written down yet. Tick the list above, or press “Use material” when something is given for this job.': 'ገና ምንም አልተመዘገበም። ከላይ ያለው ዝርዝር ላይ ምልክት ያድርጉ፣ ወይም ለዚህ ሥራ ዕቃ ሲሰጥ “ዕቃ ተጠቀም” የሚለውን ይጫኑ።',
+  'Write how much when it is given': 'ሲሰጥ ብዛቱን ይጻፉ',
+  'Write how much was really given, so the stock goes down.': 'ስቶኩ እንዲቀንስ በእውነት የተሰጠውን ብዛት ይጻፉ።',
 };

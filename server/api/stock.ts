@@ -146,14 +146,26 @@ export function stockRoutes(route: Route) {
       const used = -(one(db, "SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND job_id = ? AND type IN ('use', 'return')", id, job_id)!.n);
       if (qty > round(used)) bad('This job only used {used} {unit}', { used: quantity(used), unit: material.unit });
     }
-    const note = text(body, 'note', type === 'waste' ? 'What happened' : 'Note', { max: 300, required: type === 'waste' });
+    // Material outside the plan says what it was for, so the job explains itself later.
+    const unplanned = type === 'use' && job && !parseExpected(job.expected_materials).some((row) => row.material_id === id);
+    const note = text(body, 'note', type === 'waste' ? 'What happened' : unplanned ? 'What it was for' : 'Note', { max: 300, required: type === 'waste' || Boolean(unplanned) });
     if (job && type !== 'return' && !can(user.role, 'extra.approve')) {
       const planned = parseExpected(job.expected_materials).filter((row) => row.material_id === id).reduce((sum, row) => sum + row.qty, 0);
       const used = -(one(db, 'SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND job_id = ?', id, job_id)!.n);
       // A job without a plan takes what it needs. Wasted paper on a job is always a reprint.
       if (type === 'waste' || (planned && round(used + qty) > planned)) throw new HttpError(409, ASK_EXTRA, { code: 'extra' });
     }
-    move(db, user, material, type, type === 'return' ? qty : -qty, { job_id, note });
+    const moved = move(db, user, material, type, type === 'return' ? qty : -qty, { job_id, note });
+    // Written down here instead of ticked: the planned line is done once all of it was taken.
+    if (job && type === 'use') {
+      const plan = parseExpected(job.expected_materials);
+      const line = plan.find((row) => row.material_id === id && !row.done);
+      const used = -(one(db, "SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND job_id = ? AND type IN ('use', 'return')", id, job_id)!.n);
+      if (line && round(used) >= line.qty) {
+        Object.assign(line, { done: true, move_id: moved, qty: line.qty || qty });
+        update(db, 'jobs', job.id, { expected_materials: JSON.stringify(plan) });
+      }
+    }
     if (type === 'waste') notify(db, user, 'stock_damaged', { title: material.name, link: `/stock/${id}`, detail: `${quantity(qty)} ${material.unit}: ${note}`, ask: 'stock.manage' });
     const verb = { use: 'Used', waste: 'Wasted', return: 'Returned' }[type];
     log(db, user.id, `${verb} ${quantity(qty)} ${material.unit} of ${material.name}${job ? ` on job ${job.number}` : ''}${type === 'waste' ? `: ${note}` : ''}`, job ? `/jobs/${job.id}` : `/stock/${id}`);

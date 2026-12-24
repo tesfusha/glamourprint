@@ -69,7 +69,7 @@ export function adminRoutes(route: Route) {
       for (const job of all(db, "SELECT id, title, urgent, due_date, expected_materials FROM jobs WHERE (stage IN ('printing', 'finishing', 'ready') OR (stage = 'delivered' AND delivered_at >= ?)) AND cancelled_at IS NULL AND approval = 'ok' ORDER BY urgent DESC, due_date, id LIMIT 200", addDays(today, -7))) {
         // Also what is not in the stock list, and work that moved on before it was written down.
         const left = parseExpected(job.expected_materials).filter((row) => !row.done);
-        if (left.length) todo.push({ kind: 'give_material', urgent: job.urgent, link: `/jobs/${job.id}`, title: job.title, detail: left.map((row) => `${quantity(row.qty)} ${row.unit} ${row.name}`).join(', '), day: job.due_date });
+        if (left.length) todo.push({ kind: 'give_material', urgent: job.urgent, link: `/jobs/${job.id}`, title: job.title, detail: left.map((row) => (row.qty ? `${quantity(row.qty)} ${row.unit} ${row.name}` : row.name)).join(', '), day: job.due_date });
       }
     }
     if (can(user.role, 'jobs.move')) todo.push(...all(db, `SELECT 'fix_design' AS kind, urgent AS urgent, '/jobs/' || id AS link, title, design_feedback AS detail, due_date AS day FROM jobs WHERE design_feedback <> '' AND stage = 'design' AND cancelled_at IS NULL AND assigned_to = ? ORDER BY urgent DESC, due_date, id LIMIT 60`, user.id));

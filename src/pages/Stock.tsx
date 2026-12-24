@@ -37,19 +37,19 @@ function ReceiveDialog({ material, onClose }: { material: Row; onClose: () => vo
 }
 const TYPES: [string, string][] = [['use', 'Used on a job'], ['waste', 'Wasted or damaged'], ['return', 'Returned from a job']];
 /** Opened from a job (choose the material) or from a material (choose the job). */
-export function UseMaterialDialog({ job, material, planned, onClose }: { job?: Row; material?: Row; planned?: { index: number; name: string; qty: number; unit: string }; onClose: () => void }) {
+export function UseMaterialDialog({ job, material, planned, onClose }: { job?: Row; material?: Row; planned?: { index: number; name: string; qty: number; unit: string; material_id: number | null }; onClose: () => void }) {
   const [form, setForm] = useState({ type: 'use', qty: null as number | null, note: '' });
-  const [chosen, setChosen] = useState<Row | undefined>(material);
+  const [chosen, setChosen] = useState<Row | undefined>(material ?? (planned?.material_id ? { id: planned.material_id, name: planned.name, unit: planned.unit } : undefined));
   const [forJob, setForJob] = useState<Row | undefined>(job);
   return (
-    <FormDialog title={t('Use material')} submit={t('Save')} onClose={onClose} onSubmit={async () => { await (planned ? send('POST', `/jobs/${job!.id}/materials/check`, { index: planned.index, done: true, material_id: chosen!.id, taken: form.qty }) : send('POST', `/materials/${chosen!.id}/use`, { type: form.type, qty: form.qty, note: form.note, job_id: forJob?.id ?? null })); toast(t('Stock updated')); }}>
-      {planned ? <p>{t('“{name}” is not in the stock list. Choose what was really given, so the stock goes down.', { name: planned.name })} {t('Planned: {n}', { n: `${quantity(planned.qty)} ${t(planned.unit)}` })}</p> : <Choice label={t('What happened')} value={form.type} options={TYPES.filter(([key]) => key !== 'waste' || !forJob || may('extra.approve')).map(([key, label]) => [key, t(label)] as const)} onChange={(type) => setForm({ ...form, type })} />}
-      {!material && <Field label={t('Material')}>{chosen ? <Picked name={chosen.name} detail={inStock(chosen)} onChange={() => setChosen(undefined)} />
+    <FormDialog title={t('Use material')} submit={t('Save')} onClose={onClose} onSubmit={async () => { await (planned ? send('POST', `/jobs/${job!.id}/materials/check`, { index: planned.index, done: true, ...(planned.material_id ? {} : { material_id: chosen!.id }), taken: form.qty }) : send('POST', `/materials/${chosen!.id}/use`, { type: form.type, qty: form.qty, note: form.note, job_id: forJob?.id ?? null })); toast(t('Stock updated')); }}>
+      {planned?.material_id ? <p>{t('Write how much was really given, so the stock goes down.')}</p> : planned ? <p>{t('“{name}” is not in the stock list. Choose what was really given, so the stock goes down.', { name: planned.name })} {t('Planned: {n}', { n: `${quantity(planned.qty)} ${t(planned.unit)}` })}</p> : <Choice label={t('What happened')} value={form.type} options={TYPES.filter(([key]) => key !== 'waste' || !forJob || may('extra.approve')).map(([key, label]) => [key, t(label)] as const)} onChange={(type) => setForm({ ...form, type })} />}
+      {!material && <Field label={t('Material')}>{chosen ? <Picked name={chosen.name} detail={chosen.quantity === undefined ? undefined : inStock(chosen)} onChange={() => setChosen(undefined)} />
         : <Picker path="/materials" required problem={t('Choose a material from the list')} placeholder={t('Material')} sub={inStock} onPick={setChosen} />}</Field>}
       {!job && <Field label={t('Job')} hint={!forJob && form.type !== 'return' ? t('Leave empty if it was not for a job') : undefined}>{forJob ? <Picked name={forJob.title} detail={forJob.number} onChange={() => setForJob(undefined)} />
         : <Picker path="/jobs" required={form.type === 'return'} problem={form.type === 'return' ? t('Choose the job it came back from') : ''} placeholder={t('Job, number or customer')} title={(row) => row.title} sub={(row) => [row.number, row.customer_name].filter(Boolean).join(' · ')} onPick={setForJob} />}</Field>}
       <Field label={`${t('Quantity')}${chosen ? ` (${t(chosen.unit)})` : ''}`} hint={material && inStock(material)}><NumberInput required positive value={form.qty} onChange={(qty) => setForm({ ...form, qty })} /></Field>
-      {!planned && <Field label={form.type === 'waste' ? t('What happened') : t('Note')}><input required={form.type === 'waste'} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></Field>}
+      {!planned && <Field label={form.type === 'waste' ? t('What happened') : form.type === 'use' && forJob ? t('What it was for') : t('Note')}><input required={form.type === 'waste' || (form.type === 'use' && Boolean(forJob))} placeholder={form.type === 'use' && forJob ? t('For example: The cover, two sides') : undefined} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></Field>}
     </FormDialog>
   );
 }

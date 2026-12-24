@@ -65,3 +65,33 @@ export function seedQuestions(db: Db) {
   const catalog = loadCatalog();
   for (const product of catalog.products) run(db, "UPDATE services SET options = ? WHERE catalog_id = ? AND options IN ('', '[]')", JSON.stringify(optionsOf(product, catalog).options), product.id);
 }
+
+/** The material behind a choice such as “Thick card (art card), 300 gsm”. Other choices name no paper. */
+export function paperOf(choice: string): { name: string; unit: string } | null {
+  const found = /^(.+?)(?: \((.+?)\))?, (\d+) gsm$/.exec(choice);
+  if (!found) return null;
+  const [, plain, trade, gsm] = found;
+  const words = trade === 'bond' ? 'Bond paper' : trade ? trade[0].toUpperCase() + trade.slice(1) : plain;
+  return plain === 'Banner flex' ? { name: `${words} ${gsm} gsm`, unit: 'm²' } : { name: `${words} ${gsm} gsm, A4`, unit: 'sheet' };
+}
+/** The papers sales can choose were only names. Now each is in the stock list, at zero until some is received, and every choice points to its own paper. */
+export function seedPapers(db: Db) {
+  const stock = new Map(all(db, 'SELECT id, name FROM materials').map((row) => [String(row.name).toLowerCase(), row.id as number]));
+  const idOf = (name: string, unit: string) => {
+    const known = stock.get(name.toLowerCase());
+    if (known) return known;
+    const id = insert(db, 'materials', { name, category: unit === 'm²' ? 'Banner & vinyl' : 'Paper', unit, created_at: new Date().toISOString() });
+    stock.set(name.toLowerCase(), id);
+    return id;
+  };
+  for (const row of all(db, 'SELECT id, unit, options, recipe FROM services WHERE catalog_id IS NOT NULL AND active = 1')) {
+    const recipe = JSON.parse(row.recipe || '[]') as RecipeLine[];
+    for (const line of recipe) if (!line.material_id && line.material_name && /\d+ gsm/.test(line.material_name)) line.material_id = idOf(line.material_name, line.unit ?? 'sheet');
+    if (!recipe.length) for (const group of JSON.parse(row.options || '[]') as SpecGroup[]) for (const choice of group.choices) {
+      const paper = paperOf(choice);
+      // How many pieces fit on a sheet is not known for these, so the amount stays open until somebody fills it in.
+      if (paper) recipe.push({ material_id: idOf(paper.name, paper.unit), material_name: paper.name, unit: paper.unit, per_qty: 1, qty: paper.unit === 'm²' && row.unit === 'm²' ? 1 : 0, waste_percent: paper.unit === 'm²' ? WASTE : 0, when: { group: group.name, choice } });
+    }
+    if (recipe.length) update(db, 'services', row.id, { recipe: JSON.stringify(recipe) });
+  }
+}

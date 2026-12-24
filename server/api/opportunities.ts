@@ -36,7 +36,7 @@ function suggestMaterials(db: Db, item: Row) {
   const billed = billedQuantity(item as LineItem);
   return recipeFor(recipe, item.specs).flatMap((line) => {
     const mat = recipeMaterial(materials, line.material_id, line.material_name);
-    return mat ? [{ material_id: mat.id, name: mat.name, unit: mat.unit, qty: calcRecipeQty({ ...line, unit: mat.unit }, billed), price: mat.price }] : [];
+    return mat && line.qty > 0 ? [{ material_id: mat.id, name: mat.name, unit: mat.unit, qty: calcRecipeQty({ ...line, unit: mat.unit }, billed), price: mat.price }] : [];
   });
 }
 

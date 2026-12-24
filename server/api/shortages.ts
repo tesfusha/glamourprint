@@ -23,7 +23,7 @@ export function shortagesOf(db: Db, user: User, wanted: { material_id: number | 
     if (hidden.has(row.material_id)) return [];
     const other = round(promised.get(row.material_id) ?? 0);
     const left = stock.get(row.material_id) ?? 0;
-    return row.qty > round(left - other) ? [{ material_id: row.material_id, name: row.name, unit: row.unit, need: row.qty, left, promised: other }] : [];
+    return row.qty > round(left - other) || left <= 0 ? [{ material_id: row.material_id, name: row.name, unit: row.unit, need: row.qty, left, promised: other }] : [];
   });
 }
 export const itemShortages = (db: Db, user: User, items: Row[], opportunityId?: number) => shortagesOf(db, user, resolveExpectedMaterials(db, items as unknown as LineItem[], opportunityId));

@@ -78,6 +78,7 @@ function mergeExpected(current: ExpectedMaterial[], fresh: ExpectedMaterial[]): 
   const same = (a: ExpectedMaterial, b: ExpectedMaterial) => (a.material_id ? a.material_id === b.material_id : a.name === b.name);
   return [...used, ...fresh.flatMap((row) => {
     const left = Math.round((row.qty - used.filter((done) => same(done, row)).reduce((sum, done) => sum + done.qty, 0)) * 1000) / 1000;
+    if (!row.qty) return used.some((done) => same(done, row)) ? [] : [row];
     return left > 0 ? [{ ...row, qty: left }] : [];
   })];
 }
@@ -138,6 +139,7 @@ export function jobRoutes(route: Route) {
     const materials = all(db, `SELECT s.material_id, a.name, a.unit, -SUM(s.qty) AS used, -SUM(CASE WHEN s.type = 'waste' THEN s.qty ELSE 0 END) AS wasted, ROUND(-SUM(s.qty * s.unit_cost)) AS cost
       FROM stock_moves s JOIN materials a ON a.id = s.material_id WHERE s.job_id = ? GROUP BY s.material_id ORDER BY a.name`, id);
     if (!can(user.role, 'costs')) for (const row of materials) delete row.cost;
+    const taken = all(db, 'SELECT s.id, s.material_id, s.type, -s.qty AS qty, s.note, s.created_at, u.name AS user_name FROM stock_moves s LEFT JOIN users u ON u.id = s.user_id WHERE s.job_id = ? ORDER BY s.id', id);
     const watching = Boolean(one(db, 'SELECT 1 FROM job_watchers WHERE job_id = ? AND user_id = ?', id, user.id));
     const watchers = all(db, 'SELECT u.id, u.name FROM job_watchers w JOIN users u ON u.id = w.user_id WHERE w.job_id = ? ORDER BY u.name', id);
     return {
@@ -147,6 +149,7 @@ export function jobRoutes(route: Route) {
       events: all(db, 'SELECT e.*, u.name AS user_name FROM job_events e LEFT JOIN users u ON u.id = e.user_id WHERE e.job_id = ? ORDER BY e.id DESC', id),
       payments: can(user.role, 'money.view') ? all(db, 'SELECT p.*, u.name AS user_name FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.job_id = ? ORDER BY p.id DESC', id) : [],
       materials,
+      taken,
       designs: designsOf(db, id),
       expected_materials: parseExpected(job.expected_materials),
       shortages: jobShortages(db, user, job),
@@ -383,8 +386,8 @@ export function jobRoutes(route: Route) {
     const row = expected[index];
     const done = Boolean(body.done);
     if (done && !row.done) {
-      const qty = body.qty == null ? row.qty : num(body, 'qty', 'Quantity', 0.001, 1e9);
-      if (qty > row.qty && !can(user.role, 'extra.approve')) bad(ASK_EXTRA);
+      const qty = row.material_id && !row.qty ? num(body, 'taken', 'Quantity', 0.001, 1e9) : body.qty == null ? row.qty : num(body, 'qty', 'Quantity', 0.001, 1e9);
+      if (row.qty && qty > row.qty && !can(user.role, 'extra.approve')) bad(ASK_EXTRA);
       row.qty = qty;
       if (row.material_id && body.deduct !== false) {
         const material = loadMaterial(db, row.material_id);

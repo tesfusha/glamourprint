@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { seedCatalog, seedQuestions } from './catalog.ts';
+import { seedCatalog, seedPapers, seedQuestions } from './catalog.ts';
 import { DEFAULT_SETTINGS, todayInAddis, type Settings } from '../shared/domain.ts';
 
 export type Db = DatabaseSync;
@@ -350,7 +350,10 @@ export const MIGRATIONS = [
   ALTER TABLE jobs ADD COLUMN credit_due TEXT;
   ALTER TABLE jobs ADD COLUMN credit_follow_on TEXT;
   ALTER TABLE jobs ADD COLUMN credit_by INTEGER REFERENCES users(id);`,
+  // The papers in the price list become materials in the stock list: see seedPapers.
+  'SELECT 1;',
 ];
+const PAPERS_VERSION = 11;
 const TEMPLATES_VERSION = 3;
 const CATALOG_VERSION = 4;
 const QUESTIONS_VERSION = 7;
@@ -509,6 +512,7 @@ export function openDb(file: string): Db {
         seedCatalog(db);
       }
       if (v === QUESTIONS_VERSION) seedQuestions(db);
+      if (v === PAPERS_VERSION) seedPapers(db);
       if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error(`Database upgrade ${v + 1} would break links between records. Nothing was changed.`);
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });

@@ -40,7 +40,7 @@ export function parseRecipe(raw: unknown): RecipeLine[] {
       waste_percent: Math.max(0, Math.min(100, Number(line?.waste_percent) || 0)),
       ...(UNITS.includes(line?.unit) ? { unit: line.unit as string } : {}),
       ...(line?.when?.group && line.when.choice ? { when: { group: String(line.when.group).slice(0, 60), choice: String(line.when.choice).slice(0, 100) } } : {}),
-    })).filter((l) => (l.material_id || l.material_name) && l.qty > 0);
+    })).filter((l) => (l.material_id || l.material_name) && l.qty >= 0);
   } catch { return []; }
 }
 export function parseService(row: Row) {
@@ -75,7 +75,8 @@ export function resolveExpectedMaterials(db: Db, items: LineItem[], opportunityI
   const findMat = (id?: number | null, name?: string) => recipeMaterial(materials, id, name);
   const totalsMap = new Map<string, ExpectedMaterial>();
   const add = (mat: Row | undefined, name: string, unit: string, qty: number) => {
-    if (qty <= 0) return;
+    // Nought means that the amount is not known yet: the paper is still named, and the amount is written when it is given.
+    if (qty < 0) return;
     const key = mat ? `id:${mat.id}` : `name:${name.toLowerCase()}`;
     const prev = totalsMap.get(key);
     if (prev) prev.qty = Math.round((prev.qty + qty) * 1000) / 1000;

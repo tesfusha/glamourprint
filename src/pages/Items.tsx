@@ -201,7 +201,7 @@ export function ShortStock({ rows }: { rows?: Row[] }) {
   const amount = (value: number, row: Row) => `${quantity(value)} ${t(row.unit)}`;
   return (
     <div className="notice bad" role="status"><p><strong>{t('The stock does not have enough for this')}</strong></p>
-      <ul className="short-stock">{rows.map((row) => <li key={row.material_id ?? row.name}><strong>{row.name}</strong> · {[row.material_id === null ? t('Not in the stock list') : row.left <= 0 ? t('Out of stock') : t('Not enough'), t('{n} is needed', { n: amount(row.need, row) }), row.material_id !== null && row.left > 0 && t('{n} is in stock', { n: amount(row.left, row) }), row.promised > 0 && t('{n} is for other jobs', { n: amount(row.promised, row) })].filter(Boolean).join(' · ')}</li>)}</ul></div>
+      <ul className="short-stock">{rows.map((row) => <li key={row.material_id ?? row.name}><strong>{row.name}</strong> · {[row.material_id === null ? t('Not in the stock list') : row.left <= 0 ? t('Out of stock') : t('Not enough'), row.need > 0 && t('{n} is needed', { n: amount(row.need, row) }), row.material_id !== null && row.left > 0 && t('{n} is in stock', { n: amount(row.left, row) }), row.promised > 0 && t('{n} is for other jobs', { n: amount(row.promised, row) })].filter(Boolean).join(' · ')}</li>)}</ul></div>
   );
 }
 /** The same, asked while the order is typed. */

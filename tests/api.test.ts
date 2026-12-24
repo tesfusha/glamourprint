@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/app.ts';
-import { MIGRATIONS, openDb, type Row } from '../server/db.ts';
+import { MIGRATIONS, one, openDb, type Row } from '../server/db.ts';
 import { seedCatalog } from '../server/catalog.ts';
 import { seedDemo } from '../server/demo.ts';
 import { addDays, todayInAddis } from '../shared/domain.ts';
@@ -105,7 +105,7 @@ test('workshop staff never receive prices or customer phones', async () => {
   const id = await newJob();
   const material = (await ok('owner', 'POST', '/materials', { name: 'Card', category: 'Paper', unit: 'sheet', opening: 50, reorder_level: 5, unit_cost: 3200 })).id;
   printing(id);
-  await ok('production', 'POST', `/materials/${material}/use`, { type: 'use', qty: 5, job_id: id });
+  await ok('production', 'POST', `/materials/${material}/use`, { type: 'use', qty: 5, job_id: id, note: 'The cover' });
   const seen = JSON.stringify([await ok('production', 'GET', `/jobs/${id}`), await ok('production', 'GET', '/jobs'), await ok('production', 'GET', '/today'), await ok('production', 'GET', '/materials'), await ok('production', 'GET', `/materials/${material}`)]);
   for (const key of ['"total"', '"paid"', '"balance":6', '"unit_price"', '"line_total"', '"vat"', '"unit_cost"', '"cost"', '"customer_phone"', '"unpaid"']) assert.ok(!seen.includes(key), key);
   assert.ok((await ok('finance', 'GET', `/jobs/${id}`)).materials[0].cost === 16000);
@@ -204,6 +204,19 @@ test('planned material that is not in the stock list still leaves the stock', as
   await ok('stock', 'POST', `/jobs/${id}/materials/check`, { index: 0, done: true, material_id: given.id, taken: 5 });
   assert.equal((db.prepare('SELECT quantity FROM materials WHERE id = ?').get(given.id) as Row).quantity, given.quantity - 5);
   assert.equal(await reminded(), false);
+});
+
+test('a paper without a known amount is still named, and asks for the amount when it is given', async () => {
+  const service = one(db, "SELECT id FROM services WHERE name = 'Bookmark'")!.id;
+  const paper = one(db, "SELECT id FROM materials WHERE name = 'Art card 300 gsm, A4'")!.id as number;
+  await ok('owner', 'POST', `/materials/${paper}/count`, { counted: 90, note: 'Opening' });
+  const { id } = await ok('manager', 'POST', '/jobs', { customer_id: await newCustomer(), title: 'Bookmarks', due_date: today, discount: 0, vat_rate: 0, items: [{ service_id: service, description: 'Bookmark', qty: 100, unit: 'pcs', unit_price: 500, specs: { Paper: 'Thick card (art card), 300 gsm' } }] });
+  const plan = async () => (await ok('stock', 'GET', `/jobs/${id}`)).expected_materials.map((row: Row) => [row.material_id, row.qty, row.done]);
+  assert.deepEqual(await plan(), [[paper, 0, false]]);
+  printing(id);
+  assert.equal((await call('stock', 'POST', `/jobs/${id}/materials/check`, { index: 0, done: true })).status, 400, 'how much is asked');
+  await ok('stock', 'POST', `/jobs/${id}/materials/check`, { index: 0, done: true, taken: 12 });
+  assert.deepEqual([await plan(), one(db, 'SELECT quantity FROM materials WHERE id = ?', paper)!.quantity], [[[paper, 12, true]], 78]);
 });
 
 test('an order says when the stock is not enough', async () => {
@@ -387,7 +400,10 @@ test('stock never goes below zero and history explains every balance', async () 
   await ok('stock', 'POST', `/materials/${id}/receive`, { qty: 30, total_cost: 600000 });
   assert.equal((await ok('owner', 'GET', `/materials/${id}`)).material.unit_cost, 17500, 'average of 10 at 100 birr and 30 at 200 birr');
   assert.equal((await call('production', 'POST', `/materials/${id}/use`, { type: 'use', qty: 40.5, job_id })).status, 400);
-  await ok('production', 'POST', `/materials/${id}/use`, { type: 'use', qty: 12.5, job_id });
+  await ok('production', 'POST', `/materials/${id}/use`, { type: 'use', qty: 12.5, job_id, note: 'Main banner' });
+  assert.equal((await call('production', 'POST', `/materials/${id}/use`, { type: 'use', qty: 1, job_id })).status, 400, 'material outside the plan says what it was for');
+  const taken = (await ok('production', 'GET', `/jobs/${job_id}`)).taken;
+  assert.deepEqual([taken[0].qty, taken[0].note, taken[0].user_name], [12.5, 'Main banner', (await ok('production', 'GET', '/session')).user.name]);
   assert.equal((await call('production', 'POST', `/materials/${id}/use`, { type: 'waste', qty: 1.5, note: 'Torn', job_id })).data.code, 'extra', 'wasted paper on a job is a reprint');
   await ok('manager', 'POST', `/materials/${id}/use`, { type: 'waste', qty: 1.5, note: 'Torn', job_id });
   assert.equal((await call('production', 'POST', `/materials/${id}/use`, { type: 'return', qty: 13, job_id })).status, 400, 'cannot return more than was used');
@@ -772,8 +788,9 @@ test('the choices change the calculated price, and a missing one leaves it to th
 
 test('the material follows the paper that was chosen, and the quantity', async () => {
   const card = await pricedCard();
-  const thick = await newMaterial({ name: 'Art card 350 gsm, A4' });
-  await newMaterial({ name: 'Art card 300 gsm, A4' });
+  // Every paper that sales can choose is in the stock list from the start.
+  const thick = one(db, "SELECT id FROM materials WHERE name = 'Art card 350 gsm, A4'")!.id as number;
+  await ok('owner', 'POST', `/materials/${thick}/count`, { counted: 500, note: 'Opening' });
   const lines = (qty: number) => [{ service_id: card, description: 'Standard business card', qty, unit: 'pcs', unit_price: 910, specs: choices(350, { Lamination: 'No lamination' }) }];
   const body = (qty: number, extra: Row = {}) => ({ title: 'Cards', due_date: today, discount: 0, vat_rate: 15, items: lines(qty), ...extra });
   const { id } = await ok('manager', 'POST', '/jobs', { ...body(200), customer_id: await newCustomer() });

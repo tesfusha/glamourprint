@@ -99,6 +99,14 @@ export function seedDemo(db: Db) {
     const film = material('Lamination film, matte', 'Finishing', 'm', 260, 100, 38, 'Shelf C1');
     const stand = material('Roll-up stand 85×200 cm', 'Finishing', 'pcs', 14, 5, 1750, 'Store room');
     const mug = material('White sublimation mug', 'Blanks & gifts', 'pcs', 72, 48, 165, 'Store room');
+    // The papers of the price list, some full, some low and some empty, as in a real store.
+    for (const [name, opening, reorder, cost] of [['Art card 250 gsm, A4', 1200, 200, 7], ['Art card 300 gsm, A4', 2500, 400, 8.5], ['Art card 350 gsm, A4', 150, 200, 10], ['Art paper 130 gsm, A4', 4000, 800, 3.2], ['Art paper 150 gsm, A4', 3500, 800, 3.6],
+      ['Art paper 170 gsm, A4', 260, 500, 4.1], ['Bond paper 80 gsm, A4', 6000, 1000, 1.3], ['Bond paper 100 gsm, A4', 2000, 500, 1.7], ['Sticker paper 80 gsm, A4', 700, 200, 6]] as const) {
+      const paper = one(db, 'SELECT * FROM materials WHERE name = ?', name)!;
+      run(db, 'UPDATE materials SET reorder_level = ?, unit_cost = ?, price = ?, supplier_id = ? WHERE id = ?', reorder, birr(cost), birr(cost), paperHouse, paper.id);
+      const moved = insert(db, 'stock_moves', { material_id: paper.id, type: 'in', qty: opening, balance: opening, unit_cost: birr(cost), note: 'Opening stock', user_id: owner.id, created_at: at(addDays(today, -170)) });
+      if (moved) run(db, 'UPDATE materials SET quantity = ? WHERE id = ?', opening, paper.id);
+    }
     // So that an order for more mugs than the stock has shows the warning.
     run(db, "UPDATE services SET recipe = ? WHERE name = 'Ceramic mug'", JSON.stringify([{ material_id: mug, material_name: 'White sublimation mug', per_qty: 1, qty: 1 }]));
 
@@ -134,7 +142,7 @@ export function seedDemo(db: Db) {
       const steps = path.indexOf(sample.stage);
       const span = Math.max(sample.opened - (sample.done ?? 0), 0);
       for (let step = 1; step <= steps; step++) {
-        if (step === 3) for (const [materialId, qty] of sample.uses ?? []) post('/materials/:id/use', printer, { type: 'use', qty, job_id: id }, materialId);
+        if (step === 3) for (const [materialId, qty] of sample.uses ?? []) post('/materials/:id/use', printer, { type: 'use', qty, job_id: id, note: sample.title }, materialId);
         if (step === 5 && share === 1) pay(total - Math.round(total / 2), finish);
         if (step === 1 && sample.design) post('/jobs/:id/designs', designer, { url: 'https://drive.google.com/sample-design', note: 'Two colour options' }, id);
         // A regular customer may start with less than the advance, which only the sales manager allows.
@@ -304,6 +312,17 @@ export function seedDemo(db: Db) {
     const heard = all(db, 'SELECT id FROM notifications ORDER BY id DESC');
     heard.forEach((row, index) => run(db, 'UPDATE notifications SET created_at = ?, read_at = ? WHERE id = ?', new Date(Date.now() - (6 + index * 9) * 60_000).toISOString(), index > heard.length * 0.7 ? now() : null, row.id));
     for (const table of ['comments', 'job_events']) run(db, `UPDATE ${table} SET created_at = ? WHERE created_at > ?`, new Date(Date.now() - 50 * 60_000).toISOString(), new Date(Date.now() - 60_000).toISOString());
+
+    // The three older products name their papers differently, so new orders for them point to the same stock.
+    for (const [service, pieces] of [['Business cards', 10], ['Flyers', 0], ['Brochures', 1]] as const) {
+      const weights = (JSON.parse(one(db, 'SELECT options FROM services WHERE name = ?', service)!.options) as SpecGroup[]).find((group) => group.name === 'Paper weight')!;
+      const recipe = weights.choices.flatMap((choice) => {
+        const gsm = Number.parseInt(choice, 10);
+        const paper = gsm ? one(db, 'SELECT id, name FROM materials WHERE name = ?', `${gsm >= 250 ? 'Art card' : 'Art paper'} ${gsm} gsm, A4`) : undefined;
+        return paper ? [{ material_id: paper.id, material_name: paper.name, unit: 'sheet', per_qty: pieces || 1, qty: pieces ? 1 : 0, waste_percent: pieces ? 5 : 0, when: { group: weights.name, choice } }] : [];
+      });
+      run(db, 'UPDATE services SET recipe = ? WHERE name = ?', JSON.stringify(recipe), service);
+    }
 
     // Only the sample is trimmed; the lock goes straight back on.
     db.exec('DROP TRIGGER activity_no_change; DROP TRIGGER activity_no_delete');

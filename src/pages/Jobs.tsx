@@ -57,6 +57,23 @@ function DesignRow({ row }: { row: Row }) {
   );
 }
 
+const TAKEN: Record<string, string> = { use: 'Used', waste: 'Wasted', return: 'Returned' };
+/** What really left the stock for this job: what, how much, what for, who and when. */
+function UsedMaterial({ materials, taken, planned, side }: { materials: Row[]; taken: Row[]; planned: ExpectedMaterial[]; side: ReactNode }) {
+  // Notes that the system wrote itself say less than the plan does.
+  const why = (move: Row) => { const plan = planned.find((row) => row.move_id === move.id); return plan ? (plan.material_id ? t('As planned') : t('For {name}', { name: plan.name })) : move.note.replace(/^(Reprint|Extra material): /, ''); };
+  const kind = (move: Row) => (move.note.startsWith('Reprint: ') ? 'Reprint' : move.note.startsWith('Extra material: ') ? 'Extra material' : TAKEN[move.type] ?? 'Used');
+  return (
+    <Panel title={t('Material used')} side={side}>
+      <p className="panel-note">{t('What really left the stock for this job. The stock goes down by it, and the cost of the job comes from it.')}</p>
+      {materials.length ? <ul className="rows used">{materials.map((row) => <li key={row.material_id}><div><Link to={`/stock/${row.material_id}`}>{row.name}</Link>
+        {taken.filter((move) => move.material_id === row.material_id).map((move) => <span className="sub" key={move.id} style={{ display: 'block' }}>{t(kind(move))} {quantity(Math.abs(move.qty))} {t(row.unit)}{why(move) && <> · {why(move)}</>} · {move.user_name}, {formatTime(move.created_at, lang())}</span>)}</div>
+        <div className="side num"><strong>{quantity(row.used)} {t(row.unit)}</strong>{row.cost !== undefined && <span className="sub">{money(row.cost)}</span>}</div></li>)}</ul>
+        : <Empty>{t('Nothing is written down yet. Tick the list above, or press “Use material” when something is given for this job.')}</Empty>}
+    </Panel>
+  );
+}
+
 /** Asks again for what is owed on delivered work, and says when to ask next. The manager can also move the payment day. */
 export function CreditDialog({ job, onClose }: { job: Row; onClose: () => void }) {
   const today = todayInAddis();
@@ -354,7 +371,7 @@ function ExtraRow({ row }: { row: Row }) {
 export function JobPage({ id }: { id: number }) {
   const { query } = useLocation();
   const { data, error } = useApi(`/jobs/${id}`);
-  const [taking, setTaking] = useState<{ index: number; name: string; qty: number; unit: string } | null>(null);
+  const [taking, setTaking] = useState<{ index: number; name: string; qty: number; unit: string; material_id: number | null } | null>(null);
   const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | 'extra' | 'add' | 'refuse' | 'credit' | null>(null);
   const [move, unpaid] = useMoveJob();
   const pay = query.get('pay');
@@ -461,9 +478,9 @@ export function JobPage({ id }: { id: number }) {
                 {expected_materials.map((row: ExpectedMaterial, index: number) => (
                   <div key={index} className={`expected-row ${row.done ? 'done' : ''}`}>
                     <input type="checkbox" checked={row.done} disabled={!open || !working || !may('stock.use') || Boolean(row.move_id)} aria-label={row.name}
-                      onChange={() => !row.done && !row.material_id ? setTaking({ index, name: row.name, qty: row.qty, unit: row.unit }) : send('POST', `/jobs/${id}/materials/check`, { index, done: !row.done }).then(() => toast(row.done ? t('Updated') : t('Material checked off'))).catch((e) => toast(e.message))} />
+                      onChange={() => !row.done && (!row.material_id || !row.qty) ? setTaking({ index, name: row.name, qty: row.qty, unit: row.unit, material_id: row.material_id }) : send('POST', `/jobs/${id}/materials/check`, { index, done: !row.done }).then(() => toast(row.done ? t('Updated') : t('Material checked off'))).catch((e) => toast(e.message))} />
                     <div><strong>{row.name}</strong>{!row.material_id && <span className="sub" style={{ display: 'block' }}>{t('Not in the stock list')}</span>}</div>
-                    <span className="num">{quantity(row.qty)} {t(row.unit)}</span>
+                    <span className={row.qty ? 'num' : 'muted small'}>{row.qty ? `${quantity(row.qty)} ${t(row.unit)}` : t('Write how much when it is given')}</span>
                     {row.done && <span className="spec-chip gp"><Check size={12} aria-hidden /> {t('Used')}</span>}
                   </div>
                 ))}
@@ -471,7 +488,7 @@ export function JobPage({ id }: { id: number }) {
             </Panel>
           )}
           {requests.length > 0 && <Panel title={t('Reprints and extra material')}><ul className="rows">{requests.map((row: Row) => <ExtraRow key={row.id} row={row} />)}</ul></Panel>}
-          <Panel title={t('Material used')} side={open && working && may('stock.use') && <span className="actions"><Button kind="quiet" onClick={() => setDialog('extra')}>{t('Reprint or extra')}</Button><Button kind="quiet" icon={Package} onClick={() => setDialog('use')}>{t('Use material')}</Button></span>}>{materials.length ? <table className="table"><tbody>{materials.map((row: Row) => <tr key={row.material_id}><td><Link to={`/stock/${row.material_id}`}>{row.name}</Link>{row.wasted > 0 && <span className="sub">{t('{n} wasted', { n: `${quantity(row.wasted)} ${t(row.unit)}` })}</span>}</td><td className="num">{quantity(row.used)} {t(row.unit)}</td>{row.cost !== undefined && <td className="num">{money(row.cost)}</td>}</tr>)}</tbody></table> : <Empty>{t('Record paper, flex and ink here, and stock goes down by the same amount')}</Empty>}</Panel>
+          {(working || materials.length > 0) && <UsedMaterial materials={materials} taken={data.taken} planned={expected_materials} side={open && working && may('stock.use') && <span className="actions"><Button kind="quiet" onClick={() => setDialog('extra')}>{t('Reprint or extra')}</Button><Button kind="quiet" icon={Package} onClick={() => setDialog('use')}>{t('Use material')}</Button></span>} />}
           <Panel title={t('History')} side={watchers.length > 0 && <span className="small muted">{watchers.map((w: Row) => w.name).join(', ')}</span>}>
             <NoteForm topic="job" id={id} />
             <ul className="timeline">{events.map((event: Row) => <li key={event.id}>{event.to_stage && <strong className="moved" style={patch({ stage: event.to_stage })}>{event.from_stage ? t('Moved to {stage}', { stage: t(STAGE_LABEL[event.to_stage as Stage]) }) : t('Job opened')}</strong>}{event.urgent ? <Urgent /> : null}{event.note && <NoteText>{event.note}</NoteText>}<p className="small muted">{formatTime(event.created_at, lang())} · {event.user_name}</p></li>)}</ul></Panel>
@@ -522,7 +539,7 @@ export function JobTicket({ id }: { id: number }) {
           <div style={{ paddingTop: 16 }}>
             <h3><Two en="Materials checklist" am="የዕቃ ዝርዝር" /></h3>
             <table className="doc-table"><thead><tr><th>✓</th><th><Two en="Material" am="ዕቃ" /></th><th className="num"><Two en="Qty" am="ብዛት" /></th><th><Two en="Unit" am="መለኪያ" /></th></tr></thead>
-              <tbody>{expected_materials.map((row: ExpectedMaterial, idx: number) => <tr key={idx}><td>{row.done ? '☑' : '☐'}</td><td>{row.name}</td><td className="num">{quantity(row.qty)}</td><td>{row.unit}</td></tr>)}</tbody></table>
+              <tbody>{expected_materials.map((row: ExpectedMaterial, idx: number) => <tr key={idx}><td>{row.done ? '☑' : '☐'}</td><td>{row.name}</td><td className="num">{row.qty ? quantity(row.qty) : ''}</td><td>{row.unit}</td></tr>)}</tbody></table>
           </div>
         )}
         <div style={{ padding: '20px 0' }}><h3><Two en="Instructions" am="መመሪያ" /></h3><p className="prose">{job.instructions || '—'}</p>{job.artwork && <p className="prose" style={{ marginTop: 12 }}><strong><Two en="Artwork" am="ዲዛይን ፋይል" />:</strong> {job.artwork}</p>}</div>
