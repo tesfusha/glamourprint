@@ -59,6 +59,8 @@ before(async () => {
   const { rows } = await ok('owner', 'GET', '/services');
   cards = rows.find((row: Row) => row.name === 'Business cards').id;
   db.prepare("UPDATE services SET price = 600, unit = 'pcs' WHERE id = ?").run(cards);
+  // Whatever weekday the tests run on, the weekly count does not get in their way.
+  await ok('owner', 'PUT', '/settings', { ...(await call('owner', 'GET', '/session')).data.settings, count_every: 'off' });
   // Teams 2, 3 and 4 come with a new system: sales, production and finance.
   for (const [role, team_id] of Object.entries({ manager: 2, sales: 2, production: 3, stock: 5, finance: 4 })) {
     people[role] = (await ok('owner', 'POST', '/staff', { name: role[0].toUpperCase() + role.slice(1), username: role, role, team_id, password: PASSWORD })).id;
@@ -642,7 +644,10 @@ test('specs, recipes, 50% deposit gate for GP design, check-off, and watchers wo
   await ok('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'printing', client_approved: true, client_note: 'By phone' });
   assert.equal((await call('sales', 'POST', `/jobs/${job.id}/stage`, { stage: 'finishing' })).status, 400, 'production says when it is printed');
   assert.equal((await call('sales', 'POST', `/jobs/${job.id}/stage`, { stage: 'delivered', allow_unpaid: true })).status, 400, 'nor can production be skipped');
-  const checked = await ok('production', 'POST', `/jobs/${job.id}/materials/check`, { index: 0, done: true });
+  const giving = async () => (await ok('stock', 'GET', '/today')).todo.some((row: Row) => row.kind === 'give_material' && row.link === `/jobs/${job.id}`);
+  assert.equal(await giving(), true, 'the keeper is reminded to write down what was given');
+  const checked = await ok('stock', 'POST', `/jobs/${job.id}/materials/check`, { index: 0, done: true });
+  assert.equal(await giving(), false);
   assert.equal(checked.expected_materials[0].done, true);
   assert.equal((await stockOf(mat))[0], 78, '100 - 22 = 78 remaining in stock');
 
@@ -852,7 +857,7 @@ test('a day is closed against what was counted, and nothing is counted twice', a
 
 test('the keeper counts blind, and the stock changes once finance accepts', async () => {
   const material = await newMaterial({ category: 'Packaging' });
-  await ok('owner', 'PUT', '/settings', { ...(await call('owner', 'GET', '/session')).data.settings, count_every: 'week' });
+  await ok('owner', 'PUT', '/settings', { ...(await call('owner', 'GET', '/session')).data.settings, count_every: 'week', count_day: new Date(`${today}T00:00:00Z`).getUTCDay(), count_from: '00:00', count_to: '23:59' });
   assert.ok((await ok('stock', 'GET', '/today')).todo.some((row: Row) => row.kind === 'count_stock'));
   const { id } = await ok('stock', 'POST', '/counts', { category: 'Packaging' });
   assert.equal((await call('finance', 'POST', '/counts', {})).status, 400, 'one count at a time');
@@ -869,11 +874,14 @@ test('the keeper counts blind, and the stock changes once finance accepts', asyn
   await ok('stock', 'POST', `/materials/${material}/use`, { type: 'use', qty: 10 });
   const seen = (await load('finance')).lines.find((row: Row) => row.id === line.id);
   assert.deepEqual([seen.system_qty, seen.difference, seen.loss], [100, -4, 10000]);
-  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: true });
+  assert.equal((await call('finance', 'POST', `/counts/${id}/decide`, { approved: true })).status, 403, 'the manager accepts it');
+  assert.ok((await ok('manager', 'GET', '/today')).todo.some((row: Row) => row.kind === 'check_count' && row.link === `/counts/${id}`));
+  await ok('manager', 'POST', `/counts/${id}/decide`, { approved: true });
   assert.deepEqual(await stockOf(material), [80, 1000, 0]);
   const { moves } = await ok('owner', 'GET', `/materials/${material}`);
   assert.deepEqual(moves.slice(0, 2).map((row: Row) => [row.type, row.qty]), [['waste', -6], ['adjust', -4]]);
   assert.ok((await ok('stock', 'GET', '/today')).todo.some((row: Row) => row.kind === 'count_stock'), 'part of the stock is not the weekly count');
+  await ok('owner', 'PUT', '/settings', { ...(await call('owner', 'GET', '/session')).data.settings, count_every: 'off' });
 });
 
 test('material used while somebody is still counting is not missing', async () => {
@@ -886,20 +894,59 @@ test('material used while somebody is still counting is not missing', async () =
   await use();
   await save(100, true);
   assert.equal((await load('finance')).line.difference, 0, 'saved first, used after');
-  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: false, reason: 'Look again' });
+  await ok('manager', 'POST', `/counts/${id}/decide`, { approved: false, reason: 'Look again' });
   await use();
   db.prepare("UPDATE stock_moves SET created_at = ? WHERE material_id = ? AND type = 'use'").run(new Date(Date.now() - 60_000).toISOString(), material);
   db.prepare("UPDATE stock_moves SET created_at = ? WHERE material_id = ? AND type <> 'use'").run(new Date(Date.now() - 3600_000).toISOString(), material);
   await save(90, true, { ago: 0 });
   assert.deepEqual([(await load('finance')).line.system_qty, (await load('finance')).line.difference], [80, 10], 'counted again, so compared again');
-  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: false, reason: 'Once more' });
+  await ok('manager', 'POST', `/counts/${id}/decide`, { approved: false, reason: 'Once more' });
   await save(100, true, { ago: 120_000 });
   assert.equal((await load('finance')).line.difference, 0, 'written down before the material was used, sent after');
-  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: true });
+  await ok('manager', 'POST', `/counts/${id}/decide`, { approved: true });
   assert.equal((await stockOf(material))[0], 80);
   const { id: other } = await ok('stock', 'POST', '/counts', { category: 'Finishing' });
   assert.equal((await call('stock', 'POST', `/counts/${other}/cancel`, {})).status, 400, 'a cancelled count says why');
+  // Until it is sent, no page tells the keeper what the system has. Everybody else still sees it.
+  const shown = async (who: string) => (await ok(who, 'GET', '/materials')).rows.find((row: Row) => row.id === material).quantity;
+  assert.deepEqual([await shown('stock'), await shown('production')], [null, 80]);
+  const page = await ok('stock', 'GET', `/materials/${material}`);
+  assert.deepEqual([page.material.quantity, page.moves], [null, []]);
+  const short = await call('stock', 'POST', `/materials/${material}/use`, { type: 'use', qty: 5000 });
+  assert.ok(short.status === 400 && !JSON.stringify(short.data).includes('80'));
   await ok('stock', 'POST', `/counts/${other}/cancel`, { reason: 'Wrong category' });
+  assert.equal(await shown('stock'), 80);
+});
+
+test('the count has its day and hours, and the number is hidden from its first hour', async () => {
+  const { countWindow, clock } = await import('../shared/domain.ts');
+  const plan = { count_every: 'week' as const, count_day: 1, count_from: '09:00', count_to: '11:00' };
+  // Monday 28 December 2026. Addis Ababa is three hours ahead of UTC.
+  const at = (time: string) => { const { day, today: same, late } = countWindow(plan, new Date(`2026-12-${time}:00Z`)); return [day, same, late]; };
+  assert.deepEqual(at('28T05:59'), ['2026-12-21', false, true]);
+  assert.deepEqual(at('28T06:00'), ['2026-12-28', true, false]);
+  assert.deepEqual(at('28T08:00'), ['2026-12-28', true, true]);
+  assert.deepEqual(at('30T09:00'), ['2026-12-28', false, true]);
+  const month = (time: string) => countWindow({ ...plan, count_every: 'month' }, new Date(`${time}:00Z`)).day;
+  assert.deepEqual([month('2026-12-24T06:00'), month('2027-01-04T05:59'), month('2027-01-04T06:00'), month('2027-02-01T07:00')], ['2026-12-07', '2026-12-07', '2027-01-04', '2027-02-01'], 'the first Monday of the month');
+  assert.deepEqual([clock('09:00', 'am'), clock('11:00', 'am')], ['ጠዋት 3:00 ሰዓት', 'ጠዋት 5:00 ሰዓት']);
+
+  const { settings } = (await call('owner', 'GET', '/session')).data;
+  const number = async (who: string) => (await ok(who, 'GET', '/materials')).rows[0].quantity;
+  db.prepare("DELETE FROM stock_count_lines").run(); db.prepare('DELETE FROM stock_counts').run();
+  assert.equal((await call('owner', 'PUT', '/settings', { ...settings, count_from: '11:00', count_to: '09:00' })).status, 400);
+  await ok('owner', 'PUT', '/settings', { ...settings, count_every: 'week', count_day: new Date(`${today}T00:00:00Z`).getUTCDay(), count_from: '00:00', count_to: '00:01' });
+  assert.equal(await number('stock'), null, 'before the count is even opened');
+  assert.notEqual(await number('finance'), null);
+  assert.ok((await ok('manager', 'GET', '/today')).todo.some((row: Row) => row.kind === 'count_late'));
+  const { id } = await ok('stock', 'POST', '/counts', { category: '' });
+  const { count, lines } = await ok('stock', 'GET', `/counts/${id}`);
+  await ok('stock', 'PUT', `/counts/${id}`, { updated_at: count.updated_at, submit: true, lines: lines.map((row: Row) => ({ id: row.id, counted: 0 })) });
+  assert.notEqual(await number('stock'), null, 'sent, so it shows again');
+  assert.ok(!(await ok('manager', 'GET', '/today')).todo.some((row: Row) => row.kind === 'count_late'));
+  await ok('manager', 'POST', `/counts/${id}/decide`, { approved: false, reason: 'Only a test' });
+  await ok('stock', 'POST', `/counts/${id}/cancel`, { reason: 'Only a test' });
+  await ok('owner', 'PUT', '/settings', { ...settings, count_every: 'off' });
 });
 
 test('a reprint is asked for, or taken with a reason', async () => {

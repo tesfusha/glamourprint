@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import { Check, Plus, Save, Send } from '../icons.ts';
-import { COUNT_LABEL, formatDate, formatTime, MATERIAL_CATEGORIES, money, quantity, type CountStatus } from '../../shared/domain.ts';
+import { clock, COUNT_LABEL, weekday, formatDate, formatTime, MATERIAL_CATEGORIES, money, quantity, type CountStatus } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
-import { Link, may, navigate, send, session, toast, useApi, useUnsaved, type Row } from '../lib.tsx';
+import { Link, may, navigate, send, session, settings, toast, useApi, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, Empty, Field, FormDialog, Loading, NumberInput, Page, Panel, ReasonDialog, Select, Tag } from '../ui.tsx';
 
 const COLOR = { open: 'yellow', submitted: 'blue', approved: 'lime', cancelled: 'neutral' } as const;
@@ -12,13 +12,14 @@ export function CountsPage() {
   const { data, error } = useApi('/counts');
   const [starting, setStarting] = useState(false);
   const [category, setCategory] = useState('');
-  const start = <Button kind="primary" icon={Plus} onClick={() => setStarting(true)}>{t('Start a count')}</Button>;
+  const start = may('stock.count') && <Button kind="primary" icon={Plus} onClick={() => setStarting(true)}>{t('Start a count')}</Button>;
   return (
     <Page title={t('Stock counts')} back={<Link to="/stock">{t('Stock')}</Link>} actions={start}>
       {data?.due && <div className="notice">{data.every === 'week' ? t('This week’s count of the whole stock is not done yet.') : t('This month’s count of the whole stock is not done yet.')}</div>}
+      {settings().count_every !== 'off' && <p className="muted" style={{ marginBottom: 12 }}>{t(settings().count_every === 'week' ? 'Every {day}, {from} to {to}' : 'First {day} of each month, {from} to {to}', { day: weekday(settings().count_day, lang()), from: clock(settings().count_from, lang()), to: clock(settings().count_to, lang()) })}</p>}
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <table className="table stackable"><thead><tr><th>{t('Count')}</th><th>{t('Status')}</th><th>{t('Counted by')}</th></tr></thead><tbody>
         {data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/counts/${row.id}`}>{row.number}</Link><span className="sub">{row.category ? t(row.category) : t('Whole stock')} · {formatDate(row.created_at, lang())}</span></td><td><CountTag status={row.status} />{row.status === 'open' && <span className="sub">{t('{a} of {b}', { a: row.done, b: row.lines })}</span>}</td><td>{row.submitted_by_name ?? row.created_by_name}</td></tr>)}</tbody></table>
-        : <Empty action={start}>{t('Nobody has counted yet. Start a count, write down what is on the shelf, and finance checks the differences.')}</Empty>}</Panel>}
+        : <Empty action={start}>{t('Nobody has counted yet. Start a count, write down what is on the shelf, and the manager checks the differences.')}</Empty>}</Panel>}
       {starting && <FormDialog title={t('Start a count')} submit={t('Start')} onClose={() => setStarting(false)} onSubmit={async () => { const { id } = await send('POST', '/counts', { category }); navigate(`/counts/${id}`); }}>
         <Field label={t('What to count')} hint={t('The weekly or monthly count is always the whole stock')}><Select value={category} empty={t('Whole stock')} options={MATERIAL_CATEGORIES} onChange={setCategory} /></Field></FormDialog>}
     </Page>
@@ -29,7 +30,7 @@ export function CountPage({ id }: { id: number }) {
   const { data, error } = useApi(`/counts/${id}`);
   const back = <Link to="/counts">{t('Stock counts')}</Link>;
   if (!data) return <Page title={t('Stock count')} back={back}><Loading error={error} /></Page>;
-  return data.count.status === 'open' ? <CountForm key={data.count.updated_at} count={data.count} lines={data.lines} back={back} /> : <CountResult count={data.count} lines={data.lines} back={back} />;
+  return data.count.status === 'open' && may('stock.count') ? <CountForm key={data.count.updated_at} count={data.count} lines={data.lines} back={back} /> : <CountResult count={data.count} lines={data.lines} back={back} />;
 }
 
 function CountForm({ count, lines, back }: { count: Row; lines: Row[]; back: React.ReactNode }) {
@@ -47,7 +48,7 @@ function CountForm({ count, lines, back }: { count: Row; lines: Row[]; back: Rea
     try {
       await send('PUT', `/counts/${count.id}`, { updated_at: count.updated_at, note, submit, lines: rows.map(({ id, counted, damaged, note: text, at }) => ({ id, counted, damaged: damaged ?? 0, note: text, ...(at ? { ago: Date.now() - at } : {}) })) });
       unsaved.saved();
-      toast(submit ? t('Sent. Finance checks the differences.') : t('Saved. You can go on later.'));
+      toast(submit ? t('Sent. The manager checks the differences.') : t('Saved. You can go on later.'));
     } catch (problem) { setError((problem as Error).message); window.scrollTo(0, 0); }
   }
   return (
@@ -74,16 +75,17 @@ function CountForm({ count, lines, back }: { count: Row; lines: Row[]; back: Rea
 function CountResult({ count, lines, back }: { count: Row; lines: Row[]; back: React.ReactNode }) {
   const [returning, setReturning] = useState(false);
   const user = session().user!;
-  const manage = may('stock.manage');
+  // While it is still being counted there is nothing to compare.
+  const manage = may('costs') && count.status !== 'open';
   const waits = count.status === 'submitted';
   const own = count.submitted_by === user.id && user.role !== 'owner';
-  const decide = manage && waits && !own;
+  const decide = may('counts.accept') && waits && !own;
   const changed = lines.filter((line) => line.difference || line.damaged);
   const loss = changed.reduce((sum, line) => sum + (line.loss ?? 0), 0);
   return (
     <Page title={count.number} back={back} actions={decide && <><Button onClick={() => setReturning(true)}>{t('Count again')}</Button><ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/counts/${count.id}/decide`, { approved: true }); toast(t('Stock updated')); }}>{t('Accept and correct the stock')}</ActionButton></>}>
       <div className="toolbar"><CountTag status={count.status} /><span className="muted">{count.category ? t(count.category) : t('Whole stock')}</span>{count.submitted_at && <span className="muted">{t('Counted by {name}, {date}', { name: count.submitted_by_name, date: formatTime(count.submitted_at, lang()) })}</span>}{count.decided_by_name && <span className="muted">{t('Accepted by {name}', { name: count.decided_by_name })}</span>}</div>
-      {waits && !decide && <div className="notice">{own ? t('Somebody else checks a count you made') : t('Finance or the admin checks the differences. The stock changes after that.')}</div>}
+      {waits && !decide && <div className="notice">{own ? t('Somebody else checks a count you made') : t('The manager or the admin checks the differences. The stock changes after that.')}</div>}
       {count.status === 'cancelled' && count.decision_note && <div className="notice"><strong>{t('Reason')}:</strong> {count.decision_note}</div>}
       {count.note && <p className="prose" style={{ marginBottom: 12 }}>{count.note}</p>}
       {manage && count.status !== 'cancelled' && <Panel title={t('What differs')} side={may('costs') && changed.length > 0 && <span className="num">{loss > 0 ? t('Loss: {amount} birr', { amount: money(loss) }) : t('Gain: {amount} birr', { amount: money(-loss) })}</span>}>{changed.length ? <table className="table stackable"><thead><tr><th>{t('Material')}</th><th className="num">{t('System')}</th><th className="num">{t('Good')}</th><th className="num">{t('Damaged')}</th><th className="num">{t('Difference')}</th></tr></thead><tbody>

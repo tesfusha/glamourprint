@@ -248,7 +248,7 @@ export function seedDemo(db: Db) {
     const books = handlers.get('get /closings')!({ db, user: finance, body: {}, id: 0, query: { day: addDays(today, -1) } }) as Row;
     post('/closings', finance, { day: addDays(today, -1), opening: birr(6000), lines: (books.lines as Row[]).map((line) => (line.method === 'Cash'
       ? { method: 'Cash', counted: line.expected + birr(6000) - birr(50), banked: 0, reason: 'Change given for a taxi, no receipt' } : { method: line.method, counted: line.expected, reason: '' })) });
-    // A finished count waiting for finance, and a reprint waiting for the manager.
+    // A finished count and a reprint waiting for the manager.
     const { id: counting } = post('/counts', keeper, { category: '' });
     const lines = all(db, 'SELECT l.id, m.quantity, m.id AS material FROM stock_count_lines l JOIN materials m ON m.id = l.material_id WHERE l.count_id = ?', counting);
     call('put', '/counts/:id', keeper, {

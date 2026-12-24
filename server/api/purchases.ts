@@ -2,7 +2,7 @@ import { can, EXPENSE_CATEGORIES, lineTotal, MATERIAL_CATEGORIES, money, PAYMENT
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
-import { loadMaterial, move, round } from './stock.ts';
+import { countingNow, loadMaterial, move, round } from './stock.ts';
 
 const MONEY_KEYS = ['unit_price', 'line_total', 'subtotal', 'vat', 'vat_rate', 'total', 'paid', 'balance', 'spent', 'bank_details'];
 const hideMoney = <T extends Row>(row: T, user: User): T => {
@@ -136,7 +136,7 @@ export function purchaseRoutes(route: Route) {
   route('get', '/suppliers/:id', 'purchases.view', ({ db, user, id }) => ({
     supplier: supplierRow(loadSupplier(db, id), user),
     purchases: all(db, `${PURCHASE_LIST} WHERE p.supplier_id = ? ORDER BY p.ordered_on DESC, p.id DESC LIMIT 200`, id).map((row) => hideMoney(row, user)),
-    materials: all(db, 'SELECT id, name, unit, quantity, reorder_level FROM materials WHERE supplier_id = ? AND active = 1 ORDER BY name COLLATE NOCASE', id),
+    materials: all(db, 'SELECT id, name, unit, quantity, reorder_level FROM materials WHERE supplier_id = ? AND active = 1 ORDER BY name COLLATE NOCASE', id).map((row) => (countingNow(db, user).has(row.id) ? { ...row, quantity: null } : row)),
   }));
   route('post', '/suppliers', 'purchases.edit', ({ db, user, body }) => {
     const values = readSupplier(body);
@@ -202,7 +202,7 @@ export function purchaseRoutes(route: Route) {
   route('get', '/purchases/:id', 'purchases.view', ({ db, user, id }) => ({
     purchase: { ...hideMoney(loadPurchase(db, id), user), ...one(db, 'SELECT u.name AS created_by_name, a.name AS approved_by_name FROM purchases p LEFT JOIN users u ON u.id = p.created_by LEFT JOIN users a ON a.id = p.approved_by WHERE p.id = ?', id) },
     supplier: supplierRow(one(db, 'SELECT s.* FROM suppliers s JOIN purchases p ON p.supplier_id = s.id WHERE p.id = ?', id)!, user),
-    items: all(db, `SELECT i.*, m.quantity AS in_stock FROM purchase_items i LEFT JOIN materials m ON m.id = i.material_id WHERE i.purchase_id = ? ORDER BY i.position`, id).map((row) => hideMoney(row, user)),
+    items: all(db, `SELECT i.*, m.quantity AS in_stock FROM purchase_items i LEFT JOIN materials m ON m.id = i.material_id WHERE i.purchase_id = ? ORDER BY i.position`, id).map((row) => hideMoney(countingNow(db, user).has(row.material_id) ? { ...row, in_stock: null } : row, user)),
     moves: all(db, `SELECT v.id, v.qty, v.note, v.created_at, m.name, m.unit, m.id AS material_id, u.name AS user_name FROM stock_moves v JOIN materials m ON m.id = v.material_id LEFT JOIN users u ON u.id = v.user_id
       WHERE v.purchase_id = ? ORDER BY v.id DESC`, id),
     payments: can(user.role, 'costs') ? all(db, 'SELECT e.*, u.name AS user_name FROM expenses e LEFT JOIN users u ON u.id = e.user_id WHERE e.purchase_id = ? ORDER BY e.spent_on DESC, e.id DESC', id) : [],

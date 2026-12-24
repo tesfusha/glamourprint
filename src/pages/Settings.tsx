@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react';
 import { Database, Pencil, Plus, Trash2 } from '../icons.ts';
-import { can, formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type RecipeLine, type Role, type Section, type Settings, type SpecGroup } from '../../shared/domain.ts';
+import { can, clock, formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type RecipeLine, type Role, type Section, type Settings, type SpecGroup, weekday } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, Choice, Choices, Empty, Field, FileInput, FormDialog, GroupRow, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups } from '../ui.tsx';
+
+/** Half hours of a working day. */
+const hours = () => Array.from({ length: 29 }, (_, index) => `${String(6 + Math.floor(index / 2)).padStart(2, '0')}:${index % 2 ? '30' : '00'}`).map((time) => [time, clock(time, lang())] as [string, string]);
 
 /** Each page has its own place in the menu. Everyone has an account page; the rest is for the owner. */
 export function SettingsPage({ tab }: { tab: string }) {
@@ -52,6 +55,9 @@ function Company() {
         <Field label={t('Default design fee (birr)')} hint={t('Used when designed by GP')}><MoneyInput value={form.design_fee || null} onChange={(value) => set({ design_fee: value ?? 0 })} /></Field>
         <Choice label={t('Reprints and extra material')} value={form.extra_material} options={[['ask', t('Ask first'), t('The manager or finance approves each one')], ['take', t('Take it and write why'), t('Work does not wait. The manager and finance are told.')]]} onChange={(value) => set({ extra_material: value as Settings['extra_material'] })} />
         <Choice label={t('Count the whole stock')} value={form.count_every} options={[['week', t('Every week')], ['month', t('Every month')], ['off', t('No reminder')]]} onChange={(value) => set({ count_every: value as Settings['count_every'] })} />
+        {form.count_every !== 'off' && <><Field label={t('Counting day')} hint={form.count_every === 'month' ? t('The first one of each month') : undefined}><Select value={String(form.count_day)} options={[1, 2, 3, 4, 5, 6, 0].map((day) => [String(day), weekday(day, lang())] as [string, string])} onChange={(value) => set({ count_day: Number(value) })} /></Field>
+          <Field label={t('Count from')}><Select value={form.count_from} options={hours()} onChange={(value) => set({ count_from: value })} /></Field>
+          <Field label={t('Count until')} hint={t('From the first hour, the stock keeper does not see the stock numbers until the count is sent')}><Select value={form.count_to} options={hours()} onChange={(value) => set({ count_to: value })} /></Field></>}
         {form.count_every !== 'off' && <Field label={t('Who counts')} hint={t('A stock keeper, somebody in finance, or the admin')}><Select value={form.count_by ? String(form.count_by) : ''} empty={t('Every stock keeper')} options={people.filter((person) => can(person.role, 'stock.count')).map((person) => [String(person.id), person.name] as [string, string])} onChange={(value) => set({ count_by: value ? Number(value) : null })} /></Field>}
         <Field label={t('Terms')} className="full"><textarea rows={4} value={form.terms} onChange={(event) => set({ terms: event.target.value })} /></Field></div></Panel>
       <div><ActionButton kind="primary" run={save}>{t('Save settings')}</ActionButton></div>

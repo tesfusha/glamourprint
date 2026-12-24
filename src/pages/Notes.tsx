@@ -3,7 +3,7 @@ import { AtSign } from '../icons.ts';
 import { can, formatTime, TOPICS, type Topic } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { send, session, toast, useApi, type Row } from '../lib.tsx';
-import { Button, Empty, Panel, Urgent } from '../ui.tsx';
+import { Button, Empty, intoView, Panel, Urgent } from '../ui.tsx';
 
 const useNames = () => {
   const { data } = useApi('/people');
@@ -69,7 +69,7 @@ export function NoteForm({ topic, id }: { topic: Topic; id: number }) {
             else if ((event.key === 'Enter' || event.key === 'Tab') && !event.nativeEvent.isComposing) { event.preventDefault(); pick(shown[active].name); }
             else if (event.key === 'Escape') { event.preventDefault(); setQuery(null); }
           }} />
-        {shown.length > 0 && <ul role="listbox" id={list} aria-label={t('People and teams')} onMouseDown={(event) => event.preventDefault()}>
+        {shown.length > 0 && <ul ref={intoView} role="listbox" id={list} aria-label={t('People and teams')} onMouseDown={(event) => event.preventDefault()}>
           {shown.map((choice, index) => <li key={choice.key} id={`${list}-${index}`} role="option" aria-selected={index === active} onMouseEnter={() => setActive(index)} onClick={() => pick(choice.name)}><span>{choice.name}{choice.sub && <span className="sub">{choice.sub}</span>}</span></li>)}</ul>}
       </div>
       <div className="actions"><Button kind="quiet" icon={AtSign} onMouseDown={(event) => event.preventDefault()} onClick={start}>{t('Mention')}</Button>{names && <label className="check urgent-check"><input type="checkbox" checked={urgent} onChange={(event) => setUrgent(event.target.checked)} />{t('Urgent')}</label>}<Button type="submit" disabled={busy || !note.trim()}>{t('Add note')}</Button></div>

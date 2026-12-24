@@ -466,13 +466,15 @@ export function Combo({ text, onText, options, open, onOpen, free, busy, note, p
           else if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); if (shown && !busy) choose(options[active]); }
         }} />
       <ChevronDown className="arrow" size={16} aria-hidden />
-      {shown && <ul role="listbox" id={id} onMouseDown={(event) => event.preventDefault()}>
+      {shown && <ul ref={intoView} role="listbox" id={id} onMouseDown={(event) => event.preventDefault()}>
         {options.map((option, index) => <li key={option.key} id={`${id}-${index}`} role="option" aria-selected={index === active} onMouseEnter={() => setActive(index)} onClick={() => choose(option)}>{option.add && <Plus size={16} aria-hidden />}<span>{option.text}{option.sub && <span className="sub">{option.sub}</span>}</span></li>)}
         {note && <li className="note" role="presentation">{note}</li>}
       </ul>}
     </div>
   );
 }
+/** A list that opens near the bottom of the window is brought into view. */
+export const intoView = (list: HTMLElement | null) => list?.scrollIntoView({ block: 'nearest' });
 /** Finds a saved record. The first ones show straight away; typing narrows them down. */
 export function Picker({ path, title = (row) => row.name, sub, onPick, onLeave, extras = [], ...rest }: {
   /** Called when something was typed but nothing was picked. */

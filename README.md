@@ -92,7 +92,7 @@ Finance opens **Finance, Day closing** every evening, counts the cash, reads the
 
 ## Counting the stock
 
-**Stock counts** reminds the stock keeper every week or month, as chosen in Settings. The keeper writes what is good and what is damaged, without seeing what the system expects. Finance or the admin sees the difference and its cost, then accepts it or asks for another count. The stock changes only when it is accepted, and nobody accepts their own count except the admin.
+**Stock counts** reminds the stock keeper on the first Monday of each month, from 09:00 to 11:00 (3 to 5 o'clock on an Ethiopian clock). The day, the hours and every week instead are chosen in Settings, Company. From the first hour until the count is sent, no page shows the keeper the stock numbers. The keeper writes what is good and what is damaged, without seeing what the system expects. The sales manager or the admin sees the difference and its cost, then accepts it or asks for another count. Finance can look. Between counts, **Today** reminds the keeper to write down the material given to jobs in printing, so stock goes down the same day. The stock changes only when it is accepted, and nobody accepts their own count except the admin.
 
 ## Resource prices
 
@@ -114,7 +114,7 @@ They appear inside the app. Nothing is sent by email, SMS or Telegram.
 | Customers and proformas | Everything | Edit, approve prices | Edit | No | No | View |
 | Jobs | Edit, approve prices | Edit, approve prices | Edit, send to printing, hand over | Move, no prices or phone numbers | View, no prices | View |
 | Stock | Everything | Use, receive | See what is left | Use | Use, receive | Receive, correct |
-| Stock counts | Count, accept | No | No | No | Count | Count, accept |
+| Stock counts | Count, accept | Accept | No | No | Count | Count, view |
 | Reprints and extra material | Approve | Approve | No | Ask | No | Approve |
 | Purchases and suppliers | Everything, approve | Ask for a purchase | No | No | View and receive, no prices | Ask, approve others', pay |
 | Resource prices | Change | View | No | No | No | View |

@@ -4,7 +4,7 @@ import { bad, choice, day, found, HttpError, like, num, rowId, text, type Route,
 import { notify } from '../notify.ts';
 import { customerFor } from './customers.ts';
 import { checkSpecs, loadItems, offList, priceFields, readItems, refuseStale, resolveExpectedMaterials, samePrices, saveItems } from './proformas.ts';
-import { loadMaterial, move as stockMove } from './stock.ts';
+import { countingNow, loadMaterial, move as stockMove, NOT_ENOUGH } from './stock.ts';
 import { designsOf, hasDesign, retireDesigns } from './designs.ts';
 
 const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'confirmed', 'balance', 'unit_price', 'line_total', 'unit_cost', 'deposit_needed'];
@@ -248,7 +248,7 @@ export function jobRoutes(route: Route) {
     // The designer hands the job on to whoever prints it.
     const next = to === 'printing' && body.assigned_to != null && body.assigned_to !== job.assigned_to ? found(one(db, 'SELECT id, name FROM users WHERE id = ? AND active = 1', rowId(body, 'assigned_to', 'staff member')), 'This staff member') : null;
     update(db, 'jobs', id, { ...client, ...noHandover, ...(next ? { assigned_to: next.id } : {}), stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
-    insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: unpaidReason ? `Handed over with ${money(balance)} birr not settled: ${unpaidReason}` : why || text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
+    insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: unpaidReason ? `Handed over before it is paid: ${unpaidReason}` : why || text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
     log(db, user.id, `Moved job ${job.number} to ${STAGE_LABEL[to]}${to === 'delivered' && balance > 0 ? ` with ${money(balance)} birr unpaid: ${unpaidReason}` : why ? `: ${why}` : ''}`, `/jobs/${id}`);
     watch(db, id, user.id);
     if (next) {
@@ -371,6 +371,7 @@ export function jobRoutes(route: Route) {
       job_id: id, material_id: material.id, qty: num(body, 'qty', 'Quantity', 0.001, 1e9), kind: choice(body, 'kind', 'reason', ['extra', 'reprint'] as const),
       reason: text(body, 'reason', 'Reason', { required: true, max: 300 }), created_by: user.id, created_at: now(),
     };
+    if (request.qty > material.quantity && countingNow(db, user).has(material.id)) bad(NOT_ENOUGH, { name: material.name });
     if (request.qty > material.quantity) bad('Only {left} {unit} of {name} is in stock', { left: quantity(material.quantity), unit: material.unit, name: material.name });
     const free = can(user.role, 'extra.approve') || getSettings(db).extra_material === 'take';
     const about = { title: job.title, link: `/jobs/${id}`, detail: `${quantity(request.qty)} ${material.unit} ${material.name}: ${request.reason}`, ask: 'extra.approve' as const };

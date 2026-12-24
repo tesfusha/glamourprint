@@ -1,7 +1,8 @@
-import { usesMaterial, can, EXPENSE_CATEGORIES, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, quantity, todayInAddis, UNITS, type MoveType } from '../../shared/domain.ts';
-import { all, insert, log, now, one, update, type Db, type Row } from '../db.ts';
+import { usesMaterial, can, countWindow, EXPENSE_CATEGORIES, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, quantity, todayInAddis, UNITS, type MoveType } from '../../shared/domain.ts';
+import { all, getSettings, insert, log, now, one, update, type Db, type Row } from '../db.ts';
 import { amount, bad, choice, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
+import { uncounted } from './counts.ts';
 import { NOT_YET, ASK_EXTRA, loadJob, parseExpected } from './jobs.ts';
 
 export const round = (value: number) => Math.round(value * 1000) / 1000;
@@ -11,6 +12,16 @@ const hideCost = <T extends Row>(row: T, user: User): T => {
 };
 export const loadMaterial = (db: Db, id: number) => found(one(db, 'SELECT * FROM materials WHERE id = ?', id), 'This material');
 const load = loadMaterial;
+/** What the stock keeper is counting right now. The system's number is kept from them until the count is sent, so nobody can copy it. */
+export function countingNow(db: Db, user: User): Set<number> {
+  if (user.role !== 'stock') return new Set();
+  // On the day of the count it is hidden from the first hour, also before the count is opened.
+  const settings = getSettings(db);
+  const { day, today } = countWindow(settings);
+  if (settings.count_every !== 'off' && today && uncounted(db, day)) return new Set(all(db, 'SELECT id FROM materials').map((row) => row.id as number));
+  return new Set(all(db, "SELECT l.material_id FROM stock_count_lines l JOIN stock_counts c ON c.id = l.count_id WHERE c.status = 'open'").map((row) => row.material_id as number));
+}
+export const NOT_ENOUGH = 'There is not enough {name} in stock';
 /** Materials with their supplier's name, what is on order, and the last price paid. */
 const LIST = `SELECT m.*, s.name AS supplier, COALESCE(o.qty, 0) AS on_order,
   (SELECT i.unit_price FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id WHERE i.material_id = m.id AND i.unit_price > 0 AND p.cancelled_at IS NULL AND p.approval = 'ok' ORDER BY i.id DESC LIMIT 1) AS last_price
@@ -19,12 +30,13 @@ const LIST = `SELECT m.*, s.name AS supplier, COALESCE(o.qty, 0) AS on_order,
 /** The only place that changes a stock quantity, so the movement history always explains the balance. */
 export function move(db: Db, user: User, material: Row, type: MoveType, change: number, extra: { unit_cost?: number; job_id?: number | null; purchase_id?: number; note?: string } = {}) {
   const balance = round(material.quantity + change);
+  if (balance < 0 && countingNow(db, user).has(material.id)) bad(NOT_ENOUGH, { name: material.name });
   if (balance < 0) bad('Only {left} {unit} of {name} is in stock', { left: quantity(material.quantity), unit: material.unit, name: material.name });
   const cost = extra.unit_cost ?? material.unit_cost;
   // Received stock changes the average cost, and sending it back undoes that; everything else leaves at the current average.
   const average = type === 'in' && balance > 0 ? Math.max(0, Math.round((material.quantity * material.unit_cost + change * cost) / balance)) : material.unit_cost;
   update(db, 'materials', material.id, { quantity: balance, unit_cost: average });
-  if (change < 0 && balance <= material.reorder_level && material.quantity > material.reorder_level) notify(db, user, 'stock_low', { title: material.name, link: `/stock/${material.id}`, detail: `${quantity(balance)} ${material.unit}` });
+  if (change < 0 && balance <= material.reorder_level && material.quantity > material.reorder_level) notify(db, user, 'stock_low', { title: material.name, link: `/stock/${material.id}`, detail: one(db, "SELECT 1 FROM stock_counts WHERE status = 'open'") ? '' : `${quantity(balance)} ${material.unit}` });
   return insert(db, 'stock_moves', {
     material_id: material.id, type, qty: round(change), balance, unit_cost: cost, job_id: extra.job_id ?? null, purchase_id: extra.purchase_id ?? null, note: extra.note ?? '', user_id: user.id, created_at: now(),
   });
@@ -41,18 +53,26 @@ const readSupplier = (db: Db, body: Row) => {
 const sameName = (db: Db, name: string, exceptId = 0) => one(db, 'SELECT 1 FROM materials WHERE name = ? COLLATE NOCASE AND id <> ? AND active = 1', name, exceptId);
 
 export function stockRoutes(route: Route) {
-  route('get', '/materials', 'stock.view', ({ db, user, query }) => ({
+  route('get', '/materials', 'stock.view', ({ db, user, query }) => {
+    const counting = countingNow(db, user);
+    return {
     rows: all(db, `${LIST} WHERE m.active = ? AND (m.name LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\') ${query.show === 'low' ? 'AND m.quantity <= m.reorder_level' : ''}
-      ORDER BY m.category, m.name COLLATE NOCASE LIMIT 1000`, query.show === 'archived' ? 0 : 1, like(query.q), like(query.q)).map((row) => hideCost(row, user)),
-    low: one(db, 'SELECT COUNT(*) AS n FROM materials WHERE active = 1 AND quantity <= reorder_level')!.n,
+      ORDER BY m.category, m.name COLLATE NOCASE LIMIT 1000`, query.show === 'archived' ? 0 : 1, like(query.q), like(query.q)).filter((row) => query.show !== 'low' || !counting.has(row.id)).map((row) => hideCost(counting.has(row.id) ? { ...row, quantity: null } : row, user)),
+    low: all(db, 'SELECT id FROM materials WHERE active = 1 AND quantity <= reorder_level').filter((row) => !counting.has(row.id)).length,
     value: can(user.role, 'costs') ? Math.round(one(db, 'SELECT COALESCE(SUM(quantity * unit_cost), 0) AS v FROM materials WHERE active = 1')!.v) : null,
-  }));
-  route('get', '/materials/:id', 'stock.view', ({ db, user, id }) => ({
-    material: hideCost(found(one(db, `${LIST} WHERE m.id = ?`, id), 'This material'), user),
-    moves: all(db, `SELECT s.*, u.name AS user_name, j.number AS job_number, p.number AS purchase_number FROM stock_moves s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN jobs j ON j.id = s.job_id LEFT JOIN purchases p ON p.id = s.purchase_id
+    };
+  });
+  route('get', '/materials/:id', 'stock.view', ({ db, user, id }) => {
+    const counting = countingNow(db, user).has(id);
+    const material = found(one(db, `${LIST} WHERE m.id = ?`, id), 'This material');
+    return {
+    material: hideCost(counting ? { ...material, quantity: null } : material, user),
+    // The movements add up to the number, so they wait too.
+    moves: counting ? [] : all(db, `SELECT s.*, u.name AS user_name, j.number AS job_number, p.number AS purchase_number FROM stock_moves s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN jobs j ON j.id = s.job_id LEFT JOIN purchases p ON p.id = s.purchase_id
       WHERE s.material_id = ? ORDER BY s.id DESC LIMIT 200`, id).map((row) => hideCost(row, user)),
     prices: can(user.role, 'costs') ? all(db, 'SELECT h.*, u.name AS user_name FROM material_prices h LEFT JOIN users u ON u.id = h.user_id WHERE h.material_id = ? ORDER BY h.id DESC LIMIT 100', id) : [],
-  }));
+    };
+  });
 
   // The price used to work out what a job costs. It changes only here; purchases show what was paid beside it.
   route('post', '/materials/prices', 'admin', ({ db, user, body }) => {

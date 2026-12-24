@@ -121,7 +121,7 @@ const GROUPS: Group[] = [
     { to: '/purchases', label: 'Purchases', icon: ShoppingCart, show: () => may('purchases.view') },
     { to: '/suppliers', label: 'Suppliers', icon: Truck, show: () => may('purchases.view') },
     { to: '/stock', label: 'Stock', icon: Boxes },
-    { to: '/counts', label: 'Stock counts', icon: ClipboardCheck, show: () => may('stock.count') },
+    { to: '/counts', label: 'Stock counts', icon: ClipboardCheck, show: () => may('counts.view') },
     { to: '/resources', label: 'Resource prices', icon: CircleDollarSign, show: () => may('costs') },
   ] },
   { key: 'finance', label: 'Finance', icon: Wallet, items: [
@@ -159,7 +159,7 @@ function canStay(path: string) {
   if (section === 'purchases' || section === 'suppliers') return may('purchases.view');
   if (section === 'money') return may('money.all');
   if (section === 'payments') return may('money.view');
-  if (section === 'counts') return may('stock.count');
+  if (section === 'counts') return may('counts.view');
   if (section === 'closing') return may('closing');
   if (section === 'day' || section === 'reports') return may('reports');
   return true;
@@ -367,7 +367,7 @@ function Routes({ path }: { path: string }) {
     case 'suppliers': if (!may('purchases.view')) return missing; return !id ? <SuppliersPage /> : number ? <SupplierPage key={number} id={number} /> : missing;
     case 'money': return may('money.all') ? <MoneyPage tab={id || 'unpaid'} /> : missing;
     case 'payments': return may('money.view') && number ? <ReceiptPage key={number} id={number} /> : missing;
-    case 'counts': if (!may('stock.count')) return missing; return !id ? <CountsPage /> : number ? <CountPage key={number} id={number} /> : missing;
+    case 'counts': if (!may('counts.view')) return missing; return !id ? <CountsPage /> : number ? <CountPage key={number} id={number} /> : missing;
     case 'closing': return may('closing') ? <ClosingPage /> : missing;
     case 'day': return may('reports') ? <DayPage /> : missing;
     case 'reports': return may('reports') ? <ReportsPage /> : missing;

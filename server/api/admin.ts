@@ -1,16 +1,23 @@
-import { addDays, can, formatDate, ROLES, todayInAddis, type Role, type Settings } from '../../shared/domain.ts';
+import { addDays, can, formatDate, quantity, ROLES, todayInAddis, type Role, type Settings } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, now, one, run, saveSettings, update, type Db, type Row } from '../db.ts';
 import { hashPassword, newPassword } from '../auth.ts';
 import { bad, choice, found, like, num, rowId, text, type Route } from '../http.ts';
 import { unclosedDay } from './closing.ts';
-import { countDue } from './counts.ts';
-import { hideMoney, JOB_LIST } from './jobs.ts';
+import { countDue, countLate } from './counts.ts';
+import { countingNow } from './stock.ts';
+import { hideMoney, JOB_LIST, parseExpected } from './jobs.ts';
 
 const ROLE_KEYS = Object.keys(ROLES) as Role[];
 export function readUsername(body: Row): string {
   const username = text(body, 'username', 'Username', { required: true, max: 40 });
   if (!/^[a-z0-9._-]{3,}$/i.test(username)) bad('Use at least 3 letters or numbers for the username, without spaces');
   return username.toLowerCase();
+}
+
+function readTime(body: Row, key: string, usual: string): string {
+  const time = body[key] == null ? usual : String(body[key]);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) bad('Choose a valid {label}', { label: 'time' });
+  return time;
 }
 
 export function adminRoutes(route: Route) {
@@ -23,7 +30,7 @@ export function adminRoutes(route: Route) {
       due: all(db, `${JOB_LIST} WHERE ${open} AND j.due_date <= ? ORDER BY j.due_date, j.urgent DESC LIMIT 12`, addDays(today, 1)).map((row) => hideMoney(row, user)),
       mine: all(db, `${JOB_LIST} WHERE ${open} AND j.assigned_to = ? ORDER BY j.urgent DESC, j.due_date LIMIT 12`, user.id).map((row) => hideMoney(row, user)),
       low: all(db, `SELECT m.id, m.name, m.unit, m.quantity, m.reorder_level, COALESCE(o.qty, 0) AS on_order FROM materials m LEFT JOIN on_order o ON o.material_id = m.id
-        WHERE m.active = 1 AND m.quantity <= m.reorder_level ORDER BY m.quantity / MAX(m.reorder_level, 0.001) LIMIT 8`),
+        WHERE m.active = 1 AND m.quantity <= m.reorder_level ORDER BY m.quantity / MAX(m.reorder_level, 0.001) LIMIT 20`).filter((row) => !countingNow(db, user).has(row.id)).slice(0, 8),
       arriving: all(db, `SELECT p.id, p.number, p.expected_on, s.name AS supplier_name, x.status FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id
         WHERE x.status IN ('ordered', 'part') ORDER BY p.expected_on IS NULL, p.expected_on LIMIT 8`),
     };
@@ -42,12 +49,23 @@ export function adminRoutes(route: Route) {
       const day = unclosedDay(db, today);
       if (day) todo.push({ kind: 'close_day', link: `/closing?day=${day}`, title: formatDate(day), detail: '', day });
     }
-    if (can(user.role, 'stock.manage')) todo.push(...all(db, "SELECT 'check_count' AS kind, '/counts/' || id AS link, number AS title, category AS detail FROM stock_counts WHERE status = 'submitted' AND (? = 'owner' OR submitted_by <> ?) ORDER BY id", user.role, user.id));
-    if (countDue(db, user, today)) todo.push({ kind: 'count_stock', link: '/counts', title: 'Stock count', detail: '' });
+    if (can(user.role, 'counts.accept')) todo.push(...all(db, "SELECT 'check_count' AS kind, '/counts/' || id AS link, number AS title, category AS detail FROM stock_counts WHERE status = 'submitted' AND (? = 'owner' OR submitted_by <> ?) ORDER BY id", user.role, user.id));
+    if (countDue(db, user)) todo.push({ kind: 'count_stock', link: '/counts', title: 'Stock count', detail: '' });
+    else if (can(user.role, 'counts.accept')) {
+      const day = countLate(db);
+      if (day) todo.push({ kind: 'count_late', link: '/counts', title: 'Stock count', detail: '', day });
+    }
     if (can(user.role, 'opportunities.edit')) {
       todo.push(...all(db, `SELECT 'quote' AS kind, o.urgent AS urgent, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'priced' AND o.created_by = ? ORDER BY o.urgent DESC, o.priced_at LIMIT 60`, user.id));
       todo.push(...all(db, `SELECT 'fix_proforma' AS kind, COALESCE((SELECT o.urgent FROM opportunities o WHERE o.proforma_id = p.id), 0) AS urgent, '/proformas/' || p.id AS link, p.subject AS title, p.approval_note AS detail FROM proformas p WHERE p.approval = 'returned' AND p.status IN ('draft', 'sent') AND p.created_by = ? ORDER BY urgent DESC, p.id LIMIT 60`, user.id));
       todo.push(...all(db, `SELECT 'fix_job' AS kind, urgent AS urgent, '/jobs/' || id AS link, title, approval_note AS detail FROM jobs WHERE approval = 'returned' AND cancelled_at IS NULL AND created_by = ? ORDER BY urgent DESC, id LIMIT 60`, user.id));
+    }
+    // Whatever leaves the store for a job is written down the same day, so the monthly count has little to find.
+    if (user.role === 'stock') {
+      for (const job of all(db, "SELECT id, title, urgent, due_date, expected_materials FROM jobs WHERE stage IN ('printing', 'finishing') AND cancelled_at IS NULL AND approval = 'ok' ORDER BY urgent DESC, due_date, id LIMIT 200")) {
+        const left = parseExpected(job.expected_materials).filter((row) => row.material_id && !row.done);
+        if (left.length) todo.push({ kind: 'give_material', urgent: job.urgent, link: `/jobs/${job.id}`, title: job.title, detail: left.map((row) => `${quantity(row.qty)} ${row.unit} ${row.name}`).join(', '), day: job.due_date });
+      }
     }
     if (can(user.role, 'jobs.move')) todo.push(...all(db, `SELECT 'fix_design' AS kind, urgent AS urgent, '/jobs/' || id AS link, title, design_feedback AS detail, due_date AS day FROM jobs WHERE design_feedback <> '' AND stage = 'design' AND cancelled_at IS NULL AND assigned_to = ? ORDER BY urgent DESC, due_date, id LIMIT 60`, user.id));
     if (can(user.role, 'jobs.edit')) todo.push(...all(db, `SELECT 'ask_client' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.stage = 'approval' AND j.cancelled_at IS NULL AND j.created_by = ? ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`, user.id));
@@ -96,8 +114,8 @@ export function adminRoutes(route: Route) {
     }
     {
       const startDay = addDays(today, -6);
-      const opened = new Map(all(db, 'SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM jobs WHERE cancelled_at IS NULL AND substr(created_at, 1, 10) >= ? GROUP BY day', startDay).map((r) => [r.day as string, r.n as number]));
-      const done = new Map(all(db, 'SELECT substr(delivered_at, 1, 10) AS day, COUNT(*) AS n FROM jobs WHERE cancelled_at IS NULL AND delivered_at IS NOT NULL AND substr(delivered_at, 1, 10) >= ? GROUP BY day', startDay).map((r) => [r.day as string, r.n as number]));
+      const opened = new Map(all(db, 'SELECT date(created_at, \'+3 hours\') AS day, COUNT(*) AS n FROM jobs WHERE cancelled_at IS NULL AND date(created_at, \'+3 hours\') >= ? GROUP BY day', startDay).map((r) => [r.day as string, r.n as number]));
+      const done = new Map(all(db, 'SELECT date(delivered_at, \'+3 hours\') AS day, COUNT(*) AS n FROM jobs WHERE cancelled_at IS NULL AND delivered_at IS NOT NULL AND date(delivered_at, \'+3 hours\') >= ? GROUP BY day', startDay).map((r) => [r.day as string, r.n as number]));
       result.activity = Array.from({ length: 7 }, (_, i) => {
         const d = addDays(startDay, i);
         return { day: d, opened: opened.get(d) ?? 0, delivered: done.get(d) ?? 0 };
@@ -159,6 +177,7 @@ export function adminRoutes(route: Route) {
       deposit_for: body.deposit_for === 'gp' ? 'gp' : 'all',
       extra_material: body.extra_material === 'take' ? 'take' : 'ask', count_every: body.count_every === 'week' || body.count_every === 'off' ? body.count_every : 'month',
       count_by: body.count_by == null ? null : (found(one(db, 'SELECT id, role FROM users WHERE id = ? AND active = 1', rowId(body, 'count_by', 'staff member')), 'This staff member').id as number),
+      count_day: body.count_day == null ? 1 : Math.round(num(body, 'count_day', 'day', 0, 6)), count_from: readTime(body, 'count_from', '09:00'), count_to: readTime(body, 'count_to', '11:00'),
       design_fee: body.design_fee == null ? 0 : Math.max(0, Math.round(Number(body.design_fee) || 0)),
       pickup_hours: text(body, 'pickup_hours', 'Pickup hours', { max: 160 }),
       terms: text(body, 'terms', 'Terms', { max: 2000 }),
@@ -166,6 +185,7 @@ export function adminRoutes(route: Route) {
         bank: text(account, 'bank', 'Bank', { required: true, max: 80 }), holder: text(account, 'holder', 'Account holder', { max: 120 }), number: text(account, 'number', 'Account number', { required: true, max: 60 }),
       })),
     };
+    if (values.count_from >= values.count_to) bad('The count has to end after it starts');
     const before = getSettings(db);
     saveSettings(db, values);
     const accountsChanged = JSON.stringify(before.bank_accounts) !== JSON.stringify(values.bank_accounts);

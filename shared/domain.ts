@@ -30,8 +30,10 @@ const PERMISSIONS = {
   'stock.receive': ['owner', 'manager', 'stock', 'finance'],
   // Corrections and material details can hide losses, so they stay with admin and finance.
   'stock.manage': ['owner', 'finance'],
-  // Counting is for the stock keeper; accepting the result is `stock.manage`.
+  // Counting is for the stock keeper. The manager accepts the result, and only then the stock changes.
   'stock.count': ['owner', 'stock', 'finance'],
+  'counts.view': ['owner', 'manager', 'stock', 'finance'],
+  'counts.accept': ['owner', 'manager'],
   // A reprint, or more paper than the job was planned with.
   'extra.approve': ['owner', 'manager', 'finance'],
   // Prices need `costs`, and goods arriving need `stock.receive`.
@@ -256,6 +258,25 @@ export function periodStart(day: string, every: 'week' | 'month'): string {
   return addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 }
 
+/** The latest count that has begun, weekly or on the first such day of the month: its day, whether its hours are over, and whether it is still that day. */
+export function countWindow({ count_every, count_day, count_from, count_to }: Pick<Settings, 'count_every' | 'count_day' | 'count_from' | 'count_to'>, at = new Date()): { day: string; today: boolean; late: boolean } {
+  const today = todayInAddis(at);
+  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: TZ }).format(at);
+  const latest = (from: string) => addDays(from, -((new Date(`${from}T00:00:00Z`).getUTCDay() - count_day + 7) % 7));
+  let day = latest(time < count_from ? addDays(today, -1) : today);
+  // The first Monday of a month is the one that falls on the 1st to the 7th.
+  if (count_every === 'month') while (Number(day.slice(8)) > 7) day = addDays(day, -7);
+  return { day, today: day === today, late: day !== today || time >= count_to };
+}
+/** 09:00 is 3 o'clock in the morning on an Ethiopian clock. */
+export function clock(time: string, lang: 'en' | 'am' = 'en'): string {
+  const [hour, minute] = time.split(':');
+  const local = `${(Number(hour) + 6) % 12 || 12}:${minute}`;
+  const part = Number(hour) < 6 ? 'ሌሊት' : Number(hour) < 12 ? 'ጠዋት' : Number(hour) < 18 ? 'ከሰዓት' : 'ማታ';
+  return lang === 'am' ? `${part} ${local} ሰዓት` : `${time} (${local} Ethiopian time)`;
+}
+export const weekday = (day: number, lang: 'en' | 'am' = 'en') => new Intl.DateTimeFormat(lang === 'am' ? 'am-ET' : 'en-GB', { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 7 + day)));
+
 /** One material in a cost calculation, at the price it had that day. */
 export interface CostLine { material_id: number; name: string; unit: string; qty: number; price: number }
 export interface Costing { materials: CostLine[]; other: number }
@@ -377,6 +398,10 @@ export interface Settings {
   extra_material: 'ask' | 'take';
   count_every: 'week' | 'month' | 'off';
   count_by: number | null; // a person, or every stock keeper
+  /** The day of the count (0 is Sunday; for a monthly count, the first such day of the month) and its hours, in Addis Ababa time. */
+  count_day: number;
+  count_from: string;
+  count_to: string;
   terms: string;
   bank_accounts: BankAccount[];
 }
@@ -400,6 +425,9 @@ export const DEFAULT_SETTINGS: Settings = {
   extra_material: 'ask',
   count_every: 'month',
   count_by: null,
+  count_day: 1,
+  count_from: '09:00',
+  count_to: '11:00',
   terms: 'Work starts after design approval and advance payment.\nThe balance is due on delivery.',
   bank_accounts: [],
 };

@@ -10,7 +10,7 @@ import { DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { PaymentDialog } from './Money.tsx';
 import { NoteForm, NoteText } from './Notes.tsx';
-import { UseMaterialDialog } from './Stock.tsx';
+import { inStock, UseMaterialDialog } from './Stock.tsx';
 import { Due } from './Today.tsx';
 
 /** The next stage, when this person may move the job there. */
@@ -315,7 +315,7 @@ function ExtraDialog({ job, planned, onClose }: { job: Row; planned: ExpectedMat
     }}>
       <p>{free ? t('It leaves the stock now, and your reason is kept with it.') : t('The manager or finance answers, and the material leaves the stock when they approve.')}</p>
       <Choice label={t('Why')} value={form.kind} options={[['reprint', t('Reprint after a mistake')], ['extra', t('The planned amount is not enough')]]} onChange={(kind) => setForm({ ...form, kind })} />
-      <Field label={t('Material')}>{chosen ? <Picked name={chosen.name} onChange={() => setChosen(undefined)} /> : <Picker path="/materials" required problem={t('Choose a material from the list')} placeholder={t('Material')} sub={(row) => t('{n} in stock', { n: `${quantity(row.quantity)} ${t(row.unit)}` })} onPick={setChosen} />}</Field>
+      <Field label={t('Material')}>{chosen ? <Picked name={chosen.name} onChange={() => setChosen(undefined)} /> : <Picker path="/materials" required problem={t('Choose a material from the list')} placeholder={t('Material')} sub={inStock} onPick={setChosen} />}</Field>
       <Field label={`${t('Quantity')}${chosen ? ` (${t(chosen.unit)})` : ''}`}><NumberInput required positive value={form.qty} onChange={(qty) => setForm({ ...form, qty })} /></Field>
       <Field label={t('What happened')}><textarea required rows={2} placeholder={t('For example: The colour was wrong on two sheets')} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></Field>
     </FormDialog>
