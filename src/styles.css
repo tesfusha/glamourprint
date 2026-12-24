@@ -203,6 +203,7 @@
   .sr-label > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .spec-editor .question { grid-column: 1 / -1; } .question .quick { margin-top: 4px; } .question .quick button { border: 1px solid var(--line); } .question .hint.bad-text { color: var(--bad); } .question .quick .later { background: none; border-style: dashed; color: var(--muted); } .question .answer { width: 220px; max-width: 100%; }
   .spec-editor .add-opt { display: flex; gap: 6px; margin-top: 4px; }
+  .short-stock { margin: 6px 0 0; padding-inline-start: 18px; list-style: disc; display: grid; gap: 4px; }
   .expected-list { display: grid; }
   .expected-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
   .expected-row:last-child { border-bottom: 0; } .expected-row.done strong { text-decoration: line-through; color: var(--muted); }

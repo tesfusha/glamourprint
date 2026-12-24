@@ -99,6 +99,8 @@ export function seedDemo(db: Db) {
     const film = material('Lamination film, matte', 'Finishing', 'm', 260, 100, 38, 'Shelf C1');
     const stand = material('Roll-up stand 85×200 cm', 'Finishing', 'pcs', 14, 5, 1750, 'Store room');
     const mug = material('White sublimation mug', 'Blanks & gifts', 'pcs', 72, 48, 165, 'Store room');
+    // So that an order for more mugs than the stock has shows the warning.
+    run(db, "UPDATE services SET recipe = ? WHERE name = 'Ceramic mug'", JSON.stringify([{ material_id: mug, material_name: 'White sublimation mug', per_qty: 1, qty: 1 }]));
 
     type Stage = 'design' | 'approval' | 'printing' | 'finishing' | 'ready' | 'delivered';
     interface Sample { customer: number; title: string; items: Row[]; opened: number; due: number; stage: Stage; paid?: number; who?: User; urgent?: boolean; uses?: [number, number][]; discount?: number; proforma?: boolean; design?: 'gp'; method?: string; done?: number; note?: string }

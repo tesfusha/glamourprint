@@ -206,6 +206,22 @@ test('planned material that is not in the stock list still leaves the stock', as
   assert.equal(await reminded(), false);
 });
 
+test('an order says when the stock is not enough', async () => {
+  const mat = await newMaterial({ name: 'Short card 300g', unit: 'sheet', opening: 60 });
+  const service = await ok('owner', 'POST', '/services', { name: 'Short stock cards', category: 'Printing', unit: 'pcs', price: 600, active: true, recipe: [{ material_id: mat, material_name: 'Short card 300g', per_qty: 10, qty: 1 }, { material_id: null, material_name: 'Gold ribbon', per_qty: 100, qty: 1, unit: 'roll' }] });
+  const line = (qty: number) => ({ service_id: service.id, description: 'Short stock cards', qty, unit: 'pcs', unit_price: 600 });
+  const check = async (qty: number, who = 'sales') => (await ok(who, 'POST', '/stock-check', { items: [line(qty), { service_id: 5 }, {}] })).rows as Row[];
+  assert.deepEqual((await check(500)).map((row) => row.name), ['Gold ribbon'], 'enough card, and the ribbon is not in the stock list');
+  assert.deepEqual((await check(700)).find((row) => row.material_id === mat), { material_id: mat, name: 'Short card 300g', unit: 'sheet', need: 70, left: 60, promised: 0 });
+  assert.equal((await call('stock', 'POST', '/stock-check', { items: [] })).status, 403);
+  const customer = await newCustomer();
+  const job = await ok('manager', 'POST', '/jobs', { customer_id: customer, title: 'Takes 50', due_date: addDays(today, 3), items: [line(500)], discount: 0, vat_rate: 15 });
+  assert.deepEqual((await ok('manager', 'GET', `/jobs/${job.id}`)).shortages.map((row: Row) => row.name), ['Gold ribbon'], 'a job does not count against itself');
+  assert.deepEqual((await check(200)).find((row) => row.material_id === mat), { material_id: mat, name: 'Short card 300g', unit: 'sheet', need: 20, left: 60, promised: 50 }, 'what another job still takes is gone');
+  const asked = await ok('sales', 'POST', '/opportunities', { customer_id: customer, title: 'More cards', items: [line(700)] });
+  assert.equal((await ok('manager', 'GET', `/opportunities/${asked.id}`)).shortages.length, 2);
+});
+
 test('credit has a payment day, and finance is reminded until it is paid', async () => {
   const id = await newJob();
   await paid(id, 345000);

@@ -6,6 +6,7 @@ import { amount, bad, day, found, like, num, rowId, text, type Route } from '../
 import { mentioned, notify } from '../notify.ts';
 import { contactAnswered, customerFor, recordContact } from './customers.ts';
 import { checkSpecs, cleanSpecs, listedPrice, parseRecipe, parseSpecs, priceFields, readItems, recipeMaterial, refuseStale, saveItems } from './proformas.ts';
+import { itemShortages } from './shortages.ts';
 import { loadMaterial } from './stock.ts';
 
 const LIST = `SELECT o.id, o.number, o.title, o.status, o.urgent, o.needed_on, o.source, o.total, o.created_at, o.customer_id, c.name AS customer_name, u.name AS created_by_name,
@@ -76,6 +77,7 @@ export function opportunityRoutes(route: Route) {
           ...(can(user.role, 'costs') ? { costing: parsedCosting, suggested_materials: suggested } : {}),
         };
       }),
+      shortages: ['new', 'priced'].includes(opportunity.status) ? itemShortages(db, user, loadLines(db, id), id) : [],
       proforma: one(db, 'SELECT id, number, status, valid_until, total, approval FROM proformas WHERE id = ?', opportunity.proforma_id) ?? null,
     };
   });

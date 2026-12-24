@@ -7,7 +7,7 @@ import { ApiError, get, Link, may, navigate, params, send, session, settings, to
 import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Empty, Field, FileInput, FormDialog, Loading, MessageButtons, NumberInput, Page, Panel, Picked, Picker, ReasonDialog, remember, remembered, SearchBox, Select, ShareLinkButton, StageFill, Tabs, Tag, Person, Urgent } from '../ui.tsx';
 import { useCustomer, usePresetCustomer } from './Customers.tsx';
 import { DocDate, DocItems, PaperButtons, Sheet, Two } from './Document.tsx';
-import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
+import { blankPricing, ItemsPanel, ShortStock, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { PaymentDialog } from './Money.tsx';
 import { NoteForm, NoteText } from './Notes.tsx';
 import { inStock, UseMaterialDialog } from './Stock.tsx';
@@ -434,6 +434,7 @@ export function JobPage({ id }: { id: number }) {
           </div>
         </div>
       )}
+      <ShortStock rows={data.shortages} />
       <section className="job-head" style={patch(job)} aria-label={t('At a glance')}><div><span className="muted">{t('Stage')}</span><StageFill job={job} /></div>
         <div><span className="muted">{t('Due date')}</span><strong><Due day={job.due_date} done={!open || job.stage === 'delivered'} /></strong></div><div><span className="muted">{t('Assigned to')}</span><strong>{job.assignee ?? t('Nobody yet')}</strong></div>
         <div><span className="muted">{t('Design')}</span><strong>{t(DESIGN_BY_LABEL[(job.design_by ?? 'none') as DesignBy])}</strong></div>

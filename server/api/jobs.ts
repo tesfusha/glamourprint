@@ -5,6 +5,7 @@ import { notify } from '../notify.ts';
 import { customerFor } from './customers.ts';
 import { checkSpecs, loadItems, offList, priceFields, readItems, refuseStale, resolveExpectedMaterials, samePrices, saveItems } from './proformas.ts';
 import { countingNow, loadMaterial, move as stockMove, NOT_ENOUGH } from './stock.ts';
+import { jobShortages } from './shortages.ts';
 import { designsOf, hasDesign, retireDesigns } from './designs.ts';
 
 const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'confirmed', 'balance', 'unit_price', 'line_total', 'unit_cost', 'deposit_needed', 'credit_due', 'credit_follow_on', 'credit_by', 'credit_name', 'handover_due'];
@@ -148,6 +149,7 @@ export function jobRoutes(route: Route) {
       materials,
       designs: designsOf(db, id),
       expected_materials: parseExpected(job.expected_materials),
+      shortages: jobShortages(db, user, job),
       watching,
       watchers,
       requests: all(db, `SELECT r.*, a.name, a.unit, u.name AS user_name, d.name AS decided_by_name FROM material_requests r JOIN materials a ON a.id = r.material_id LEFT JOIN users u ON u.id = r.created_by LEFT JOIN users d ON d.id = r.decided_by WHERE r.job_id = ? ORDER BY r.id DESC`, id),

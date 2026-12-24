@@ -6,7 +6,7 @@ import { lang, t } from '../i18n.ts';
 import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs, Urgent } from '../ui.tsx';
 import { ContactDialog, useCustomer, usePresetCustomer } from './Customers.tsx';
-import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
+import { blankPricing, ItemsPanel, ShortStock, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { NotesPanel, NoteText } from './Notes.tsx';
 import { Due } from './Today.tsx';
 
@@ -293,6 +293,7 @@ export function OpportunityPage({ id }: { id: number }) {
         {proforma && <span><Link to={`/proformas/${proforma.id}`}>{proforma.number}</Link> <ProformaTag proforma={proforma} /></span>}
         {row.status === 'lost' && row.lost_reason && <span>{t('Reason')}: {row.lost_reason}</span>}</div>
       {row.status === 'new' && !pricing && <div className="notice">{t('The sales manager was asked for a price. You get a notification when it is ready.')}</div>}
+      <ShortStock rows={data.shortages} />
       <div className={pricing ? 'stack' : 'columns'}>
         {pricing && <Request row={row} />}
         {pricing ? <PriceForm key={row.id} opportunity={row} items={items} onDone={() => setRepricing(false)} /> : (

@@ -997,4 +997,9 @@ export const am: Record<string, string> = {
   'This is not in the stock list. Choose the material that was given.': 'ይህ ስቶክ ዝርዝር ውስጥ የለም። የተሰጠውን ዕቃ ይምረጡ።',
   '“{name}” is not in the stock list. Choose what was really given, so the stock goes down.': '“{name}” ስቶክ ዝርዝር ውስጥ የለም። ስቶኩ እንዲቀንስ በእውነት የተሰጠውን ይምረጡ።',
   'Planned: {n}': 'የታቀደው፦ {n}',
+  'The stock does not have enough for this': 'ስቶክ ውስጥ ለዚህ በቂ ዕቃ የለም',
+  'Not enough': 'አይበቃም',
+  '{n} is needed': '{n} ያስፈልጋል',
+  '{n} is in stock': '{n} ስቶክ ውስጥ አለ',
+  '{n} is for other jobs': '{n} ለሌሎች ሥራዎች የተያዘ ነው',
 };

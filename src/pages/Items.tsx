@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Palette, Plus, Trash2 } from '../icons.ts';
 import { nearest } from '../find.ts';
 import { ASK_LATER, DESIGN_BY_LABEL, manyOf, NOTHING, lineTotal, listPrice as priceOf, money, quantity, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
-import { may, send, settings, toast, useApi, type Row } from '../lib.tsx';
+import { may, send, settings, toast, useApi, useDebounced, type Row } from '../lib.tsx';
 import { Button, Combo, Field, MoneyInput, NumberInput, Panel, Select } from '../ui.tsx';
 
 export interface DraftItem {
@@ -195,6 +195,29 @@ function SpecEditor({ item, service, onChange, onAddFee, prices, mustAsk }: { mu
   );
 }
 
+/** What the stock does not have for this work. It warns and does not stop anybody: the material can still be bought. */
+export function ShortStock({ rows }: { rows?: Row[] }) {
+  if (!rows?.length) return null;
+  const amount = (value: number, row: Row) => `${quantity(value)} ${t(row.unit)}`;
+  return (
+    <div className="notice bad" role="status"><p><strong>{t('The stock does not have enough for this')}</strong></p>
+      <ul className="short-stock">{rows.map((row) => <li key={row.material_id ?? row.name}><strong>{row.name}</strong> · {[row.material_id === null ? t('Not in the stock list') : row.left <= 0 ? t('Out of stock') : t('Not enough'), t('{n} is needed', { n: amount(row.need, row) }), row.material_id !== null && row.left > 0 && t('{n} is in stock', { n: amount(row.left, row) }), row.promised > 0 && t('{n} is for other jobs', { n: amount(row.promised, row) })].filter(Boolean).join(' · ')}</li>)}</ul></div>
+  );
+}
+/** The same, asked while the order is typed. */
+function LiveShortStock({ items }: { items: DraftItem[] }) {
+  const asked = useDebounced(JSON.stringify(items.filter((item) => item.service_id && item.qty).map(({ service_id, qty, unit, width, height, specs }) => ({ service_id, qty, unit, width, height, specs }))), 400);
+  const [rows, setRows] = useState<Row[]>([]);
+  useEffect(() => {
+    if (asked === '[]') { setRows([]); return; }
+    let current = true;
+    // Only a hint: when it cannot be asked, the order is still saved.
+    send('POST', '/stock-check', { items: JSON.parse(asked) }).then((answer) => { if (current) setRows(answer.rows); }).catch(() => {});
+    return () => { current = false; };
+  }, [asked]);
+  return rows.length ? <div className="panel-body"><ShortStock rows={rows} /></div> : null;
+}
+
 /** With `prices` off, only what is wanted is asked. With `approval` on, prices off the list say what happens next. */
 export function ItemsPanel({ value, onChange, prices = true, approval, mustAsk }: { value: Pricing; onChange: (value: Pricing) => void; mustAsk?: boolean; prices?: boolean; approval?: boolean }) {
   const { data } = useApi('/services');
@@ -254,6 +277,7 @@ export function ItemsPanel({ value, onChange, prices = true, approval, mustAsk }
           );
         })}
       </div>
+      <LiveShortStock items={value.items} />
       <div className="add-item"><Button icon={Plus} onClick={() => onChange({ ...value, items: [...value.items, blankItem()] })}>{t('Add item')}</Button></div>
       {approval && prices && !may('prices.set') && <p className="panel-note">{t('The sales manager approves every price before the customer hears it.')}</p>}
     </Panel>

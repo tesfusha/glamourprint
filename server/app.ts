@@ -12,6 +12,7 @@ import { opportunityRoutes } from './api/opportunities.ts';
 import { proformaRoutes } from './api/proformas.ts';
 import { jobRoutes } from './api/jobs.ts';
 import { designFiles, designRoutes } from './api/designs.ts';
+import { shortageRoutes } from './api/shortages.ts';
 import { stockRoutes } from './api/stock.ts';
 import { moneyRoutes } from './api/money.ts';
 import { purchaseRoutes } from './api/purchases.ts';
@@ -168,6 +169,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   designRoutes(route);
   designFiles(api, db, options.files ?? join(tmpdir(), 'glamour-designs'), signedIn);
   stockRoutes(route);
+  shortageRoutes(route);
   purchaseRoutes(route);
   moneyRoutes(route);
   adminRoutes(route);
