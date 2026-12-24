@@ -4,7 +4,7 @@ import { EXPENSE_CATEGORIES, formatDate, lineTotal, money, PAYMENT_METHODS, quan
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, get, Link, may, navigate, params, send, session, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, Choice, DateField, Empty, Field, FormDialog, Loading, MessageButtons, MoneyInput, NumberInput, Page, Panel, Picker, PurchaseTag, ReasonDialog, SearchBox, Select, Tabs } from '../ui.tsx';
-import { DocCustomer, DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
+import { DocCustomer, DocDate, DocItems, PaperButtons, Sheet, Two } from './Document.tsx';
 import { VatTag } from './Closing.tsx';
 import { NotesPanel } from './Notes.tsx';
 import { MaterialDialog } from './Stock.tsx';
@@ -238,7 +238,7 @@ export function PurchaseOrder({ id }: { id: number }) {
   if (!data) return <Page title={t('Purchase order')} back={back}><Loading error={error} /></Page>;
   const { purchase, supplier, items } = data;
   return (
-    <Page title={t('Purchase order')} back={back} actions={<Button kind="primary" icon={Printer} onClick={() => printSheet(`${purchase.number} ${supplier.name}`)}>{t('Print or save PDF')}</Button>}>
+    <Page title={t('Purchase order')} back={back} actions={<PaperButtons main name={`${purchase.number} ${supplier.name}`} />}>
       <Sheet title="Purchase order" am="የግዢ ትዕዛዝ" number={purchase.number} sign={[<Two en="Ordered by" am="ያዘዘው" />, <Two en="Supplier" am="አቅራቢ" />]}>
         <div className="doc-meta"><DocCustomer customer={supplier} label={<Two en="Supplier" am="አቅራቢ" />} /><dl className="facts"><dt><Two en="Date" am="ቀን" /></dt><dd><DocDate day={purchase.ordered_on} /></dd>{purchase.expected_on && <><dt><Two en="Deliver by" am="ማስረከቢያ" /></dt><dd><DocDate day={purchase.expected_on} /></dd></>}</dl></div>
         <DocItems items={items} />

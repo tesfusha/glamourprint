@@ -153,6 +153,8 @@ export const NOTICES = {
   design_ready: ['jobs', 'jobs.view', 'The design is finished. Show it to the customer: {title}'],
   design_changes: ['jobs', 'jobs.view', 'The design needs changes: {title}'],
   handover_ask: ['jobs', 'prices.set', 'May unpaid work be handed over? {title}'],
+  credit_given: ['money', 'money.all', 'Handed over on credit, to collect: {title}'],
+  credit_moved: ['money', 'money.view', 'The payment day changed: {title}'],
   handover_refused: ['jobs', 'money.view', 'Do not hand over before it is paid: {title}'],
   job_assigned: ['jobs', 'jobs.view', 'You are assigned to {title}'],
   job_sent_design: ['jobs', 'jobs.view', 'Sent to design: {title}'],

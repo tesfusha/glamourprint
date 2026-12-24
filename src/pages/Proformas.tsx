@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Palette, Pencil, Phone, Plus, Printer, Save, Send, Trash2 } from '../icons.ts';
-import { addDays, amountInWords, depositNeeded, DESIGN_BY_LABEL, formatDate, formatTime, money, shownStatus, todayInAddis, type DesignBy } from '../../shared/domain.ts';
+import { Check, Copy, Download, Eye, EyeOff, Palette, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
+import { addDays, amountInWords, billedQuantity, depositNeeded, DESIGN_BY_LABEL, formatDate, formatTime, money, quantity, shownStatus, todayInAddis, type DesignBy, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Dialog, Empty, Field, Flow, FormDialog, Loading, MessageButtons, Page, Panel, ProformaTag, ReasonDialog, SearchBox, ShareLinkButton, Tabs } from '../ui.tsx';
 import { ContactDialog, useCustomer, usePresetCustomer } from './Customers.tsx';
-import { DocCustomer, DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
+import { DocCustomer, DocDate, DocItems, PaperButtons, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { StaffSelect } from './Jobs.tsx';
 import { NotesPanel } from './Notes.tsx';
@@ -111,6 +111,8 @@ function AcceptDialog({ proforma, items, urgent, needed, onClose }: { urgent: bo
 
 export function ProformaPage({ id }: { id: number }) {
   const { data, error } = useApi(`/proformas/${id}`);
+  // The paper stays closed until somebody wants to see it. On a phone it would fill the whole screen.
+  const [viewing, setViewing] = useState(false);
   const [dialog, setDialog] = useState<'accept' | 'send' | 'decline' | 'delete' | 'return' | 'contact' | null>(null);
   const back = <Link to="/proformas">{t('Proformas')}</Link>;
   if (!data) return <Page title={t('Proforma')} back={back}><Loading error={error} /></Page>;
@@ -129,7 +131,6 @@ export function ProformaPage({ id }: { id: number }) {
   const moreItems = [
     ...(may('customers.edit') ? [{ key: 'contact', label: t('Record a contact'), icon: Phone, run: () => setDialog('contact') }] : []),
     ...(edit ? [{ key: 'dup', label: t('Duplicate'), icon: Copy, run: async () => { const copy = await send('POST', `/proformas/${id}/duplicate`); navigate(`/proformas/${copy.id}/edit`); } }] : []),
-    ...(agreed ? [{ key: 'print', label: t('Print or save PDF'), icon: Printer, run: () => printSheet(`${proforma.number} ${customer.name}`) }] : []),
     ...(edit && proforma.status === 'sent' ? [{ key: 'decline', label: t('Customer declined'), danger: true, run: () => setDialog('decline') }] : []),
     ...(edit && proforma.status === 'declined' ? [{ key: 'reopen', label: t('Reopen'), run: () => setStatus('sent') }] : []),
     ...(edit && proforma.status === 'draft' ? [{ key: 'delete', label: t('Delete draft'), icon: Trash2, danger: true, run: () => setDialog('delete') }] : []),
@@ -162,7 +163,17 @@ export function ProformaPage({ id }: { id: number }) {
           {proforma.discount > 0 && <tr><td>{t('Discount')}</td><td className="num">—</td><td className="num"><strong>−{money(proforma.discount)}</strong></td></tr>}
           {vatDiffers && <tr><td>{t('VAT')}</td><td className="num">{company.vat_rate}%</td><td className="num"><strong>{proforma.vat_rate}%</strong></td></tr>}</tbody></table>}
         <p className="panel-note">{t('It cannot be printed, sent or accepted until then')}</p></section>}
-      <Sheet stamp={agreed ? undefined : <Two en="NOT APPROVED YET" am="ገና አልጸደቀም" />} title="Proforma invoice" am="ፕሮፎርማ ኢንቮይስ" number={proforma.number} sign={[<><Two en="Authorised signature and stamp" am="ፊርማ እና ማህተም" /></>, <><Two en="Customer acceptance" am="የደንበኛ ስምምነት" /></>]}>
+      <Panel title={t('Proforma')} className="no-print" side={<div className="actions">
+        <Button icon={viewing ? EyeOff : Eye} aria-expanded={viewing} onClick={() => setViewing(!viewing)}>{viewing ? t('Close the paper') : t('View the paper')}</Button>
+        {agreed && <PaperButtons name={`${proforma.number} ${customer.name}`} />}</div>}>
+        {!viewing && <><dl className="facts panel-body"><dt>{t('Customer')}</dt><dd>{customer.name}</dd><dt>{t('Date')}</dt><dd>{formatDate(proforma.issue_date, lang())}</dd><dt>{t('Valid until')}</dt><dd>{formatDate(proforma.valid_until, lang())}</dd>{proforma.delivery_time && <><dt>{t('Delivery')}</dt><dd>{proforma.delivery_time}</dd></>}</dl>
+          <table className="table stackable"><thead><tr><th>{t('Item')}</th><th className="num">{t('Amount')}</th></tr></thead><tbody>
+            {items.map((item: Row) => <tr key={item.id}><td><strong>{item.description}</strong><span className="sub">{quantity(billedQuantity(item as LineItem))} {t(item.unit)} × {money(item.unit_price)}</span></td><td className="num">{money(item.line_total)}</td></tr>)}
+            {proforma.discount > 0 && <tr><td>{t('Discount')}</td><td className="num">−{money(proforma.discount)}</td></tr>}
+            {proforma.vat_rate > 0 && <tr><td>{t('VAT')} {proforma.vat_rate}%</td><td className="num">{money(proforma.vat)}</td></tr>}
+            <tr><td><strong>{t('Total')}</strong></td><td className="num"><strong>{money(proforma.total)}</strong></td></tr></tbody></table></>}
+      </Panel>
+      <Sheet closed={!viewing} stamp={agreed ? undefined : <Two en="NOT APPROVED YET" am="ገና አልጸደቀም" />} title="Proforma invoice" am="ፕሮፎርማ ኢንቮይስ" number={proforma.number} sign={[<><Two en="Authorised signature and stamp" am="ፊርማ እና ማህተም" /></>, <><Two en="Customer acceptance" am="የደንበኛ ስምምነት" /></>]}>
         <div className="doc-meta"><DocCustomer customer={customer} />
           <dl className="facts"><dt><Two en="Date" am="ቀን" /></dt><dd><DocDate day={proforma.issue_date} /></dd><dt><Two en="Valid until" am="የሚያበቃው" /></dt><dd><DocDate day={proforma.valid_until} /></dd>
             {proforma.delivery_time && <><dt><Two en="Delivery" am="ማስረከቢያ" /></dt><dd>{proforma.delivery_time}</dd></>}{proforma.created_by_name && <><dt><Two en="Prepared by" am="ያዘጋጀው" /></dt><dd>{proforma.created_by_name}</dd></>}</dl></div>

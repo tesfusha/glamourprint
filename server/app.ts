@@ -122,6 +122,20 @@ export function createApp(db: Db, options: AppOptions = {}) {
     log(db, user.id, 'Changed their password');
     res.json({ ok: true });
   });
+  // The company logo from this address. A browser may not put a picture from another website into a PDF.
+  let kept: { from: string; type: string; body: Buffer } | null = null;
+  api.get('/logo', async (req, res) => {
+    signedIn(req);
+    const { logo } = getSettings(db);
+    if (kept?.from !== logo) {
+      kept = null;
+      const answer = logo.startsWith('https://') ? await fetch(logo, { redirect: 'error', signal: AbortSignal.timeout(8000) }).catch(() => null) : null;
+      const type = answer?.headers.get('content-type')?.split(';')[0] ?? '';
+      if (!answer?.ok || !/^image\/(png|jpeg|webp)$/.test(type) || Number(answer.headers.get('content-length')) > 3_000_000) throw new HttpError(404, 'Page not found');
+      kept = { from: logo, type, body: Buffer.from(await answer.arrayBuffer()) };
+    }
+    res.set({ 'Content-Type': kept!.type, 'Cache-Control': 'no-cache' }).send(kept!.body);
+  });
   api.get('/backup', (req, res, next) => {
     const user = signedIn(req);
     if (!can(user.role, 'admin')) throw new HttpError(403, 'Your account cannot do this');

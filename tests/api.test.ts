@@ -167,7 +167,8 @@ test('handing over an unpaid job needs a clear decision', async () => {
   assert.equal((await call('sales', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true, unpaid_reason: 'Trusted' })).status, 400);
   assert.equal((await call('sales', 'POST', `/jobs/${id}/handover`, {})).status, 400, 'a reason is required');
   const waits = async () => (await ok('manager', 'GET', '/today')).todo.some((row: Row) => row.kind === 'handover' && row.link === `/jobs/${id}`);
-  await ok('sales', 'POST', `/jobs/${id}/handover`, { reason: 'Pays on Friday' });
+  await ok('sales', 'POST', `/jobs/${id}/handover`, { reason: 'Pays on Friday', credit_due: addDays(today, 2) });
+  assert.equal((await ok('manager', 'GET', `/jobs/${id}`)).job.handover_due, addDays(today, 2));
   assert.equal((await news('manager'))[0].detail, 'Pays on Friday');
   assert.ok(await waits());
   assert.equal((await call('sales', 'POST', `/jobs/${id}/handover/refuse`, { reason: 'x' })).status, 403);
@@ -175,10 +176,42 @@ test('handing over an unpaid job needs a clear decision', async () => {
   await ok('manager', 'POST', `/jobs/${id}/handover/refuse`, { reason: 'Late last time' });
   assert.deepEqual([(await news('sales'))[0].notice, (await news('sales'))[0].detail, await waits()], ['handover_refused', 'Late last time', false]);
   assert.equal((await call('manager', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true })).status, 400);
-  await ok('manager', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true, unpaid_reason: 'The owner agreed' });
+  await ok('manager', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true, unpaid_reason: 'The owner agreed', credit_due: addDays(today, 3) });
   assert.ok((await ok('sales', 'GET', `/jobs/${id}`)).events[0].note.includes('The owner agreed'));
   assert.equal((await call('production', 'POST', `/jobs/${id}/stage`, { stage: 'printing' })).status, 400);
   assert.ok((await ok('finance', 'GET', '/unpaid')).rows.some((row: Row) => row.id === id));
+});
+
+test('the logo is served only to people who signed in, and only as a picture', async () => {
+  assert.equal((await call('nobody', 'GET', '/logo')).status, 401);
+  const stored = db.prepare("SELECT value FROM settings WHERE key = 'logo'").get();
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('logo', '\"\"')").run();
+  assert.equal((await call('sales', 'GET', '/logo')).status, 404, 'no logo');
+  if (stored) db.prepare("UPDATE settings SET value = ? WHERE key = 'logo'").run((stored as Row).value); else db.prepare("DELETE FROM settings WHERE key = 'logo'").run();
+});
+
+test('credit has a payment day, and finance is reminded until it is paid', async () => {
+  const id = await newJob();
+  await paid(id, 345000);
+  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage, client_approved: true, client_note: 'By phone' });
+  const give = (extra: Row) => call('manager', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true, unpaid_reason: 'Regular customer', ...extra });
+  assert.deepEqual([(await give({})).status, (await give({ credit_due: addDays(today, -1) })).status], [400, 400], 'credit needs a day that has not passed');
+  assert.equal((await give({ credit_due: addDays(today, 10), credit_follow_on: today })).status, 200);
+  assert.equal((await news('finance'))[0].notice, 'credit_given');
+  const asks = async (who = 'finance', kind = 'collect_credit') => (await ok(who, 'GET', '/today')).todo.some((row: Row) => row.kind === kind && row.link === `/jobs/${id}`);
+  assert.equal(await asks(), true);
+  assert.equal((await ok('finance', 'GET', '/unpaid')).rows.find((row: Row) => row.id === id).credit_due, addDays(today, 10));
+  assert.ok(!('credit_due' in (await ok('production', 'GET', `/jobs/${id}`)).job), 'the workshop does not see who owes');
+  const follow = (who: string, extra: Row) => call(who, 'POST', `/jobs/${id}/credit`, { note: 'Will pay soon', credit_follow_on: addDays(today, 3), ...extra });
+  assert.deepEqual([(await follow('sales', {})).status, (await follow('finance', { note: '' })).status, (await follow('finance', { credit_due: addDays(today, 20) })).status], [403, 400, 400]);
+  assert.equal((await follow('finance', { credit_due: addDays(today, 10) })).status, 200);
+  assert.equal(await asks(), false, 'asked today, and again in three days');
+  assert.equal((await follow('manager', { credit_due: addDays(today, 20) })).status, 200);
+  assert.equal((await news('finance'))[0].notice, 'credit_moved');
+  db.prepare('UPDATE jobs SET credit_due = ?, credit_follow_on = ? WHERE id = ?').run(addDays(today, -1), addDays(today, -1), id);
+  assert.deepEqual([await asks(), await asks('manager', 'credit_late')], [true, true]);
+  await paid(id, 345000);
+  assert.deepEqual([await asks(), await asks('manager', 'credit_late'), (await follow('finance', {})).status], [false, false, 400], 'paid, so nobody is asked any more');
 });
 
 test('a job moved by someone else is not moved twice', async () => {
@@ -1017,7 +1050,7 @@ test('every product asks its own questions, and the price waits for the answers'
 test('a database from before gets the questions, and keeps choices somebody filled in', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'glamour-')), 'ask.db');
   const first = openDb(file);
-  first.exec("UPDATE services SET options = '[]' WHERE catalog_id = 'paperback-book'; UPDATE services SET options = '[{\"name\":\"Mine\",\"choices\":[\"X\"]}]' WHERE catalog_id = 'magazine'; " + ['opportunities', 'notifications', 'comments', 'job_events'].map((table) => `ALTER TABLE ${table} DROP COLUMN urgent;`).join(' ') + ' DROP TABLE designs;' + ['design_feedback', 'handover_reason', 'handover_by', 'handover_at'].map((column) => `ALTER TABLE jobs DROP COLUMN ${column};`).join(' ') + " PRAGMA user_version = 7;");
+  first.exec("UPDATE services SET options = '[]' WHERE catalog_id = 'paperback-book'; UPDATE services SET options = '[{\"name\":\"Mine\",\"choices\":[\"X\"]}]' WHERE catalog_id = 'magazine'; " + ['opportunities', 'notifications', 'comments', 'job_events'].map((table) => `ALTER TABLE ${table} DROP COLUMN urgent;`).join(' ') + ' DROP TABLE designs;' + ['design_feedback', 'handover_reason', 'handover_by', 'handover_at', 'handover_due', 'credit_due', 'credit_follow_on', 'credit_by'].map((column) => `ALTER TABLE jobs DROP COLUMN ${column};`).join(' ') + " PRAGMA user_version = 7;");
   first.close();
   const now = openDb(file);
   const names = (id: string) => JSON.parse(now.prepare('SELECT options FROM services WHERE catalog_id = ?').get(id)!.options as string).map((group: Row) => group.name);

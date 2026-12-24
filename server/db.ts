@@ -345,6 +345,11 @@ export const MIGRATIONS = [
   ALTER TABLE jobs ADD COLUMN handover_reason TEXT NOT NULL DEFAULT '';
   ALTER TABLE jobs ADD COLUMN handover_by INTEGER REFERENCES users(id);
   ALTER TABLE jobs ADD COLUMN handover_at TEXT;`,
+  // Work handed over on credit: the day the customer pays, and the day finance asks again.
+  `ALTER TABLE jobs ADD COLUMN handover_due TEXT;
+  ALTER TABLE jobs ADD COLUMN credit_due TEXT;
+  ALTER TABLE jobs ADD COLUMN credit_follow_on TEXT;
+  ALTER TABLE jobs ADD COLUMN credit_by INTEGER REFERENCES users(id);`,
 ];
 const TEMPLATES_VERSION = 3;
 const CATALOG_VERSION = 4;

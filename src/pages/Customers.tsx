@@ -103,7 +103,7 @@ export function CustomersPage() {
       {!data ? <Loading error={error} /> : (
         <Panel>{data.rows.length ? (
           <table className="table stackable"><thead><tr><th>{t('Customer')}</th><th>{t('Phone')}</th><th className="num">{t('Open jobs')}</th><th className="num">{t('Balance due')}</th></tr></thead>
-            <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/customers/${row.id}`}>{row.name}</Link><span className="sub">{row.contact_person}</span></td><td className="num" style={{ textAlign: 'left' }}>{row.phone}</td><td className="num hide-small">{row.open_jobs || '—'}</td><td className="num">{row.balance ? money(row.balance) : '—'}</td></tr>)}</tbody></table>
+            <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/customers/${row.id}`}>{row.name}</Link><span className="sub">{row.contact_person}</span></td><td className="num" style={{ textAlign: 'left' }}>{row.phone}</td><td className="num hide-small">{row.open_jobs || '—'}</td><td data-label={t('Balance due')} className="num">{row.balance ? money(row.balance) : '—'}</td></tr>)}</tbody></table>
         ) : <Empty action={!q && !show && may('customers.edit') && <Button kind="primary" icon={Plus} onClick={() => setDialog('new')}>{t('New customer')}</Button>}>{q || show ? t('No customer matches') : t('No customers yet. Add the first one, or import a list from Excel.')}</Empty>}
           {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}</Panel>
       )}
@@ -143,7 +143,7 @@ export function CustomerPage({ id }: { id: number }) {
       <div className="columns">
         <div className="stack">
           <Panel title={t('Jobs')}>{jobs.length ? <table className="table stackable"><thead><tr><th>{t('Job')}</th><th>{t('Stage')}</th><th className="num">{t('Total')}</th><th className="num">{t('Balance due')}</th></tr></thead><tbody>
-            {jobs.map((job: Row) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link><span className="sub">{job.number}</span></td><td><StageTag job={job} /></td><td className="num hide-small">{money(job.total)}</td><td className="num">{job.balance ? money(job.balance) : '—'}</td></tr>)}</tbody></table> : <Empty>{t('No jobs yet')}</Empty>}</Panel>
+            {jobs.map((job: Row) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link><span className="sub">{job.number}</span></td><td><StageTag job={job} /></td><td className="num hide-small">{money(job.total)}</td><td data-label={t('Balance due')} className="num">{job.balance ? money(job.balance) : '—'}</td></tr>)}</tbody></table> : <Empty>{t('No jobs yet')}</Empty>}</Panel>
           {opportunities.length > 0 && <Panel title={t('Opportunities')}><table className="table stackable"><thead><tr><th>{t('Opportunity')}</th><th>{t('Status')}</th></tr></thead><tbody>
             {opportunities.map((row: Row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link><span className="sub">{row.number}</span></td><td><OpportunityTag status={row.status} /></td></tr>)}</tbody></table></Panel>}
           <Panel title={t('Proformas')}>{proformas.length ? <table className="table stackable"><thead><tr><th>{t('Proforma')}</th><th>{t('Status')}</th><th className="num">{t('Total')}</th></tr></thead><tbody>

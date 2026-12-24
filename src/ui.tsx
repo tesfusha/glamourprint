@@ -41,7 +41,7 @@ const BUTTON = {
   primary: ['primary', 'text-on-accent'], plain: ['secondary', ''], danger: ['danger', ''],
   quiet: ['secondary', 'border-transparent bg-transparent text-text-secondary shadow-none hover:border-transparent hover:bg-background-secondary-hover hover:text-text-primary'],
 } as const;
-export function Button({ icon, kind = 'plain', children, className = '', ...rest }: { icon?: Icon; kind?: keyof typeof BUTTON } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+export function Button({ icon, kind = 'plain', children, className = '', ...rest }: { icon?: Icon; kind?: keyof typeof BUTTON; ref?: React.Ref<HTMLButtonElement> } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const [variant, look] = BUTTON[kind];
   return <BoardButton {...rest} variant={variant} leadingIcon={icon} className={`button ${kind} gap-1 ${look} ${className}`}>{children}</BoardButton>;
 }
@@ -618,9 +618,7 @@ export function ActionMenu({ label, items }: { label?: string; items: { key: str
   if (!items.length) return null;
   return (
     <>
-      <button ref={trigger} type="button" className="button plain icon-only-small" aria-haspopup="menu" aria-expanded={open} aria-label={label ?? t('More options')} onClick={() => setOpen((was) => !was)}>
-        <MoreVertical size={18} aria-hidden /><span>{label ?? t('More')}</span>
-      </button>
+      <Button ref={trigger} icon={MoreVertical} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={label ?? t('More options')} onClick={() => setOpen((was) => !was)}>{label ?? t('More')}</Button>
       {open && (
         <FloatingSheet anchor={trigger} onClose={() => setOpen(false)} title={label ?? t('More options')}>
           <ul className="select-list" role="menu">

@@ -3,8 +3,8 @@ import { AtSign, Check, ChevronDown, CheckCheck } from '../icons.ts';
 import { Avatar } from '@/components/base/avatar/avatar';
 import { formatTime, NOTICES, ROLES, SECTIONS, type Notice, type Role, type Section } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
-import { Link, send, toast, useApi, type Row } from '../lib.tsx';
-import { ActionButton, Empty, Loading, Page, Panel, remember, remembered, Tabs, Urgent } from '../ui.tsx';
+import { Link, navigate, send, toast, useApi, type Row } from '../lib.tsx';
+import { ActionButton, Button, Empty, Loading, Page, Panel, remember, remembered, Tabs, Urgent } from '../ui.tsx';
 
 /** The sentence for one notification. Only names of stages are translated; titles stay as people typed them. */
 export function noticeText(row: Row) {
@@ -77,7 +77,7 @@ export function NoticeRow({ row }: { row: Row }) {
             <Check size={16} aria-hidden />
           </button>
         )}
-        {row.link && <Link to={row.link} className="button plain notice-view">{t('View')}</Link>}
+        {row.link && <Button className="notice-view" onClick={() => navigate(row.link)}>{t('View')}</Button>}
       </div>
     </li>
   );

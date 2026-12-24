@@ -137,7 +137,7 @@ export function seedDemo(db: Db) {
         if (step === 1 && sample.design) post('/jobs/:id/designs', designer, { url: 'https://drive.google.com/sample-design', note: 'Two colour options' }, id);
         // A regular customer may start with less than the advance, which only the sales manager allows.
         const early = step === 1 && share < 0.5;
-        post('/jobs/:id/stage', early ? manager : step < 3 ? designer : step < 5 ? printer : share < 1 ? manager : desk, { stage: path[step], client_approved: true, client_note: 'Approved on Telegram', ...(step === 5 && share < 1 ? { allow_unpaid: true, unpaid_reason: 'Regular customer, pays at the end of the month' } : {}), ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
+        post('/jobs/:id/stage', early ? manager : step < 3 ? designer : step < 5 ? printer : share < 1 ? manager : desk, { stage: path[step], client_approved: true, client_note: 'Approved on Telegram', ...(step === 5 && share < 1 ? { allow_unpaid: true, unpaid_reason: 'Regular customer, pays at the end of the month', credit_due: today } : {}), ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
       }
       // Spread the history over the days between opening and now.
       const events = db.prepare('SELECT id FROM job_events WHERE job_id = ? ORDER BY id').all(id) as Row[];

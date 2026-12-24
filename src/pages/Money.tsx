@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Check, Download, Plus, Printer } from '../icons.ts';
+import { Check, Download, Plus } from '../icons.ts';
 import { amountInWords, EXPENSE_CATEGORIES, formatDate, money, PAYMENT_METHODS, STAGE_LABEL, todayInAddis, vatInside, type Stage } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, Link, may, params, send, settings, toast, useApi, useDebounced, type Row } from '../lib.tsx';
 import { Button, Choice, DateField, Empty, Field, FormDialog, Loading, MoneyInput, Page, Panel, ReasonDialog, ActionButton, SearchBox, Select, Tabs, Tag } from '../ui.tsx';
-import { DocCustomer, DocDate, printSheet, Sheet, Two } from './Document.tsx';
+import { CreditDialog } from './Jobs.tsx';
+import { Due } from './Today.tsx';
+import { DocCustomer, DocDate, PaperButtons, Sheet, Two } from './Document.tsx';
 
 export function PaymentDialog({ job, refund = false, onClose }: { job: Row; refund?: boolean; onClose: () => void }) {
   // Before work starts the customer pays the advance, not the whole price.
@@ -47,15 +49,17 @@ export function MoneyPage({ tab }: { tab: string }) {
 function Unpaid() {
   const { data, error } = useApi('/unpaid');
   const [paying, setPaying] = useState<Row | null>(null);
+  const [asking, setAsking] = useState<Row | null>(null);
   const total = (data?.rows ?? []).reduce((sum: number, row: Row) => sum + row.balance, 0);
   return (
-    <Page title={t('Unpaid jobs')} actions={<Button icon={Download} disabled={!data?.rows.length} onClick={() => downloadCsv('unpaid', ['Job', 'Title', 'Customer', 'Phone', 'Stage', 'Total', 'Paid', 'Balance'], data!.rows.map((row: Row) => [row.number, row.title, row.customer_name, row.customer_phone, STAGE_LABEL[row.stage as Stage], row.total / 100, row.paid / 100, row.balance / 100]))}>{t('Export')}</Button>}>
+    <Page title={t('Unpaid jobs')} actions={<Button icon={Download} disabled={!data?.rows.length} onClick={() => downloadCsv('unpaid', ['Job', 'Title', 'Customer', 'Phone', 'Stage', 'Total', 'Paid', 'Balance', 'Payment day', 'Follow up on'], data!.rows.map((row: Row) => [row.number, row.title, row.customer_name, row.customer_phone, STAGE_LABEL[row.stage as Stage], row.total / 100, row.paid / 100, row.balance / 100, row.credit_due ?? '', row.credit_follow_on ?? '']))}>{t('Export')}</Button>}>
       <div className="toolbar">{data && <span className="muted">{t('Customers owe {amount} birr', { amount: money(total) })}</span>}</div>
       {!data ? <Loading error={error} /> : <>
-        <Panel>{data.rows.length ? <table className="table stackable"><thead><tr><th>{t('Job')}</th><th>{t('Stage')}</th><th>{t('Customer')}</th><th className="num">{t('Paid')}</th><th className="num">{t('Balance due')}</th><th /></tr></thead>
-          <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/jobs/${row.id}`}>{row.title}</Link><span className="sub">{row.number}</span></td><td>{row.stage === 'delivered' ? <span className="bad-text">{t('Delivered {date}', { date: formatDate(row.delivered_at, lang()) })}</span> : t(STAGE_LABEL[row.stage as Stage])}</td><td>{row.customer_name}<span className="sub"><a href={`tel:${row.customer_phone}`}>{row.customer_phone}</a></span></td><td className="num hide-small">{money(row.paid)}</td><td className="num" style={{ gridColumn: 2 }}><strong>{money(row.balance)}</strong></td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button onClick={() => setPaying(row)}>{t('Record payment')}</Button></div></td></tr>)}</tbody></table>
+        <Panel>{data.rows.length ? <table className="table stackable"><thead><tr><th>{t('Job')}</th><th>{t('Stage')}</th><th>{t('Customer')}</th><th>{t('Payment day')}</th><th className="num">{t('Paid')}</th><th className="num">{t('Balance due')}</th><th /></tr></thead>
+          <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/jobs/${row.id}`}>{row.title}</Link><span className="sub">{row.number}</span></td><td>{row.stage === 'delivered' ? <span className="bad-text">{t('Delivered {date}', { date: formatDate(row.delivered_at, lang()) })}</span> : t(STAGE_LABEL[row.stage as Stage])}</td><td>{row.customer_name}<span className="sub"><a href={`tel:${row.customer_phone}`}>{row.customer_phone}</a></span></td><td>{row.credit_due ? <><Due day={row.credit_due} />{row.credit_follow_on && <span className="sub">{t('Follow up on {date}', { date: formatDate(row.credit_follow_on, lang()) })}</span>}</> : <span className="muted hide-small">—</span>}</td><td className="num hide-small">{money(row.paid)}</td><td className="num" style={{ gridColumn: 2 }}><strong>{money(row.balance)}</strong></td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}>{row.stage === 'delivered' && <Button kind="quiet" onClick={() => setAsking(row)}>{t('Follow up')}</Button>}<Button onClick={() => setPaying(row)}>{t('Record payment')}</Button></div></td></tr>)}</tbody></table>
           : <Empty>{t('Nobody owes you anything')}</Empty>}</Panel>
         {data.refunds.length > 0 && <Panel title={t('Paid on cancelled jobs')}><ul className="rows">{data.refunds.map((row: Row) => <li key={row.id}><div><Link to={`/jobs/${row.id}`}>{row.title}</Link><span className="sub">{row.customer_name} · {row.number}</span></div><div className="side num">{money(row.paid)}</div></li>)}</ul></Panel>}</>}
+      {asking && <CreditDialog job={asking} onClose={() => setAsking(null)} />}
       {paying && <PaymentDialog job={paying} onClose={() => setPaying(null)} />}
     </Page>
   );
@@ -98,7 +102,7 @@ export function ReceiptPage({ id }: { id: number }) {
   const refund = payment.amount < 0;
   const value = Math.abs(payment.amount);
   return (
-    <Page title={payment.number} back={back} actions={<>{may('payments.confirm') && !payment.confirmed_at && !payment.voided_at && <ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/payments/${id}/confirm`); toast(t('Payment confirmed')); }}>{t('It arrived')}</ActionButton>}{may('payments.void') && !payment.voided_at && <Button onClick={() => setVoiding(true)}>{t('Void')}</Button>}<Button icon={Printer} disabled={Boolean(payment.voided_at) || !payment.confirmed_at} onClick={() => printSheet(`${payment.number} ${customer.name}`)}>{t('Print or save PDF')}</Button></>}>
+    <Page title={payment.number} back={back} actions={<>{may('payments.confirm') && !payment.confirmed_at && !payment.voided_at && <ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/payments/${id}/confirm`); toast(t('Payment confirmed')); }}>{t('It arrived')}</ActionButton>}{may('payments.void') && !payment.voided_at && <Button onClick={() => setVoiding(true)}>{t('Void')}</Button>}<PaperButtons name={`${payment.number} ${customer.name}`} disabled={Boolean(payment.voided_at) || !payment.confirmed_at} /></>}>
       {!payment.voided_at && !payment.confirmed_at && <div className="notice">{may('payments.confirm') ? t('Check the bank, the wallet or the drawer. Press “It arrived” if the money is there, or void it if not.') : t('Finance checks that the money arrived. The voucher can be printed after that.')}</div>}
       {payment.confirmed_by_name && !payment.voided_at && <p className="muted no-print" style={{ marginBottom: 12 }}>{t('Confirmed by {name}', { name: payment.confirmed_by_name })}</p>}
       {payment.voided_at && <div className="notice bad">{t('Voided on {date}.', { date: formatDate(payment.voided_at, lang()) })} {payment.void_reason}</div>}

@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { billedQuantity, ethiopianDate, formatDate, formatSpecs, money, quantity, type LineItem } from '../../shared/domain.ts';
-import { settings, type Row } from '../lib.tsx';
+import { Download, Printer } from '../icons.ts';
+import { t } from '../i18n.ts';
+import { settings, toast, type Row } from '../lib.tsx';
+import { downloadPaper } from '../pdf.ts';
+import { ActionButton, Button } from '../ui.tsx';
 import { Logo } from '../App.tsx';
 
 // Printed papers go to customers and government offices, so their labels are always bilingual.
@@ -8,16 +12,16 @@ export const Two = ({ en, am }: { en: string; am: string }) => <>{en} <span clas
 
 /** A4 at 96 dots per inch, as in .sheet. */
 const PAPER_WIDTH = 794;
-export function Sheet({ title, am, number, children, short, sign, stamp }: { title: string; am: string; number: string; children: ReactNode; short?: boolean; sign?: [ReactNode, ReactNode]; stamp?: ReactNode }) {
+export function Sheet({ title, am, number, children, short, sign, stamp, closed }: { closed?: boolean; title: string; am: string; number: string; children: ReactNode; short?: boolean; sign?: [ReactNode, ReactNode]; stamp?: ReactNode }) {
   const company = settings();
   const board = useRef<HTMLDivElement>(null);
-  // The whole width of the paper shows in a narrow window. Below this size nobody could read it, so it scrolls instead.
+  // The whole width of the paper shows in a narrow window. On a phone it is small, but two fingers make it bigger, and the PDF opens in the phone's own reader.
   useLayoutEffect(() => {
     const fit = () => {
       const box = board.current!;
       const style = getComputedStyle(box);
       const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      box.style.setProperty('--paper-zoom', String(Math.max(0.55, Math.min(1, room / PAPER_WIDTH))));
+      box.style.setProperty('--paper-zoom', String(Math.max(0.4, Math.min(1, room / PAPER_WIDTH))));
     };
     fit();
     const watch = new ResizeObserver(fit);
@@ -25,7 +29,7 @@ export function Sheet({ title, am, number, children, short, sign, stamp }: { tit
     return () => watch.disconnect();
   }, []);
   return (
-    <div className="pasteboard" ref={board}><article className={short ? 'sheet short' : 'sheet'} lang="en">
+    <div className={closed ? 'pasteboard closed' : 'pasteboard'} ref={board}><article className={short ? 'sheet short' : 'sheet'} lang="en">
       {['tl', 'tr', 'bl', 'br'].map((corner) => <span key={corner} className={`crop ${corner}`} aria-hidden />)}
       {stamp && <><div className="doc-draft" aria-hidden>DRAFT</div><div className="doc-stamp">{stamp}</div></>}
       <header className="doc-head"><div className="doc-logo"><Logo /></div><div className="doc-title"><h2>{title}</h2><div className="am" lang="am">{am}</div><div className="no">{number}</div></div></header>
@@ -57,6 +61,12 @@ export function DocItems({ items, prices = true }: { items: Row[]; prices?: bool
           <td className="num">{quantity(billedQuantity(item as LineItem))}</td><td>{item.unit}</td>{prices && <><td className="num">{money(item.unit_price)}</td><td className="num">{money(item.line_total)}</td></>}</tr>;
       })}</tbody></table>
   );
+}
+/** The two ways a paper leaves the page. Both work while it is closed. */
+export function PaperButtons({ name, disabled, main }: { name: string; disabled?: boolean; main?: boolean }) {
+  return <>
+    <ActionButton kind={main ? 'primary' : undefined} icon={Download} disabled={disabled} run={async () => { await downloadPaper(name); toast(t('The PDF is in your downloads')); }}>{t('Download PDF')}</ActionButton>
+    <Button icon={Printer} disabled={disabled} onClick={() => printSheet(name)}>{t('Print')}</Button></>;
 }
 /** Prints the sheet. The page title becomes the suggested PDF file name. */
 export function printSheet(name: string) {

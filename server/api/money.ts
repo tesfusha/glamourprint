@@ -19,9 +19,9 @@ function announceDeposit(db: Db, user: User, job: Row, added: number) {
 
 export function moneyRoutes(route: Route) {
   route('get', '/unpaid', 'money.all', ({ db }) => ({
-    rows: all(db, `SELECT j.id, j.number, j.title, j.stage, j.created_at, j.delivered_at, j.total, m.paid, m.balance, j.customer_id, c.name AS customer_name, c.phone AS customer_phone
+    rows: all(db, `SELECT j.id, j.number, j.title, j.stage, j.created_at, j.delivered_at, j.credit_due, j.credit_follow_on, j.total, m.paid, m.balance, j.customer_id, c.name AS customer_name, c.phone AS customer_phone
       FROM jobs j JOIN job_money m ON m.job_id = j.id JOIN customers c ON c.id = j.customer_id WHERE m.balance > 0
-      ORDER BY j.stage = 'delivered' DESC, COALESCE(j.delivered_at, j.created_at)`),
+      ORDER BY j.stage = 'delivered' DESC, j.credit_due IS NULL, j.credit_due, COALESCE(j.delivered_at, j.created_at)`),
     refunds: all(db, `SELECT j.id, j.number, j.title, m.paid, c.name AS customer_name FROM jobs j JOIN job_money m ON m.job_id = j.id JOIN customers c ON c.id = j.customer_id
       WHERE j.cancelled_at IS NOT NULL AND m.paid > 0`),
   }));

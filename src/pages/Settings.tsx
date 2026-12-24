@@ -223,7 +223,7 @@ function Activity() {
 function Backup() {
   return (
     <Panel title={t('Backup')}><div className="panel-body stack"><p>{t('The server keeps one copy per day for 30 days in its data/backups folder. Download a copy each week and keep it away from this computer.')}</p>
-      <div><a className="button primary" href="/api/backup" download><Database size={16} aria-hidden /><span>{t('Download backup')}</span></a></div><p className="muted">{t('The file holds all customer and payment records. Store it somewhere private.')}</p></div></Panel>
+      <div><Button kind="primary" icon={Database} onClick={() => location.assign('/api/backup')}>{t('Download backup')}</Button></div><p className="muted">{t('The file holds all customer and payment records. Store it somewhere private.')}</p></div></Panel>
   );
 }
 function Account() {

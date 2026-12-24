@@ -1,4 +1,4 @@
-import { mayMoveTo, undecided, usesMaterial, can, depositNeeded, DESIGN_BY, money, quantity, STAGE_LABEL, STAGES, type DesignBy, type ExpectedMaterial, type LineItem, type Settings, type Stage } from '../../shared/domain.ts';
+import { formatDate, mayMoveTo, todayInAddis, undecided, usesMaterial, can, depositNeeded, DESIGN_BY, money, quantity, STAGE_LABEL, STAGES, type DesignBy, type ExpectedMaterial, type LineItem, type Settings, type Stage } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { bad, choice, day, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
@@ -7,7 +7,7 @@ import { checkSpecs, loadItems, offList, priceFields, readItems, refuseStale, re
 import { countingNow, loadMaterial, move as stockMove, NOT_ENOUGH } from './stock.ts';
 import { designsOf, hasDesign, retireDesigns } from './designs.ts';
 
-const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'confirmed', 'balance', 'unit_price', 'line_total', 'unit_cost', 'deposit_needed'];
+const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'confirmed', 'balance', 'unit_price', 'line_total', 'unit_cost', 'deposit_needed', 'credit_due', 'credit_follow_on', 'credit_by', 'credit_name', 'handover_due'];
 /** Workshop staff see the work, never the prices. */
 export function hideMoney<T extends Row>(row: T, user: User): T {
   if (can(user.role, 'money.view')) return row;
@@ -60,7 +60,15 @@ function checkClientApproval(db: Db, user: User, job: Row, body: Row, at: string
 function checkDesign(db: Db, job: Row) {
   if (job.design_by === 'gp' && !hasDesign(db, job.id)) throw new HttpError(409, 'Add the finished design first, as a file or a link', { code: 'design' });
 }
-const noHandover = { handover_reason: '', handover_by: null, handover_at: null };
+const noHandover = { handover_reason: '', handover_by: null, handover_at: null, handover_due: null };
+const noCredit = { credit_due: null, credit_follow_on: null, credit_by: null };
+/** A day that has not passed. */
+function comingDay(body: Row, key: string, label: string): string {
+  const value = day(body, key, label);
+  if (value < todayInAddis()) bad('{label} has already passed', { label });
+  return value;
+}
+const readFollow = (body: Row, usual: string) => (body.credit_follow_on ? comingDay(body, 'credit_follow_on', 'Follow-up day') : usual);
 const refuseUnapproved = (job: Row) => { if (job.approval !== 'ok') bad('The sales manager has not approved the price of this job yet'); };
 
 /** After the work changed: what was already used stays, and only the rest is still expected. */
@@ -121,9 +129,9 @@ export function jobRoutes(route: Route) {
   });
 
   route('get', '/jobs/:id', 'jobs.view', ({ db, user, id }) => {
-    const job = found(one(db, `SELECT j.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, u.name AS assignee, m.paid, m.confirmed, m.balance, p.number AS proforma_number, o.name AS deposit_override_name, a.name AS approved_by_name, w.name AS created_by_name, h.name AS handover_name
+    const job = found(one(db, `SELECT j.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, u.name AS assignee, m.paid, m.confirmed, m.balance, p.number AS proforma_number, o.name AS deposit_override_name, a.name AS approved_by_name, w.name AS created_by_name, h.name AS handover_name, k.name AS credit_name
       FROM jobs j JOIN customers c ON c.id = j.customer_id JOIN job_money m ON m.job_id = j.id LEFT JOIN users u ON u.id = j.assigned_to
-      LEFT JOIN proformas p ON p.id = j.proforma_id LEFT JOIN users o ON o.id = j.deposit_override_by LEFT JOIN users a ON a.id = j.approved_by LEFT JOIN users w ON w.id = j.created_by LEFT JOIN users h ON h.id = j.handover_by WHERE j.id = ?`, id), 'This job');
+      LEFT JOIN proformas p ON p.id = j.proforma_id LEFT JOIN users o ON o.id = j.deposit_override_by LEFT JOIN users a ON a.id = j.approved_by LEFT JOIN users w ON w.id = j.created_by LEFT JOIN users h ON h.id = j.handover_by LEFT JOIN users k ON k.id = j.credit_by WHERE j.id = ?`, id), 'This job');
     if (!can(user.role, 'customers.view')) { delete job.customer_phone; delete job.contact_person; }
     Object.assign(job, depositState(getSettings(db), job));
     const materials = all(db, `SELECT s.material_id, a.name, a.unit, -SUM(s.qty) AS used, -SUM(CASE WHEN s.type = 'waste' THEN s.qty ELSE 0 END) AS wasted, ROUND(-SUM(s.qty * s.unit_cost)) AS cost
@@ -236,19 +244,25 @@ export function jobRoutes(route: Route) {
       retireDesigns(db, id);
     }
     let unpaidReason = '';
+    let credit: Row = noCredit;
     const held = one(db, 'SELECT balance, paid - confirmed AS unconfirmed FROM job_money WHERE job_id = ?', id)!;
     const balance = held.balance + held.unconfirmed;
     if (to === 'delivered' && balance > 0) {
       if (!can(user.role, 'money.view')) bad('This job is not fully paid. Ask the front desk before handing it over.');
       if (!body.allow_unpaid && !held.balance) throw new HttpError(409, 'Finance has not confirmed the last {amount} birr on this job yet', { code: 'unpaid', vars: { amount: money(balance) } });
-      if (!body.allow_unpaid) throw new HttpError(409, 'The customer still owes {balance} birr on this job', { code: 'unpaid', vars: { balance: money(balance) } });
+      if (!body.allow_unpaid) throw new HttpError(409, 'The customer still owes {balance} birr on this job', { code: 'unpaid', credit: true, due: job.handover_due, vars: { balance: money(balance) } });
       if (!can(user.role, 'prices.set')) bad('Only the sales manager or the admin can hand over work that is not paid. Ask them and say why.');
       unpaidReason = text(body, 'unpaid_reason', 'Reason', { required: true, max: 300 });
+      // What the customer has not paid yet is credit, and credit has a day.
+      if (held.balance > 0) {
+        const due = comingDay(body, 'credit_due', 'Payment day');
+        credit = { credit_due: due, credit_follow_on: readFollow(body, due), credit_by: user.id };
+      }
     }
     // The designer hands the job on to whoever prints it.
     const next = to === 'printing' && body.assigned_to != null && body.assigned_to !== job.assigned_to ? found(one(db, 'SELECT id, name FROM users WHERE id = ? AND active = 1', rowId(body, 'assigned_to', 'staff member')), 'This staff member') : null;
-    update(db, 'jobs', id, { ...client, ...noHandover, ...(next ? { assigned_to: next.id } : {}), stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
-    insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: unpaidReason ? `Handed over before it is paid: ${unpaidReason}` : why || text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
+    update(db, 'jobs', id, { ...client, ...noHandover, ...credit, ...(next ? { assigned_to: next.id } : {}), stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
+    insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: unpaidReason ? `${credit.credit_due ? `Handed over on credit, to be paid on ${formatDate(credit.credit_due)}` : 'Handed over before it is paid'}: ${unpaidReason}` : why || text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
     log(db, user.id, `Moved job ${job.number} to ${STAGE_LABEL[to]}${to === 'delivered' && balance > 0 ? ` with ${money(balance)} birr unpaid: ${unpaidReason}` : why ? `: ${why}` : ''}`, `/jobs/${id}`);
     watch(db, id, user.id);
     if (next) {
@@ -259,6 +273,7 @@ export function jobRoutes(route: Route) {
     // Notify everyone watching/involved in the job (creator, assignee, commenters, mentions) in real time.
     const recipients = [...new Set([...watchersOf(db, id), ...(to === 'approval' || to === 'ready' ? [job.created_by] : []), job.assigned_to])];
     const about = { title: job.title, link: `/jobs/${id}`, to: recipients };
+    if (credit.credit_due) notify(db, user, 'credit_given', { title: job.title, link: `/jobs/${id}`, detail: `${formatDate(credit.credit_due)}. ${unpaidReason}`, ask: 'money.all', only: true });
     if (forward && to === 'approval' && job.design_by === 'gp') notify(db, user, 'design_ready', { ...about, detail: job.number });
     else if (to === 'design') notify(db, user, 'design_changes', { ...about, detail: why });
     else notify(db, user, 'job_moved', { ...about, vars: { stage: STAGE_LABEL[to] }, detail: why || unpaidReason || job.number });
@@ -271,8 +286,10 @@ export function jobRoutes(route: Route) {
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
     if (job.stage !== 'ready') bad('This job is not ready to hand over');
     const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
-    update(db, 'jobs', id, { handover_reason: reason, handover_by: user.id, handover_at: now(), updated_at: now() });
-    insert(db, 'job_events', { job_id: id, note: `Asked to hand over before it is paid: ${reason}`, user_id: user.id, created_at: now() });
+    const owes = one(db, 'SELECT balance FROM job_money WHERE job_id = ?', id)!.balance > 0;
+    const handover_due = owes ? comingDay(body, 'credit_due', 'Payment day') : null;
+    update(db, 'jobs', id, { handover_reason: reason, handover_due, handover_by: user.id, handover_at: now(), updated_at: now() });
+    insert(db, 'job_events', { job_id: id, note: `Asked to hand over before it is paid${handover_due ? `, to be paid on ${formatDate(handover_due)}` : ''}: ${reason}`, user_id: user.id, created_at: now() });
     log(db, user.id, `Asked to hand over job ${job.number} before it is paid: ${reason}`, `/jobs/${id}`);
     notify(db, user, 'handover_ask', { title: job.title, link: `/jobs/${id}`, detail: reason, ask: 'prices.set', only: true });
     return { id };
@@ -285,6 +302,24 @@ export function jobRoutes(route: Route) {
     insert(db, 'job_events', { job_id: id, note: `Not to be handed over before it is paid: ${reason}`, user_id: user.id, created_at: now() });
     log(db, user.id, `Did not allow handing over job ${job.number} before it is paid: ${reason}`, `/jobs/${id}`);
     notify(db, user, 'handover_refused', { title: job.title, link: `/jobs/${id}`, detail: reason, to: [job.handover_by], only: true });
+    return { id };
+  });
+
+  // Finance writes down every call about a debt and when to ask again. Only whoever gave the credit may move the payment day.
+  route('post', '/jobs/:id/credit', 'money.view', ({ db, user, body, id }) => {
+    if (!can(user.role, 'money.all') && !can(user.role, 'prices.set')) throw new HttpError(403, 'Your account cannot do this');
+    const job = loadJob(db, id);
+    const { balance } = one(db, 'SELECT balance FROM job_money WHERE job_id = ?', id)!;
+    if (job.stage !== 'delivered' || job.cancelled_at || balance <= 0) bad('Nothing is owed on delivered work here');
+    const note = text(body, 'note', 'What the customer said', { required: true, max: 300 });
+    const moved = Boolean(body.credit_due) && body.credit_due !== job.credit_due;
+    if (moved && !can(user.role, 'prices.set')) bad('Only the sales manager or the admin can change the payment day');
+    const credit_due = moved ? comingDay(body, 'credit_due', 'Payment day') : job.credit_due;
+    const credit_follow_on = comingDay(body, 'credit_follow_on', 'Follow-up day');
+    update(db, 'jobs', id, { credit_follow_on, ...(moved ? { credit_due, credit_by: user.id } : {}), updated_at: now() });
+    insert(db, 'job_events', { job_id: id, note: `${moved ? `Payment day changed to ${formatDate(credit_due)}` : 'Asked for the payment'}: ${note}. Next follow-up ${formatDate(credit_follow_on)}`, user_id: user.id, created_at: now() });
+    log(db, user.id, `${moved ? `Changed the payment day of job ${job.number} to ${credit_due}` : `Followed up the debt on job ${job.number}`}: ${note}`, `/jobs/${id}`);
+    if (moved) notify(db, user, 'credit_moved', { title: job.title, link: `/jobs/${id}`, detail: `${formatDate(credit_due)}. ${note}`, ask: 'money.all', only: true });
     return { id };
   });
 

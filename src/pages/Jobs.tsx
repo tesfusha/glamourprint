@@ -6,7 +6,7 @@ import { lang, t } from '../i18n.ts';
 import { ApiError, get, Link, may, navigate, params, send, session, settings, toast, upload, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Empty, Field, FileInput, FormDialog, Loading, MessageButtons, NumberInput, Page, Panel, Picked, Picker, ReasonDialog, remember, remembered, SearchBox, Select, ShareLinkButton, StageFill, Tabs, Tag, Person, Urgent } from '../ui.tsx';
 import { useCustomer, usePresetCustomer } from './Customers.tsx';
-import { DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
+import { DocDate, DocItems, PaperButtons, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { PaymentDialog } from './Money.tsx';
 import { NoteForm, NoteText } from './Notes.tsx';
@@ -57,9 +57,26 @@ function DesignRow({ row }: { row: Row }) {
   );
 }
 
+/** Asks again for what is owed on delivered work, and says when to ask next. The manager can also move the payment day. */
+export function CreditDialog({ job, onClose }: { job: Row; onClose: () => void }) {
+  const today = todayInAddis();
+  const moves = may('prices.set');
+  const [form, setForm] = useState({ note: '', credit_follow_on: addDays(today, 1), credit_due: (job.credit_due && job.credit_due >= today ? job.credit_due : '') as string });
+  return (
+    <FormDialog title={t('Follow up the payment')} submit={t('Save')} onClose={onClose} onSubmit={async () => { await send('POST', `/jobs/${job.id}/credit`, form); toast(t('Saved. It comes back on the follow-up day.')); }}>
+      <p>{job.title} · {t('Balance due: {amount} birr', { amount: money(job.balance) })}{job.credit_due && <> · {t('Payment day')}: {formatDate(job.credit_due, lang())}</>}</p>
+      <Field label={t('What the customer said')}><textarea rows={2} required placeholder={t('For example: Pays by bank transfer on Friday')} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></Field>
+      <DateField label={t('Follow up again on')} required soon min={today} value={form.credit_follow_on} onChange={(credit_follow_on) => setForm({ ...form, credit_follow_on })} />
+      {moves && <DateField label={t('New payment day')} min={today} hint={t('Leave it as it is when the day does not change')} value={form.credit_due} onChange={(credit_due) => setForm({ ...form, credit_due })} />}
+    </FormDialog>
+  );
+}
+
 /** Moves a job, and asks before an unpaid job is handed over or before GP design moves without 50% advance. */
 export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode] {
-  const [unpaid, setUnpaid] = useState<{ job: Row; message: string } | null>(null);
+  const [unpaid, setUnpaid] = useState<{ job: Row; message: string; credit: boolean } | null>(null);
+  const [due, setDue] = useState('');
+  const [follow, setFollow] = useState('');
   const [design, setDesign] = useState<{ job: Row; to: Stage } | null>(null);
   const [back, setBack] = useState<{ job: Row; to: Stage } | null>(null);
   const [deposit, setDeposit] = useState<{ job: Row; to: Stage; message: string } | null>(null);
@@ -74,7 +91,7 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
       await send('POST', `/jobs/${job.id}/stage`, { stage: to, from: job.stage });
       toast(t('{number} moved to {stage}', { number: job.number, stage: t(STAGE_LABEL[to]) }));
     } catch (error) {
-      if (error instanceof ApiError && error.data.code === 'unpaid') { setReason(''); return setUnpaid({ job, message: error.message }); }
+      if (error instanceof ApiError && error.data.code === 'unpaid') { setReason(''); setFollow(''); setDue(error.data.due && error.data.due >= todayInAddis() ? error.data.due : ''); return setUnpaid({ job, message: error.message, credit: Boolean(error.data.credit) }); }
       if (error instanceof ApiError && error.data.code === 'design') return setDesign({ job, to });
       if (error instanceof ApiError && error.data.code === 'reason') return setBack({ job, to });
       if (error instanceof ApiError && error.data.code === 'deposit') { setReason(''); return setDeposit({ job, to, message: error.message }); }
@@ -86,14 +103,16 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
   const dialog = (
     <>
       {unpaid && (
-        <FormDialog danger={canOverride} title={t('Hand over unpaid work?')} submit={canOverride ? t('Hand over anyway') : t('Ask the sales manager')} onClose={() => setUnpaid(null)}
+        <FormDialog danger={canOverride} title={t('Hand over unpaid work?')} submit={!canOverride ? t('Ask the sales manager') : unpaid.credit ? t('Hand over on credit') : t('Hand over anyway')} onClose={() => setUnpaid(null)}
           onSubmit={async () => {
-            if (canOverride) return send('POST', `/jobs/${unpaid.job.id}/stage`, { stage: 'delivered', from: unpaid.job.stage, allow_unpaid: true, unpaid_reason: reason });
-            await send('POST', `/jobs/${unpaid.job.id}/handover`, { reason });
+            if (canOverride) return send('POST', `/jobs/${unpaid.job.id}/stage`, { stage: 'delivered', from: unpaid.job.stage, allow_unpaid: true, unpaid_reason: reason, ...(unpaid.credit ? { credit_due: due, credit_follow_on: follow } : {}) });
+            await send('POST', `/jobs/${unpaid.job.id}/handover`, { reason, ...(unpaid.credit ? { credit_due: due } : {}) });
             toast(t('Asked. You get a notification with the answer.'));
           }}
           extra={<Button onClick={() => { setUnpaid(null); navigate(`/jobs/${unpaid.job.id}?pay=1`); }}>{t('Record payment')}</Button>}>
           <p>{unpaid.message}</p><p>{canOverride ? t('The balance stays in the unpaid list until it is settled.') : t('Only the sales manager or the admin can allow this. Say why, and they answer.')}</p>
+          {unpaid.credit && <DateField label={t('When will the customer pay?')} required soon min={todayInAddis()} value={due} onChange={setDue} />}
+          {unpaid.credit && canOverride && <DateField label={t('Finance follows up on')} hint={t('Leave it empty to follow up on the payment day')} min={todayInAddis()} value={follow} onChange={setFollow} />}
           <Field label={t('Reason')}><textarea rows={2} required value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
         </FormDialog>
       )}
@@ -335,7 +354,7 @@ function ExtraRow({ row }: { row: Row }) {
 export function JobPage({ id }: { id: number }) {
   const { query } = useLocation();
   const { data, error } = useApi(`/jobs/${id}`);
-  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | 'extra' | 'add' | 'refuse' | null>(null);
+  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | 'extra' | 'add' | 'refuse' | 'credit' | null>(null);
   const [move, unpaid] = useMoveJob();
   const pay = query.get('pay');
   useEffect(() => { if (pay) setDialog('pay'); }, [pay]);
@@ -390,8 +409,11 @@ export function JobPage({ id }: { id: number }) {
     </>}>
       {!open && <div className="notice bad">{t('Cancelled on {date}.', { date: formatDate(job.cancelled_at, lang()) })} {job.cancel_reason} {may('jobs.edit') && <ActionButton run={() => send('POST', `/jobs/${id}/cancel`, { cancelled: false })}>{t('Restore job')}</ActionButton>}</div>}
       {open && job.stage === 'design' && job.design_feedback && <div className="notice"><strong>{t('The customer wants changes')}:</strong> {job.design_feedback}</div>}
-      {open && job.stage === 'ready' && job.handover_at && <div className="notice"><p><strong>{t('{name} asks to hand this over before it is paid', { name: job.handover_name })}:</strong> {job.handover_reason}</p>
+      {open && job.stage === 'ready' && job.handover_at && <div className="notice"><p><strong>{t('{name} asks to hand this over before it is paid', { name: job.handover_name })}:</strong> {job.handover_reason}{job.handover_due && <> · {t('Payment day')}: {formatDate(job.handover_due, lang())}</>}</p>
         {may('prices.set') && <div className="actions" style={{ marginTop: 8 }}><Button onClick={() => setDialog('refuse')}>{t('Do not allow')}</Button><ActionButton kind="primary" run={() => move(job, 'delivered')}>{t('Hand over')}</ActionButton></div>}</div>}
+      {open && job.stage === 'delivered' && job.balance > 0 && may('money.view') && <div className={job.credit_due && job.credit_due < todayInAddis() ? 'notice bad' : 'notice'}>
+        <p><strong>{job.credit_due ? t('On credit until {date}', { date: formatDate(job.credit_due, lang()) }) : t('Delivered and not paid')}</strong> · {t('Balance due: {amount} birr', { amount: money(job.balance) })}{job.credit_name && <> · {t('Allowed by {name}', { name: job.credit_name })}</>}{job.credit_follow_on && <> · {t('Follow up on {date}', { date: formatDate(job.credit_follow_on, lang()) })}</>}</p>
+        {(may('money.all') || may('prices.set')) && <div className="actions" style={{ marginTop: 8 }}><Button onClick={() => setDialog('credit')}>{t('Follow up the payment')}</Button></div>}</div>}
       {waits && <section className="panel approval" aria-label={t('Price approval')}>
         <header className="panel-head"><h2>{job.approval === 'returned' ? t('The prices were sent back') : may('prices.set') ? t('{name} asks you to approve these prices', { name: job.created_by_name }) : t('Waiting for the sales manager to approve these prices')}</h2></header>
         {job.approval === 'returned' && <p className="panel-body"><strong>{job.approved_by_name}:</strong> {job.approval_note}</p>}
@@ -470,6 +492,7 @@ export function JobPage({ id }: { id: number }) {
       </div>
       {unpaid}
       {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: job.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/jobs/${id}/approve`, { approved: false, reason, updated_at: job.updated_at })} />}
+      {dialog === 'credit' && <CreditDialog job={job} onClose={() => setDialog(null)} />}
       {dialog === 'add' && <DesignDialog job={job} onClose={() => setDialog(null)} />}
       {dialog === 'refuse' && <ReasonDialog title={t('Do not allow the handover?')} submit={t('Do not allow')} note={t('Say what to change. {name} is told right away.', { name: job.handover_name })} onClose={() => setDialog(null)} onSubmit={(why) => send('POST', `/jobs/${id}/handover/refuse`, { reason: why })} />}
       {dialog === 'design' && <SendDesignDialog job={job} onClose={() => setDialog(null)} />}
@@ -487,7 +510,7 @@ export function JobTicket({ id }: { id: number }) {
   if (!data) return <Page title={t('Job ticket')} back={back}><Loading error={error} /></Page>;
   const { job, items, expected_materials = [] } = data;
   return (
-    <Page title={t('Job ticket')} back={back} actions={<Button kind="primary" icon={Printer} onClick={() => printSheet(`${job.number} ${t('Job ticket')}`)}>{t('Print or save PDF')}</Button>}>
+    <Page title={t('Job ticket')} back={back} actions={<PaperButtons main name={`${job.number} ${t('Job ticket')}`} />}>
       <Sheet title="Job ticket" am="የሥራ ትዕዛዝ" number={job.number} sign={[<Two en="Checked by" am="ያረጋገጠው" />, <Two en="Received by" am="የተረከበው" />]}>
         <div className="doc-meta"><div><h3><Two en="Customer" am="ደንበኛ" /></h3><div className="to">{job.customer_name}</div><div>{job.title}</div></div>
           <dl className="facts"><dt><Two en="Due" am="ማስረከቢያ" /></dt><dd><DocDate day={job.due_date} /></dd><dt><Two en="Assigned to" am="የተመደበው" /></dt><dd>{job.assignee ?? '—'}</dd><dt><Two en="Design" am="ዲዛይን" /></dt><dd>{DESIGN_BY_LABEL[(job.design_by ?? 'none') as DesignBy]}</dd>{job.urgent ? <><dt /><dd><strong><Two en="URGENT" am="አስቸኳይ" /></strong></dd></> : null}</dl></div>
