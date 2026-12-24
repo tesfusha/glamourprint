@@ -50,6 +50,8 @@ export function createApp(db: Db, options: AppOptions = {}): express.Express {
     }
     next();
   });
+  // Before anything can answer: a browser may keep “this has ended” and show it for ever.
+  api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   /** In a practice room the person was chosen when it opened; the cookie belongs to the real system. */
   const whoAsks = (req: Request) => (options.practice
     ? one(db, 'SELECT id, name, username, role FROM users WHERE id = ?', options.practice.user) as User
@@ -65,7 +67,6 @@ export function createApp(db: Db, options: AppOptions = {}): express.Express {
     liveRoom.run(token, () => room(req, res));
   });
   api.use(express.json({ limit: '6mb' }));
-  api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
   const sessionPayload = (req: Request, user: User | null | undefined) => {
     const { company_name, logo, ...rest } = getSettings(db);

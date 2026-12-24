@@ -1217,6 +1217,7 @@ test('practice happens in a room of its own', async () => {
 
   assert.equal((await call('sales', 'DELETE', '/practice', {}, { 'X-Practice': token })).status, 200);
   assert.equal((await inside('sales', 'GET', '/session')).status, 410);
+  assert.equal((await fetch(`${base}/session`, { headers: { cookie: cookies.sales, 'X-Practice': token } })).headers.get('cache-control'), 'no-store', 'a kept 410 would lock the browser out');
   const first = (await ok('owner', 'POST', '/practice', { person: 'yared' })).token;
   for (const person of ['hana', 'abel']) await ok('owner', 'POST', '/practice', { person });
   assert.equal((await call('owner', 'GET', '/session', undefined, { 'X-Practice': first })).status, 200, 'two people may share an account');
