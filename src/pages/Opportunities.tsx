@@ -4,7 +4,7 @@ import { undecided, billedQuantity, costOf, formatDate, formatSpecs, formatTime,
 import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
 import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs } from '../ui.tsx';
+import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs, Urgent } from '../ui.tsx';
 import { ContactDialog, useCustomer, usePresetCustomer } from './Customers.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { NotesPanel, NoteText } from './Notes.tsx';
@@ -23,7 +23,7 @@ export function OpportunitiesPage() {
         <Tabs label={t('Status')} value={show} onChange={setShow} options={[['open', <>{t('Open')}{count('open')}</>], ['new', <>{t('Waiting for price')}{count('new')}</>], ['priced', <>{t('Price ready')}{count('priced')}</>], ['quoted', t('Proforma made')], ['lost', t('Lost')]]} /></div>
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? (
         <table className="table stackable"><thead><tr><th>{t('Opportunity')}</th><th>{t('Status')}</th><th>{t('Customer')}</th><th>{t('Needed by')}</th><th className="num">{t('Total')}</th></tr></thead>
-          <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link><span className="sub">{row.number} · {row.items}</span></td>
+          <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link> {row.urgent ? <Urgent /> : null}<span className="sub">{row.number} · {row.items}</span></td>
             <td>{row.status === 'quoted' && row.proforma_status ? <ProformaTag proforma={{ status: row.proforma_status, valid_until: row.valid_until }} /> : <OpportunityTag status={row.status} />}</td><td>{row.customer_name}</td>
             <td>{row.needed_on ? <Due day={row.needed_on} done={row.status === 'quoted' || row.status === 'lost'} /> : <span className="muted hide-small">—</span>}</td><td className="num" style={{ gridColumn: 2 }}>{row.total && row.status !== 'new' ? money(row.total) : <span className="muted hide-small">—</span>}</td></tr>)}</tbody></table>
       ) : <Empty action={!q && show === 'open' && create}>{q || show !== 'open' ? t('No opportunity matches') : t('No open opportunities. Write down what a customer asks for, and the sales manager sets the price.')}</Empty>}
@@ -75,7 +75,7 @@ export function OpportunityEditor({ id }: { id: number }) {
   const { data: staffData } = useApi('/people');
   const people = ((staffData?.rows ?? []) as Row[]).filter((person) => person.role === 'owner' || person.role === 'manager' || person.role === 'sales');
   const defaultMentions = people.filter((person) => person.role === 'manager' || person.role === 'owner').map((person) => person.name as string);
-  const [form, setForm] = useState({ title: '', details: '', source: '', needed_on: '', updated_at: '' });
+  const [form, setForm] = useState({ title: '', details: '', source: '', needed_on: '', urgent: false, updated_at: '' });
   const [titleAuto, setTitleAuto] = useState(!id);
   const [detailsAuto, setDetailsAuto] = useState(!id);
   const [mentioned, setMentioned] = useState<string[] | null>(null);
@@ -103,7 +103,7 @@ export function OpportunityEditor({ id }: { id: number }) {
     if (!id) return;
     get(`/opportunities/${id}`).then(({ opportunity: row, items }) => {
       setCustomer({ id: row.customer_id, name: row.customer_name, phone: row.customer_phone });
-      setForm({ title: row.title, details: row.details, source: row.source, needed_on: row.needed_on ?? '', updated_at: row.updated_at });
+      setForm({ title: row.title, details: row.details, source: row.source, needed_on: row.needed_on ?? '', urgent: Boolean(row.urgent), updated_at: row.updated_at });
       // Text that was filled in by itself keeps following the items, so it never tells another quantity than they do.
       const drafts: Pricing['items'] = items.map(toDraft);
       const owner = { name: row.customer_name, phone: row.customer_phone };
@@ -147,6 +147,7 @@ export function OpportunityEditor({ id }: { id: number }) {
           </Field>
           <DateField label={t('Needed by')} soon value={form.needed_on} onChange={(needed_on) => setForm({ ...form, needed_on })} />
           {!isRegistered && <Field label={t('How the request came in')}><Select value={form.source} options={SOURCES} empty={t('Not recorded')} onChange={(source) => setForm({ ...form, source })} /></Field>}
+          <label className="check full"><input type="checkbox" checked={form.urgent} onChange={(event) => setForm({ ...form, urgent: event.target.checked })} />{t('Urgent, the price is needed first')}</label>
         </div></Panel>
         <ItemsPanel value={pricing} onChange={setPricing} prices={false} mustAsk />
         <Panel title={t('What the customer wants')} side={<Button kind="quiet" icon={Copy} disabled={!detailsValue.trim()} onClick={() => copyText(detailsValue)}>{t('Copy')}</Button>}>
@@ -287,7 +288,7 @@ export function OpportunityPage({ id }: { id: number }) {
       {row.status === 'priced' && !repricing && may('proformas.edit') && <ActionButton kind="primary" icon={FileText} run={makeProforma}>{t('Make the proforma')}</ActionButton>}
     </>}>
       <Flow now={row.status === 'quoted' ? 'proforma' : row.status === 'priced' ? 'proforma' : 'price'} links={{ proforma: proforma ? `/proformas/${proforma.id}` : undefined }} />
-      <div className="toolbar"><OpportunityTag status={row.status} /><span className="muted">{row.number}</span>
+      <div className="toolbar"><OpportunityTag status={row.status} />{row.urgent ? <Urgent /> : null}<span className="muted">{row.number}</span>
         <span>{t('Added by {name} on {date}', { name: row.created_by_name, date: formatDate(row.created_at, lang()) })}</span>
         {proforma && <span><Link to={`/proformas/${proforma.id}`}>{proforma.number}</Link> <ProformaTag proforma={proforma} /></span>}
         {row.status === 'lost' && row.lost_reason && <span>{t('Reason')}: {row.lost_reason}</span>}</div>

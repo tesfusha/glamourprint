@@ -888,4 +888,7 @@ export const am: Record<string, string> = {
   'Full reports': 'ሙሉ ሪፖርቶች',
   'Last 7 days': 'ያለፉት 7 ቀናት',
   'Sales pipeline': 'የሽያጭ ሂደት',
+  'Read and answer': 'አንብበው ይመልሱ',
+  'Urgent, the price is needed first': 'አስቸኳይ፣ ዋጋው ቀድሞ ያስፈልጋል',
+  'Name somebody with @ to send this as urgent': 'አስቸኳይ ብሎ ለመላክ በ@ ሰው ይጥቀሱ',
 };

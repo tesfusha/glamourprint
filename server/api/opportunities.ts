@@ -8,7 +8,7 @@ import { contactAnswered, customerFor, recordContact } from './customers.ts';
 import { checkSpecs, cleanSpecs, listedPrice, parseRecipe, parseSpecs, priceFields, readItems, recipeMaterial, refuseStale, saveItems } from './proformas.ts';
 import { loadMaterial } from './stock.ts';
 
-const LIST = `SELECT o.id, o.number, o.title, o.status, o.needed_on, o.source, o.total, o.created_at, o.customer_id, c.name AS customer_name, u.name AS created_by_name,
+const LIST = `SELECT o.id, o.number, o.title, o.status, o.urgent, o.needed_on, o.source, o.total, o.created_at, o.customer_id, c.name AS customer_name, u.name AS created_by_name,
     (SELECT group_concat(description, ', ') FROM (SELECT description FROM opportunity_items WHERE opportunity_id = o.id ORDER BY position LIMIT 3)) AS items,
     p.number AS proforma_number, p.status AS proforma_status, p.valid_until
   FROM opportunities o JOIN customers c ON c.id = o.customer_id LEFT JOIN users u ON u.id = o.created_by LEFT JOIN proformas p ON p.id = o.proforma_id`;
@@ -18,7 +18,7 @@ const loadLines = (db: Db, id: number): Row[] => all(db, 'SELECT * FROM opportun
 
 const read = (body: Row) => ({
   title: text(body, 'title', 'Title', { required: true, max: 200 }), details: text(body, 'details', 'Details', { max: 4000 }), source: text(body, 'source', 'Source', { max: 60 }),
-  needed_on: body.needed_on ? day(body, 'needed_on', 'Needed by') : null,
+  needed_on: body.needed_on ? day(body, 'needed_on', 'Needed by') : null, urgent: body.urgent ? 1 : 0,
 });
 /** What is wanted, without a price: that is for somebody else to decide. */
 const readWanted = (body: Row) => readItems({ items: Array.isArray(body.items) ? body.items.map((item: Row) => ({ ...item, unit_price: 0 })) : [] });
@@ -57,7 +57,7 @@ export function opportunityRoutes(route: Route) {
     const where = `WHERE ${filters[query.show] ?? '1'} AND (o.number LIKE ? ESCAPE '\\' OR o.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')`;
     const args = [like(query.q), like(query.q), like(query.q)];
     return {
-      rows: all(db, `${LIST} ${where} ORDER BY o.status = 'new' DESC, o.status = 'priced' DESC, o.id DESC LIMIT 300`, ...args),
+      rows: all(db, `${LIST} ${where} ORDER BY o.status = 'new' DESC, o.status = 'priced' DESC, (o.urgent AND o.status IN ('new', 'priced')) DESC, o.id DESC LIMIT 300`, ...args),
       count: one(db, `SELECT COUNT(*) AS n FROM opportunities o JOIN customers c ON c.id = o.customer_id ${where}`, ...args)!.n,
       counts: Object.fromEntries(Object.entries(filters).map(([key, sql]) => [key, one(db, `SELECT COUNT(*) AS n FROM opportunities o WHERE ${sql}`)!.n])),
     };
@@ -90,7 +90,7 @@ export function opportunityRoutes(route: Route) {
     items.forEach((item, position) => insert(db, 'opportunity_items', { opportunity_id: id, position, ...item, service_id: item.service_id ?? null, specs: JSON.stringify(cleanSpecs(item.specs)), design_by: item.design_by ?? 'none' }));
     log(db, user.id, `Added opportunity ${number}: ${values.title}`, `/opportunities/${id}`);
     recordContact(db, user, customer_id, `Asked for: ${values.title} (${number})`, `/opportunities/${id}`, { kind: ({ 'Walk-in': 'Visit', Phone: 'Call' } as Record<string, string>)[values.source] ?? 'Message' });
-    notify(db, user, 'opportunity_new', { title: values.title, link: `/opportunities/${id}`, detail: number, ask: 'prices.set', to: mentioned(db, values.details) });
+    notify(db, user, 'opportunity_new', { title: values.title, link: `/opportunities/${id}`, detail: number, ask: 'prices.set', urgent: Boolean(values.urgent), to: mentioned(db, values.details) });
     return { id, number };
   });
   route('put', '/opportunities/:id', 'opportunities.edit', ({ db, user, body, id }) => {
@@ -114,7 +114,7 @@ export function opportunityRoutes(route: Route) {
     const reprice = changed && row.status === 'priced';
     update(db, 'opportunities', id, { ...values, customer_id, ...(reprice ? { status: 'new', priced_at: null, priced_by: null, price_note: '' } : {}), updated_at: now() });
     log(db, user.id, `Edited opportunity ${row.number}`, `/opportunities/${id}`);
-    if (changed) notify(db, user, 'opportunity_changed', { title: values.title, link: `/opportunities/${id}`, detail: row.number, ask: 'prices.set', to: mentioned(db, values.details) });
+    if (changed || (values.urgent && !row.urgent)) notify(db, user, 'opportunity_changed', { title: values.title, link: `/opportunities/${id}`, detail: row.number, ask: 'prices.set', urgent: Boolean(values.urgent), to: mentioned(db, values.details) });
     return { id };
   });
 

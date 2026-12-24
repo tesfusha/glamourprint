@@ -3,7 +3,7 @@ import { Bell, CheckCircle2, Circle, Phone } from '../icons.ts';
 import { daysBetween, ethiopianDate, formatDate, money, OPEN_STAGES, quantity, ROLES, STAGE_LABEL, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, send, session, toast, useApi, type Row } from '../lib.tsx';
-import { ActionButton, ColourBar, Empty, Loading, Page, Panel, ProformaTag, PurchaseTag, Tag, Urgent } from '../ui.tsx';
+import { ActionButton, ColourBar, Empty, Loading, Page, Pager, Panel, ProformaTag, PurchaseTag, Tag, Urgent } from '../ui.tsx';
 import { NoticeRow } from './Notifications.tsx';
 
 function greetingFor(name: string): string {
@@ -24,8 +24,6 @@ function NewsFeed({ userId }: { userId: number }) {
   const totalPages = Math.max(1, Math.ceil(rows.length / FEED_SIZE));
   const safePage = Math.min(page, totalPages);
   const shown = rows.slice((safePage - 1) * FEED_SIZE, safePage * FEED_SIZE);
-  const start = Math.max(1, Math.min(safePage - 1, totalPages - 2));
-  const pages = Array.from({ length: Math.min(3, totalPages) }, (_, i) => start + i);
   if (!data) return null;
   return (
     <Panel
@@ -36,17 +34,7 @@ function NewsFeed({ userId }: { userId: number }) {
       {shown.length ? (
         <>
           <ul className="rows feed-list">{shown.map((row) => <NoticeRow key={row.id} row={row} />)}</ul>
-          {rows.length > FEED_SIZE && (
-            <nav className="pager" aria-label={t('Pages')}>
-              <button type="button" className="pager-btn" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>{t('Back')}</button>
-              <div className="pager-nums">
-                {pages.map((num) => (
-                  <button key={num} type="button" className={`pager-num${num === safePage ? ' active' : ''}`} aria-current={num === safePage ? 'page' : undefined} aria-label={t('Page {n}', { n: num })} onClick={() => setPage(num)}>{num}</button>
-                ))}
-              </div>
-              <button type="button" className="pager-btn" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>{t('Next')}</button>
-            </nav>
-          )}
+          <Pager page={safePage} pages={totalPages} onPage={setPage} />
         </>
       ) : (
         <Empty>{t('No updates yet.')}</Empty>
@@ -72,7 +60,7 @@ function JobRows({ rows }: { rows: Row[] }) {
 
 // What the person has to do, and the word on the button-like tag beside it.
 const TODO: Record<string, string> = {
-  price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved', approve_job: 'Approve the prices', fix_job: 'Prices sent back', confirm_payment: 'Confirm the payment', approve_extra: 'Approve extra material', close_day: 'Close the day', check_count: 'Check the count', count_stock: 'Count the stock',
+  mention: 'Read and answer', price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved', approve_job: 'Approve the prices', fix_job: 'Prices sent back', confirm_payment: 'Confirm the payment', approve_extra: 'Approve extra material', close_day: 'Close the day', check_count: 'Check the count', count_stock: 'Count the stock',
 };
 const shortDay = (day: string) => new Intl.DateTimeFormat(lang() === 'am' ? 'am-ET-u-ca-gregory' : 'en-GB', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 const compactBirr = (santim: number) => {
@@ -266,6 +254,23 @@ function PipelineChart({ funnel }: { funnel: Row }) {
   );
 }
 
+const WAITING_SIZE = 5;
+/** What only this person can move on, urgent first, a few at a time. */
+function Waiting({ rows }: { rows: Row[] }) {
+  const [page, setPage] = useState(1);
+  const pages = Math.ceil(rows.length / WAITING_SIZE);
+  const at = Math.min(page, pages);
+  const name = (row: Row) => (row.kind === 'count_stock' ? t('Stock count') : row.kind === 'close_day' ? formatDate(row.day, lang()) : row.title);
+  return (
+    <Panel className="todo" title={<span className="feed-title">{t('Waiting for you')}<span className="muted num">{rows.length}</span></span>}>
+      <ul className="rows">{rows.slice((at - 1) * WAITING_SIZE, at * WAITING_SIZE).map((row) => (
+        <li key={row.kind + row.link}><div><Link to={row.link}>{name(row)}</Link> {row.urgent ? <Urgent /> : null}<span className="sub">{row.detail}</span></div>
+          <div className="side"><Tag color="yellow">{t(TODO[row.kind])}</Tag>{row.day && row.kind !== 'close_day' && <span className="sub"><Due day={row.day} /></span>}</div></li>))}</ul>
+      <Pager page={at} pages={pages} onPage={setPage} />
+    </Panel>
+  );
+}
+
 export function Today() {
   const { data, error } = useApi('/today');
   const { user } = session();
@@ -290,8 +295,7 @@ export function Today() {
         </div>
       </section>
       {/* What only this person can move on comes before the news and the charts. */}
-      {data.todo.length > 0 && <Panel title={t('Waiting for you')} className="todo"><ul className="rows">{data.todo.map((row: Row) => <li key={row.kind + row.link}><div><Link to={row.link}>{row.kind === 'count_stock' ? t('Stock count') : row.kind === 'close_day' ? formatDate(row.day, lang()) : row.title}</Link><span className="sub">{row.detail}</span></div>
-        <div className="side"><Tag color="yellow">{t(TODO[row.kind])}</Tag>{row.day && row.kind !== 'close_day' && <span className="sub"><Due day={row.day} /></span>}</div></li>)}</ul></Panel>}
+      {data.todo.length > 0 && <Waiting rows={data.todo} />}
       <NewsFeed userId={user!.id} />
       <nav className="strip" aria-label={t('Work in progress')}>
         {OPEN_STAGES.map((stage) => {

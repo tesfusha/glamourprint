@@ -329,6 +329,11 @@ export const MIGRATIONS = [
   HISTORY_LOCK,
   // Every product of the catalog asks its own questions.
   '',
+  // Anybody can say that a request or a mention cannot wait.
+  `ALTER TABLE opportunities ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE notifications ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE comments ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE job_events ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;`,
 ];
 const TEMPLATES_VERSION = 3;
 const CATALOG_VERSION = 4;

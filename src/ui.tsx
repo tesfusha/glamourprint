@@ -635,6 +635,19 @@ export function ActionMenu({ label, items }: { label?: string; items: { key: str
     </>
   );
 }
+/** Page 1, 2, 3 under a short list. */
+export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
+  if (pages < 2) return null;
+  const start = Math.max(1, Math.min(page - 1, pages - 2));
+  return (
+    <nav className="pager" aria-label={t('Pages')}>
+      <button type="button" className="pager-btn" disabled={page <= 1} onClick={() => onPage(page - 1)}>{t('Back')}</button>
+      <div className="pager-nums">{Array.from({ length: Math.min(3, pages) }, (_, index) => start + index).map((number) => (
+        <button key={number} type="button" className={`pager-num${number === page ? ' active' : ''}`} aria-current={number === page ? 'page' : undefined} aria-label={t('Page {n}', { n: number })} onClick={() => onPage(number)}>{number}</button>))}</div>
+      <button type="button" className="pager-btn" disabled={page >= pages} onClick={() => onPage(page + 1)}>{t('Next')}</button>
+    </nav>
+  );
+}
 export function Toasts() {
   const [items, setItems] = useState<(ToastPayload & { id: number })[]>([]);
   useEffect(() => {

@@ -3,7 +3,7 @@ import { AtSign } from '../icons.ts';
 import { can, formatTime, TOPICS, type Topic } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { send, session, toast, useApi, type Row } from '../lib.tsx';
-import { Button, Empty, Panel } from '../ui.tsx';
+import { Button, Empty, Panel, Urgent } from '../ui.tsx';
 
 const useNames = () => {
   const { data } = useApi('/people');
@@ -25,6 +25,8 @@ export function NoteForm({ topic, id }: { topic: Topic; id: number }) {
   const [query, setQuery] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [urgent, setUrgent] = useState(false);
+  const names = note.includes('@');
   const box = useRef<HTMLTextAreaElement>(null);
   const me = session().user!.id;
   const able = people.filter((person) => can(person.role, TOPICS[topic].needs));
@@ -48,8 +50,8 @@ export function NoteForm({ topic, id }: { topic: Topic; id: number }) {
     if (!note.trim() || busy) return;
     setBusy(true);
     try {
-      const { missed } = await send('POST', '/comments', { topic, id, note });
-      setNote('');
+      const { missed } = await send('POST', '/comments', { topic, id, note, urgent: urgent && names });
+      setNote(''); setUrgent(false);
       if (missed.length) toast(t('{names} cannot open this page, so they were not told', { names: missed.join(', ') }));
     } catch (problem) { toast((problem as Error).message); } finally { setBusy(false); }
   }
@@ -70,7 +72,7 @@ export function NoteForm({ topic, id }: { topic: Topic; id: number }) {
         {shown.length > 0 && <ul role="listbox" id={list} aria-label={t('People and teams')} onMouseDown={(event) => event.preventDefault()}>
           {shown.map((choice, index) => <li key={choice.key} id={`${list}-${index}`} role="option" aria-selected={index === active} onMouseEnter={() => setActive(index)} onClick={() => pick(choice.name)}><span>{choice.name}{choice.sub && <span className="sub">{choice.sub}</span>}</span></li>)}</ul>}
       </div>
-      <div className="actions"><Button kind="quiet" icon={AtSign} onMouseDown={(event) => event.preventDefault()} onClick={start}>{t('Mention')}</Button><Button type="submit" disabled={busy || !note.trim()}>{t('Add note')}</Button></div>
+      <div className="actions"><Button kind="quiet" icon={AtSign} onMouseDown={(event) => event.preventDefault()} onClick={start}>{t('Mention')}</Button>{names && <label className="check urgent-check"><input type="checkbox" checked={urgent} onChange={(event) => setUrgent(event.target.checked)} />{t('Urgent')}</label>}<Button type="submit" disabled={busy || !note.trim()}>{t('Add note')}</Button></div>
     </form>
   );
 }
@@ -79,6 +81,6 @@ export function NotesPanel({ topic, id }: { topic: Exclude<Topic, 'job'>; id: nu
   const { data } = useApi(`/comments?topic=${topic}&id=${id}`);
   return (
     <Panel title={t('Notes')} className="no-print"><NoteForm topic={topic} id={id} />
-      {data && (data.rows.length ? <ul className="timeline">{data.rows.map((row: Row) => <li key={row.id}><NoteText>{row.note}</NoteText><p className="small muted">{row.user_name} · {formatTime(row.created_at, lang())}</p></li>)}</ul> : <Empty>{t('No notes yet')}</Empty>)}</Panel>
+      {data && (data.rows.length ? <ul className="timeline">{data.rows.map((row: Row) => <li key={row.id}>{row.urgent ? <Urgent /> : null}<NoteText>{row.note}</NoteText><p className="small muted">{row.user_name} · {formatTime(row.created_at, lang())}</p></li>)}</ul> : <Empty>{t('No notes yet')}</Empty>)}</Panel>
   );
 }

@@ -20,6 +20,8 @@ export interface About {
   only?: boolean;
   /** People who already heard about this another way. */
   skip?: number[];
+  /** It cannot wait. Only for the people it is meant for. */
+  urgent?: boolean;
   section?: Section;
   needs?: Permission;
 }
@@ -42,7 +44,7 @@ export function notify(db: Db, user: User, notice: Notice, about: About) {
     const vars = { ...about.vars, ...(about.title === undefined ? {} : { title: about.title }) };
     insert(db, 'notifications', {
       user_id: person.id, section, notice, vars: JSON.stringify(vars),
-      detail: (about.detail ?? '').slice(0, 300), link: about.link, direct: direct ? 1 : 0, actor_id: user.id, created_at: at,
+      detail: (about.detail ?? '').slice(0, 300), link: about.link, direct: direct ? 1 : 0, urgent: direct && about.urgent ? 1 : 0, actor_id: user.id, created_at: at,
     });
     (direct ? directUsers : passiveUsers).push(person.id);
   }

@@ -4,7 +4,7 @@ import { Avatar } from '@/components/base/avatar/avatar';
 import { formatTime, NOTICES, ROLES, SECTIONS, type Notice, type Role, type Section } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, send, toast, useApi, type Row } from '../lib.tsx';
-import { ActionButton, Empty, Loading, Page, Panel, remember, remembered, Tabs } from '../ui.tsx';
+import { ActionButton, Empty, Loading, Page, Panel, remember, remembered, Tabs, Urgent } from '../ui.tsx';
 
 /** The sentence for one notification. Only names of stages are translated; titles stay as people typed them. */
 export function noticeText(row: Row) {
@@ -60,6 +60,7 @@ export function NoticeRow({ row }: { row: Row }) {
     <li className={row.read_at ? 'notice-row' : 'notice-row unread'}>
       <div className="notice-main">
         {row.link ? <Link to={row.link} className="notice-title">{noticeText(row)}</Link> : <strong className="notice-title">{noticeText(row)}</strong>}
+        {row.urgent ? <> <Urgent /></> : null}
         {!row.read_at && <span className="sr-only"> ({t('New')})</span>}
         {note && row.detail && <span className="sub">{row.detail}</span>}
         <span className="sub notice-meta">

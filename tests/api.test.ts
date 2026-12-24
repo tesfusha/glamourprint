@@ -927,7 +927,7 @@ test('every product asks its own questions, and the price waits for the answers'
 test('a database from before gets the questions, and keeps choices somebody filled in', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'glamour-')), 'ask.db');
   const first = openDb(file);
-  first.exec("UPDATE services SET options = '[]' WHERE catalog_id = 'paperback-book'; UPDATE services SET options = '[{\"name\":\"Mine\",\"choices\":[\"X\"]}]' WHERE catalog_id = 'magazine'; PRAGMA user_version = 7;");
+  first.exec("UPDATE services SET options = '[]' WHERE catalog_id = 'paperback-book'; UPDATE services SET options = '[{\"name\":\"Mine\",\"choices\":[\"X\"]}]' WHERE catalog_id = 'magazine'; " + ['opportunities', 'notifications', 'comments', 'job_events'].map((table) => `ALTER TABLE ${table} DROP COLUMN urgent;`).join(' ') + " PRAGMA user_version = 7;");
   first.close();
   const now = openDb(file);
   const names = (id: string) => JSON.parse(now.prepare('SELECT options FROM services WHERE catalog_id = ?').get(id)!.options as string).map((group: Row) => group.name);
@@ -943,4 +943,27 @@ test('products are found by part of a name, in English and Amharic', async () =>
   for (const text of ['book', 'Books', '500 books for school', 'መጽሐፍ', 'መፅሀፍ', 'ቡክ']) assert.ok(find(text).slice(0, 8).includes('Paperback book'), text);
   assert.equal(find('Paperback book')[0], 'Paperback book');
   assert.deepEqual(find('zzzz'), []);
+});
+
+test('urgent work comes first, and an urgent mention stays until it is opened', async () => {
+  const customer_id = await newCustomer();
+  const open = async (title: string, extra: Row = {}) => (await ok('sales', 'POST', '/opportunities', { customer_id, title, items: [wanted()], ...extra })).id as number;
+  const plain = await open('Plain'); const rush = await open('Rush', { urgent: true }); const later = await open('Lifted');
+  const list = async () => (await ok('manager', 'GET', '/today')).todo as Row[];
+  const at = async (id: number) => (await list()).findIndex((row) => row.link === `/opportunities/${id}`);
+  assert.ok(await at(rush) < await at(plain) && await at(plain) < await at(later));
+  const manager = (await call('manager', 'GET', '/session')).data.user;
+  const note = (id: number, topic: string, extra: Row = {}) => call('sales', 'POST', '/comments', { topic, id, note: `@${manager.name} please look`, urgent: true, ...extra });
+  assert.equal((await note(later, 'opportunity', { note: 'no name' })).status, 400);
+  await note(later, 'opportunity');
+  assert.ok(await at(later) < await at(plain), 'a mention lifts it');
+  assert.equal((await list()).filter((row) => row.link === `/opportunities/${later}`).length, 1);
+  const link = `/customers/${customer_id}`;
+  await note(customer_id, 'customer', { urgent: false });
+  assert.ok(!(await list()).some((row) => row.link === link));
+  await note(customer_id, 'customer');
+  assert.equal((await list()).find((row) => row.link === link)!.kind, 'mention');
+  await ok('manager', 'POST', '/notifications/read', { link });
+  assert.ok(!(await list()).some((row) => row.link === link), 'opened');
+  assert.equal((await call('sales', 'GET', '/today')).data.todo.some((row: Row) => row.link === link), false);
 });

@@ -10,7 +10,7 @@ const TABLE: Record<Topic, { table: string; title: string }> = {
 const TOPIC_KEYS = Object.keys(TOPICS) as Topic[];
 
 /** Tells the people named with @, and the followers of the section, about a new note. Returns who was named but cannot open the page. */
-export function announceNote(db: Db, user: User, topic: Topic, id: number, note: string): string[] {
+export function announceNote(db: Db, user: User, topic: Topic, id: number, note: string, urgent = false): string[] {
   const { section, needs, path } = TOPICS[topic];
   const { table, title } = TABLE[topic];
   const name = one(db, `SELECT ${title} AS title FROM ${table} WHERE id = ?`, id)!.title;
@@ -23,7 +23,7 @@ export function announceNote(db: Db, user: User, topic: Topic, id: number, note:
     run(db, 'INSERT OR IGNORE INTO job_watchers (job_id, user_id) VALUES (?, ?)', id, user.id);
     for (const userId of told) run(db, 'INSERT OR IGNORE INTO job_watchers (job_id, user_id) VALUES (?, ?)', id, userId);
   }
-  if (told.length) notify(db, user, 'mention', { ...about, to: told, only: true });
+  if (told.length) notify(db, user, 'mention', { ...about, to: told, only: true, urgent });
   notify(db, user, 'comment', { ...about, skip: told });
   return named.filter((person) => !able.includes(person)).map((person) => person.name);
 }
@@ -113,9 +113,11 @@ export function teamRoutes(route: Route) {
   route('post', '/comments', 'jobs.view', ({ db, user, body }) => {
     const { topic, id } = topicOf(db, user, body);
     const note = text(body, 'note', 'Note', { required: true, max: 1000 });
+    const urgent = body.urgent ? 1 : 0;
+    if (urgent && !mentioned(db, note).some((person) => person !== user.id)) bad('Name somebody with @ to send this as urgent');
     // Notes on a job belong to its history, beside the stage changes.
-    const noteId = topic === 'job' ? insert(db, 'job_events', { job_id: id, note, user_id: user.id, created_at: now() }) : insert(db, 'comments', { topic, topic_id: id, note, user_id: user.id, created_at: now() });
-    return { id: noteId, missed: announceNote(db, user, topic, id, note) };
+    const noteId = topic === 'job' ? insert(db, 'job_events', { job_id: id, note, urgent, user_id: user.id, created_at: now() }) : insert(db, 'comments', { topic, topic_id: id, note, urgent, user_id: user.id, created_at: now() });
+    return { id: noteId, missed: announceNote(db, user, topic, id, note, Boolean(urgent)) };
   });
 
   // ---------------------------------------------------------------- Teams

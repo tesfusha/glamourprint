@@ -30,13 +30,13 @@ export function adminRoutes(route: Route) {
     // What this person has to do before somebody else can go on.
     const todo: Row[] = [];
     if (can(user.role, 'prices.set')) {
-      todo.push(...all(db, `SELECT 'price' AS kind, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'new' ORDER BY o.needed_on IS NULL, o.needed_on, o.id LIMIT 20`));
-      todo.push(...all(db, `SELECT 'approve_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, c.name || ' · ' || p.number AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id WHERE p.approval = 'waiting' AND p.status IN ('draft', 'sent') ORDER BY p.id LIMIT 20`));
-      todo.push(...all(db, `SELECT 'approve_job' AS kind, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.approval = 'waiting' AND j.cancelled_at IS NULL ORDER BY j.due_date, j.id LIMIT 20`));
+      todo.push(...all(db, `SELECT 'price' AS kind, o.urgent AS urgent, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'new' ORDER BY o.urgent DESC, o.needed_on IS NULL, o.needed_on, o.id LIMIT 60`));
+      todo.push(...all(db, `SELECT 'approve_proforma' AS kind, COALESCE((SELECT o.urgent FROM opportunities o WHERE o.proforma_id = p.id), 0) AS urgent, '/proformas/' || p.id AS link, p.subject AS title, c.name || ' · ' || p.number AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id WHERE p.approval = 'waiting' AND p.status IN ('draft', 'sent') ORDER BY urgent DESC, p.id LIMIT 60`));
+      todo.push(...all(db, `SELECT 'approve_job' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.approval = 'waiting' AND j.cancelled_at IS NULL ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`));
     }
-    if (can(user.role, 'purchases.approve')) todo.push(...all(db, `SELECT 'approve_purchase' AS kind, '/purchases/' || p.id AS link, s.name AS title, p.number AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'waiting' AND p.cancelled_at IS NULL AND (? = 'owner' OR p.created_by <> ?) ORDER BY p.id LIMIT 20`, user.role, user.id));
-    if (can(user.role, 'extra.approve')) todo.push(...all(db, `SELECT 'approve_extra' AS kind, '/jobs/' || j.id AS link, j.title, r.qty || ' ' || m.unit || ' ' || m.name || ': ' || r.reason AS detail FROM material_requests r JOIN jobs j ON j.id = r.job_id JOIN materials m ON m.id = r.material_id WHERE r.status = 'waiting' AND j.cancelled_at IS NULL ORDER BY r.id LIMIT 20`));
-    if (can(user.role, 'payments.confirm')) todo.push(...all(db, `SELECT 'confirm_payment' AS kind, '/payments/' || p.id AS link, j.title, c.name || ' · ' || p.method || ' · ' || p.number AS detail FROM payments p JOIN jobs j ON j.id = p.job_id JOIN customers c ON c.id = j.customer_id WHERE p.confirmed_at IS NULL AND p.voided_at IS NULL ORDER BY p.id LIMIT 20`));
+    if (can(user.role, 'purchases.approve')) todo.push(...all(db, `SELECT 'approve_purchase' AS kind, '/purchases/' || p.id AS link, s.name AS title, p.number AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'waiting' AND p.cancelled_at IS NULL AND (? = 'owner' OR p.created_by <> ?) ORDER BY p.id LIMIT 60`, user.role, user.id));
+    if (can(user.role, 'extra.approve')) todo.push(...all(db, `SELECT 'approve_extra' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, r.qty || ' ' || m.unit || ' ' || m.name || ': ' || r.reason AS detail FROM material_requests r JOIN jobs j ON j.id = r.job_id JOIN materials m ON m.id = r.material_id WHERE r.status = 'waiting' AND j.cancelled_at IS NULL ORDER BY j.urgent DESC, r.id LIMIT 60`));
+    if (can(user.role, 'payments.confirm')) todo.push(...all(db, `SELECT 'confirm_payment' AS kind, j.urgent AS urgent, '/payments/' || p.id AS link, j.title, c.name || ' · ' || p.method || ' · ' || p.number AS detail FROM payments p JOIN jobs j ON j.id = p.job_id JOIN customers c ON c.id = j.customer_id WHERE p.confirmed_at IS NULL AND p.voided_at IS NULL ORDER BY j.urgent DESC, p.id LIMIT 60`));
     if (can(user.role, 'closing')) {
       const day = unclosedDay(db, today);
       if (day) todo.push({ kind: 'close_day', link: `/closing?day=${day}`, title: formatDate(day), detail: '', day });
@@ -44,11 +44,24 @@ export function adminRoutes(route: Route) {
     if (can(user.role, 'stock.manage')) todo.push(...all(db, "SELECT 'check_count' AS kind, '/counts/' || id AS link, number AS title, category AS detail FROM stock_counts WHERE status = 'submitted' AND (? = 'owner' OR submitted_by <> ?) ORDER BY id", user.role, user.id));
     if (countDue(db, user, today)) todo.push({ kind: 'count_stock', link: '/counts', title: 'Stock count', detail: '' });
     if (can(user.role, 'opportunities.edit')) {
-      todo.push(...all(db, `SELECT 'quote' AS kind, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'priced' AND o.created_by = ? ORDER BY o.priced_at LIMIT 20`, user.id));
-      todo.push(...all(db, `SELECT 'fix_proforma' AS kind, '/proformas/' || p.id AS link, p.subject AS title, p.approval_note AS detail FROM proformas p WHERE p.approval = 'returned' AND p.status IN ('draft', 'sent') AND p.created_by = ? ORDER BY p.id LIMIT 20`, user.id));
-      todo.push(...all(db, `SELECT 'fix_job' AS kind, '/jobs/' || id AS link, title, approval_note AS detail FROM jobs WHERE approval = 'returned' AND cancelled_at IS NULL AND created_by = ? ORDER BY id LIMIT 20`, user.id));
+      todo.push(...all(db, `SELECT 'quote' AS kind, o.urgent AS urgent, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'priced' AND o.created_by = ? ORDER BY o.urgent DESC, o.priced_at LIMIT 60`, user.id));
+      todo.push(...all(db, `SELECT 'fix_proforma' AS kind, COALESCE((SELECT o.urgent FROM opportunities o WHERE o.proforma_id = p.id), 0) AS urgent, '/proformas/' || p.id AS link, p.subject AS title, p.approval_note AS detail FROM proformas p WHERE p.approval = 'returned' AND p.status IN ('draft', 'sent') AND p.created_by = ? ORDER BY urgent DESC, p.id LIMIT 60`, user.id));
+      todo.push(...all(db, `SELECT 'fix_job' AS kind, urgent AS urgent, '/jobs/' || id AS link, title, approval_note AS detail FROM jobs WHERE approval = 'returned' AND cancelled_at IS NULL AND created_by = ? ORDER BY urgent DESC, id LIMIT 60`, user.id));
     }
-    if (can(user.role, 'purchases.edit')) todo.push(...all(db, `SELECT 'fix_purchase' AS kind, '/purchases/' || p.id AS link, s.name || ', ' || p.number AS title, p.approval_note AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'rejected' AND p.cancelled_at IS NULL AND p.created_by = ? ORDER BY p.id LIMIT 20`, user.id));
+    if (can(user.role, 'purchases.edit')) todo.push(...all(db, `SELECT 'fix_purchase' AS kind, '/purchases/' || p.id AS link, s.name || ', ' || p.number AS title, p.approval_note AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'rejected' AND p.cancelled_at IS NULL AND p.created_by = ? ORDER BY p.id LIMIT 60`, user.id));
+    // A colleague who writes "urgent" beside a name lifts that work to the top, or puts it here until it is opened.
+    const calls = all(db, `SELECT n.link, n.vars, n.detail, n.read_at, u.name AS actor FROM notifications n LEFT JOIN users u ON u.id = n.actor_id WHERE n.user_id = ? AND n.urgent = 1 AND n.notice = 'mention' ORDER BY n.id DESC LIMIT 200`, user.id);
+    const called = new Set(calls.map((row) => row.link));
+    for (const row of todo) if (called.has(row.link)) row.urgent = 1;
+    const listed = new Set(todo.map((row) => row.link));
+    for (const row of calls) {
+      if (row.read_at || listed.has(row.link)) continue;
+      listed.add(row.link);
+      todo.push({ kind: 'mention', urgent: 1, link: row.link, title: JSON.parse(row.vars).title ?? '', detail: `${row.actor ?? ''}: ${row.detail}` });
+    }
+    // Urgent first, then whatever is due today or late. The rest keeps its order.
+    const weight = (row: Row) => (row.urgent ? 0 : row.day && row.kind !== 'close_day' && row.day <= today ? 1 : 2);
+    todo.sort((x, y) => weight(x) - weight(y));
     result.todo = todo;
     if (can(user.role, 'proformas.view')) {
       result.waiting = all(db, `SELECT p.id, p.number, p.subject, p.valid_until, p.total, p.status, c.name AS customer_name, c.phone AS customer_phone FROM proformas p JOIN customers c ON c.id = p.customer_id

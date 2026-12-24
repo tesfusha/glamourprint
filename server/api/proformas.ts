@@ -212,7 +212,7 @@ export function proformaRoutes(route: Route) {
     proforma: found(one(db, `SELECT p.*, COALESCE(u.name, '') AS created_by_name, a.name AS approved_by_name, s.name AS sent_by_name FROM proformas p LEFT JOIN users u ON u.id = p.created_by LEFT JOIN users a ON a.id = p.approved_by LEFT JOIN users s ON s.id = p.sent_by WHERE p.id = ?`, id), 'This proforma'),
     items: loadItems(db, 'proforma_id', id),
     changes: offList(db, loadItems(db, 'proforma_id', id) as LineItem[]),
-    opportunity: one(db, 'SELECT id, number FROM opportunities WHERE proforma_id = ?', id) ?? null,
+    opportunity: one(db, 'SELECT id, number, urgent FROM opportunities WHERE proforma_id = ?', id) ?? null,
     customer: one(db, 'SELECT c.* FROM customers c JOIN proformas p ON p.customer_id = c.id WHERE p.id = ?', id),
     job: one(db, 'SELECT id, number, stage, cancelled_at FROM jobs WHERE proforma_id = ?', id) ?? null,
   }));
