@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, FileText, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
 import { undecided, billedQuantity, costOf, formatDate, formatSpecs, formatTime, lineTotal, money, opportunityTitle, quantity, ROLES, SOURCES, totals, type CostLine, type LineItem, type Role } from '../../shared/domain.ts';
+import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
 import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs } from '../ui.tsx';
@@ -47,13 +48,32 @@ async function copyText(text: string) {
   toast(t('Copied'));
 }
 
+/** The request in a few lines, ready to copy. It is written in the language of whoever fills it in. */
+function summaryOf(mentions: string[], customer: { name: string; phone?: string } | null, needed_on: string, items: Pricing['items'], language = lang()): string {
+  const word = (text: string) => (language === 'am' ? am[text] ?? text : text);
+  const lines: string[] = [];
+  if (mentions.length) lines.push(mentions.map((name) => `@${name}`).join(' '));
+  if (customer?.name) lines.push(`${word('Customer')}: ${customer.name}${customer.phone ? ` (${customer.phone})` : ''}`);
+  if (needed_on) lines.push(`${word('Needed by')}: ${formatDate(needed_on, language)}`);
+  for (const item of items) {
+    const desc = item.description.trim();
+    if (!desc) continue;
+    const qtyText = item.unit === 'm²' && item.width && item.height
+      ? `${quantity(item.width)}×${quantity(item.height)}m${item.qty && item.qty > 1 ? ` ×${quantity(item.qty)}` : ''}`
+      : `${quantity(item.qty ?? 0)} ${word(item.unit)}`;
+    const specText = formatSpecs(item.specs, item.design_by);
+    lines.push(`• ${desc} — ${qtyText}${specText ? ` (${specText})` : ''}`);
+  }
+  return lines.join('\n').slice(0, 4000);
+}
+
 export function OpportunityEditor({ id }: { id: number }) {
   const { query } = useLocation();
   const [ready, setReady] = useState(!id);
   const [error, setError] = useState('');
   const { customer, setCustomer, ...chosen } = useCustomer();
   const { data: staffData } = useApi('/people');
-  const people = ((staffData?.rows ?? []) as Row[]).filter((person) => person.role === 'owner' || person.role === 'manager' || person.role === 'sales' || person.role === 'production');
+  const people = ((staffData?.rows ?? []) as Row[]).filter((person) => person.role === 'owner' || person.role === 'manager' || person.role === 'sales');
   const defaultMentions = people.filter((person) => person.role === 'manager' || person.role === 'owner').map((person) => person.name as string);
   const [form, setForm] = useState({ title: '', details: '', source: '', needed_on: '', updated_at: '' });
   const [titleAuto, setTitleAuto] = useState(!id);
@@ -65,23 +85,10 @@ export function OpportunityEditor({ id }: { id: number }) {
   const autoTitle = opportunityTitle(pricing.items, customer?.name);
   const titleValue = titleAuto ? autoTitle : form.title;
   const activeMentions = mentioned ?? defaultMentions;
-  const summaryLines: string[] = [];
-  if (activeMentions.length) summaryLines.push(activeMentions.map((name) => `@${name}`).join(' '));
-  if (customer?.name) summaryLines.push(`${t('Customer')}: ${customer.name}${customer.phone ? ` (${customer.phone})` : ''}`);
-  if (form.needed_on) summaryLines.push(`${t('Needed by')}: ${formatDate(form.needed_on, lang())}`);
-  for (const item of pricing.items) {
-    const desc = item.description.trim();
-    if (!desc) continue;
-    const qtyText = item.unit === 'm²' && item.width && item.height
-      ? `${quantity(item.width)}×${quantity(item.height)}m${item.qty && item.qty > 1 ? ` ×${quantity(item.qty)}` : ''}`
-      : `${quantity(item.qty ?? 0)} ${t(item.unit)}`;
-    const specText = formatSpecs(item.specs, item.design_by);
-    summaryLines.push(`• ${desc} — ${qtyText}${specText ? ` (${specText})` : ''}`);
-  }
-  const autoDetails = summaryLines.join('\n').slice(0, 4000);
+  const autoDetails = summaryOf(activeMentions, customer, form.needed_on, pricing.items);
   const detailsValue = detailsAuto ? autoDetails : form.details;
   const isRegistered = Boolean(customer && !customer.fresh);
-  const unsaved = useUnsaved({ customer: customer?.fresh ?? customer?.id, form: { ...form, title: titleValue, details: detailsValue }, pricing });
+  const unsaved = useUnsaved({ customer: customer?.fresh ?? customer?.id, form: { ...form, title: titleAuto ? null : form.title, details: detailsAuto ? null : form.details }, mentioned, pricing });
   const toggleMention = (name: string) => {
     const current = mentioned ?? defaultMentions;
     const next = current.includes(name) ? current.filter((n) => n !== name) : [...current, name];
@@ -97,9 +104,14 @@ export function OpportunityEditor({ id }: { id: number }) {
     get(`/opportunities/${id}`).then(({ opportunity: row, items }) => {
       setCustomer({ id: row.customer_id, name: row.customer_name, phone: row.customer_phone });
       setForm({ title: row.title, details: row.details, source: row.source, needed_on: row.needed_on ?? '', updated_at: row.updated_at });
-      setTitleAuto(false);
-      setDetailsAuto(false);
-      setPricing({ ...blankPricing(), items: items.map(toDraft) });
+      // Text that was filled in by itself keeps following the items, so it never tells another quantity than they do.
+      const drafts: Pricing['items'] = items.map(toDraft);
+      const owner = { name: row.customer_name, phone: row.customer_phone };
+      const tagged = row.details.startsWith('@') ? row.details.split('\n')[0].slice(1).split(' @') : [];
+      setTitleAuto(row.title === opportunityTitle(drafts, owner.name));
+      setDetailsAuto((['en', 'am'] as const).some((language) => row.details === summaryOf(tagged, owner, row.needed_on ?? '', drafts, language)));
+      setMentioned(tagged);
+      setPricing({ ...blankPricing(), items: drafts });
       setPriced(row.status === 'priced');
       setReady(true);
       unsaved.expect();
