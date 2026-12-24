@@ -836,14 +836,15 @@ test('a day is closed against what was counted, and nothing is counted twice', a
   // Move this closing a day back, so there is a new day to close.
   db.prepare('UPDATE closings SET day = ? WHERE id = ?').run(addDays(today, -1), id);
   let next = await get();
-  assert.deepEqual([next.opening, next.lines], [cash, [{ method: 'Cash', opening: cash, in: 0, out: 0, expected: cash }]]);
+  assert.deepEqual([next.opening, next.lines], [cash, [{ method: 'Cash', opening: cash, in: 0, out: 0, moved: 0, expected: cash }, { method: 'Bank transfer', opening: 0, in: 0, out: 0, moved: 1000, expected: 1000 }]], 'cash taken to the bank is on the next statement');
   const job = await newJob();
   const late = await ok('finance', 'POST', '/payments', { job_id: job, amount: 5000, method: 'Cash', paid_on: addDays(today, -3) });
   const old = (await ok('finance', 'GET', '/payments')).rows.find((row: Row) => row.method === 'Cash' && row.amount > 0 && !row.voided_at && row.id !== late.id);
   await ok('finance', 'POST', `/payments/${old.id}/void`, { reason: 'Bounced' });
   next = await get();
   assert.equal(next.lines[0].in, 5000 - old.amount, 'written down late, and voided late');
-  await ok('finance', 'POST', `/closings/${id}/redo`, {});
+  assert.equal((await call('finance', 'POST', `/closings/${id}/redo`, {})).status, 400, 'correcting a closed day says why');
+  await ok('finance', 'POST', `/closings/${id}/redo`, { reason: 'Counted twice' });
   assert.equal((await get()).first, true, 'the last closing can be done again');
   const report = await ok('owner', 'GET', `/day?day=${today}`);
   assert.ok(report.opened.length && report.expenses.length && report.received.length);
@@ -873,6 +874,32 @@ test('the keeper counts blind, and the stock changes once finance accepts', asyn
   const { moves } = await ok('owner', 'GET', `/materials/${material}`);
   assert.deepEqual(moves.slice(0, 2).map((row: Row) => [row.type, row.qty]), [['waste', -6], ['adjust', -4]]);
   assert.ok((await ok('stock', 'GET', '/today')).todo.some((row: Row) => row.kind === 'count_stock'), 'part of the stock is not the weekly count');
+});
+
+test('material used while somebody is still counting is not missing', async () => {
+  const material = await newMaterial({ category: 'Finishing' });
+  const { id } = await ok('stock', 'POST', '/counts', { category: 'Finishing' });
+  const load = async (who = 'stock') => { const { count, lines } = await ok(who, 'GET', `/counts/${id}`); return { count, lines, line: lines.find((row: Row) => row.material_id === material) }; };
+  const save = async (counted: number, submit: boolean, extra: Row = {}) => { const { count, lines, line } = await load(); return ok('stock', 'PUT', `/counts/${id}`, { updated_at: count.updated_at, submit, lines: lines.map((row: Row) => ({ id: row.id, counted: row.id === line.id ? counted : 0, ...(row.id === line.id ? extra : {}) })) }); };
+  const use = () => ok('stock', 'POST', `/materials/${material}/use`, { type: 'use', qty: 10 });
+  await save(100, false);
+  await use();
+  await save(100, true);
+  assert.equal((await load('finance')).line.difference, 0, 'saved first, used after');
+  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: false, reason: 'Look again' });
+  await use();
+  db.prepare("UPDATE stock_moves SET created_at = ? WHERE material_id = ? AND type = 'use'").run(new Date(Date.now() - 60_000).toISOString(), material);
+  db.prepare("UPDATE stock_moves SET created_at = ? WHERE material_id = ? AND type <> 'use'").run(new Date(Date.now() - 3600_000).toISOString(), material);
+  await save(90, true, { ago: 0 });
+  assert.deepEqual([(await load('finance')).line.system_qty, (await load('finance')).line.difference], [80, 10], 'counted again, so compared again');
+  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: false, reason: 'Once more' });
+  await save(100, true, { ago: 120_000 });
+  assert.equal((await load('finance')).line.difference, 0, 'written down before the material was used, sent after');
+  await ok('finance', 'POST', `/counts/${id}/decide`, { approved: true });
+  assert.equal((await stockOf(material))[0], 80);
+  const { id: other } = await ok('stock', 'POST', '/counts', { category: 'Finishing' });
+  assert.equal((await call('stock', 'POST', `/counts/${other}/cancel`, {})).status, 400, 'a cancelled count says why');
+  await ok('stock', 'POST', `/counts/${other}/cancel`, { reason: 'Wrong category' });
 });
 
 test('a reprint is asked for, or taken with a reason', async () => {

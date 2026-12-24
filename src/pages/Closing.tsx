@@ -3,7 +3,7 @@ import { Check, Download, Lock, Printer } from '../icons.ts';
 import { addDays, formatDate, money, periodStart, quantity, STAGE_LABEL, todayInAddis, type Stage } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, Link, navigate, send, toast, useApi, useLocation, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, DateInput, Empty, Field, Loading, MoneyInput, Page, Panel, Tag } from '../ui.tsx';
+import { ActionButton, Button, checkFields, DateInput, Empty, Field, Loading, MoneyInput, Page, Panel, ReasonDialog, Tag } from '../ui.tsx';
 
 const signed = (santim: number) => `${santim > 0 ? '+' : santim < 0 ? '−' : ''}${money(Math.abs(santim))}`;
 const Difference = ({ value }: { value: number }) => (value ? <strong className="bad-text">{signed(value)}</strong> : <span className="muted">{t('None')}</span>);
@@ -72,9 +72,9 @@ function CloseForm({ data, ready }: { data: Row; ready: boolean }) {
           return (
             <section className="close-line" key={line.method} aria-label={t(line.method)}>
               <h3>{t(line.method)}</h3>
-              <dl>{line.method === 'Cash' && <div><dt>{t('At the start')}</dt><dd>{money(line.opening)}</dd></div>}<div><dt>{t('In')}</dt><dd>{money(line.in)}</dd></div><div><dt>{t('Out')}</dt><dd>{money(line.out)}</dd></div><div><dt>{t('Should be')}</dt><dd><strong>{money(line.expected)}</strong></dd></div></dl>
+              <dl>{line.method === 'Cash' && <div><dt>{t('At the start')}</dt><dd>{money(line.opening)}</dd></div>}<div><dt>{t('In')}</dt><dd>{money(line.in)}</dd></div><div><dt>{t('Out')}</dt><dd>{money(line.out)}</dd></div>{line.moved > 0 && <div><dt>{t('Cash brought to the bank')}</dt><dd>{money(line.moved)}</dd></div>}<div><dt>{t('Should be')}</dt><dd><strong>{money(line.expected)}</strong></dd></div></dl>
               {cash ? <Field label={t('Cash counted in the drawer (birr)')} after={verdict}><MoneyInput required value={counted} onChange={(value) => set(line.method, { counted: value })} /></Field>
-                : <div className="fields"><Field label={t('Came in on the statement (birr)')} after={verdict}><MoneyInput required value={counted} onChange={(value) => set(line.method, { counted: value })} /></Field><Field label={t('Went out on the statement (birr)')}><MoneyInput required value={out} onChange={(value) => set(line.method, { out: value })} /></Field></div>}
+                : <div className="fields"><Field label={line.method === 'Withholding tax' ? t('On the certificates you received (birr)') : t('Came in on the statement (birr)')} after={verdict}><MoneyInput required value={counted} onChange={(value) => set(line.method, { counted: value })} /></Field><Field label={line.method === 'Withholding tax' ? t('On the certificates you gave (birr)') : t('Went out on the statement (birr)')}><MoneyInput required value={out} onChange={(value) => set(line.method, { out: value })} /></Field></div>}
               {line.method === 'Cash' && <Field label={t('Taken to the bank after counting (birr)')} hint={t('Tomorrow starts with the rest')}><MoneyInput placeholder="0.00" value={banked} onChange={setBanked} /></Field>}
               {Boolean(difference) && <Field label={t('Reason for the difference')}><input required value={reason} onChange={(event) => set(line.method, { reason: event.target.value })} /></Field>}
             </section>
@@ -88,11 +88,13 @@ function CloseForm({ data, ready }: { data: Row; ready: boolean }) {
   );
 }
 function Closed({ closing, redo }: { closing: Row; redo: boolean }) {
+  const [asking, setAsking] = useState(false);
   return (
-    <Panel title={t('{day} is closed', { day: formatDate(closing.day, lang()) })} side={redo && <ActionButton kind="quiet" run={async () => { await send('POST', `/closings/${closing.id}/redo`); toast(t('Count again and close it')); }}>{t('Correct this closing')}</ActionButton>}>
+    <Panel title={t('{day} is closed', { day: formatDate(closing.day, lang()) })} side={redo && <Button kind="quiet" onClick={() => setAsking(true)}>{t('Correct this closing')}</Button>}>
       <table className="table stackable"><thead><tr><th>{t('Method')}</th><th className="num">{t('Should be')}</th><th className="num">{t('Counted')}</th><th className="num">{t('Difference')}</th></tr></thead><tbody>
         {closing.lines.map((line: Row) => <tr key={line.method}><td>{t(line.method)}<span className="sub">{[line.reason, line.banked ? t('{amount} birr taken to the bank', { amount: money(line.banked) }) : ''].filter(Boolean).join(' · ')}</span></td><td className="num">{money(line.expected)}</td><td className="num">{money(line.counted)}</td><td className="num"><Difference value={line.difference} /></td></tr>)}</tbody></table>
       <p className="panel-note">{t('Closed by {name}', { name: closing.user_name })}{closing.note && `. ${closing.note}`}</p>
+      {asking && <ReasonDialog title={t('Correct this closing')} submit={t('Open the day again')} note={t('The reason stays in the activity history.')} onClose={() => setAsking(false)} onSubmit={async (reason) => { await send('POST', `/closings/${closing.id}/redo`, { reason }); toast(t('Count again and close it')); }} />}
     </Panel>
   );
 }

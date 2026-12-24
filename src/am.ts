@@ -944,4 +944,9 @@ export const am: Record<string, string> = {
   'Where is the design?': 'ዲዛይኑ የት ነው?',
   '{name} asks to hand this over before it is paid': '{name} ይህ ሳይከፈል እንዲረከብ ይጠይቃል(ትጠይቃለች)',
   'File name': 'የፋይሉ ስም',
+  'Cash brought to the bank': 'ወደ ባንክ የገባ ጥሬ ገንዘብ',
+  'On the certificates you received (birr)': 'በተቀበሏቸው ማስረጃዎች ላይ (ብር)',
+  'On the certificates you gave (birr)': 'በሰጧቸው ማስረጃዎች ላይ (ብር)',
+  'Open the day again': 'ቀኑን እንደገና ክፈት',
+  'The reason stays in the activity history.': 'ምክንያቱ በእንቅስቃሴ ታሪክ ውስጥ ይቀመጣል።',
 };

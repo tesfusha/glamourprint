@@ -1,7 +1,7 @@
 // Counting the stock. The keeper writes what is on the shelf and what is damaged, without seeing what the system says.
 // Finance or the admin sees the differences, and only accepting them changes the stock.
 import { can, MATERIAL_CATEGORIES, periodStart, quantity, todayInAddis } from '../../shared/domain.ts';
-import { all, getSettings, insert, log, nextNumber, now, one, update, type Db, type Row } from '../db.ts';
+import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { bad, found, HttpError, num, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
 import { loadMaterial, move, round } from './stock.ts';
@@ -9,6 +9,13 @@ import { loadMaterial, move, round } from './stock.ts';
 const load = (db: Db, id: number) => found(one(db, 'SELECT * FROM stock_counts WHERE id = ?', id), 'This count');
 const loadLines = (db: Db, id: number) => all(db, `SELECT l.*, m.name, m.unit, m.category, m.location, m.unit_cost FROM stock_count_lines l JOIN materials m ON m.id = l.material_id WHERE l.count_id = ? ORDER BY m.category, m.name COLLATE NOCASE`, id);
 const titled = (count: Row) => (count.category ? `${count.number}, ${count.category}` : count.number);
+
+/** What the system had when this line was written down, so material used in the meantime is not missing. */
+function stockAgo(db: Db, materialId: number, ago: number): number {
+  const since = new Date(Date.now() - ago).toISOString();
+  const later = ago ? (one(db, 'SELECT COALESCE(SUM(qty), 0) AS n FROM stock_moves WHERE material_id = ? AND created_at > ?', materialId, since)!.n as number) : 0;
+  return round(loadMaterial(db, materialId).quantity - later);
+}
 
 /** Whether this person still has to count everything this week or month. */
 export function countDue(db: Db, user: User, today: string): boolean {
@@ -56,13 +63,16 @@ export function countRoutes(route: Route) {
         const note = text(answer, 'note', 'Note', { max: 300 });
         const counted = answer.counted == null ? null : num(answer, 'counted', 'Counted quantity', 0, 1e9);
         if (body.submit && damaged && !note) bad('Say what happened to the damaged {name}', { name: line.name });
-        update(db, 'stock_count_lines', line.id, { counted, damaged, note });
+        // Work goes on while somebody counts, so each line is compared with the stock at the moment it was written down.
+        const same = counted === line.counted && damaged === line.damaged;
+        const system_qty = counted == null ? null : same && line.system_qty != null ? line.system_qty : stockAgo(db, line.material_id, answer.ago == null ? 0 : num(answer, 'ago', 'Counted quantity', 0, 86400_000));
+        update(db, 'stock_count_lines', line.id, { counted, damaged, note, system_qty });
         line.counted = counted;
+        line.system_qty = system_qty;
       }
       if (body.submit) {
         if (line.counted == null) bad('Count {name} too. Enter 0 if there is none.', { name: line.name });
-        // Work goes on while finance checks, so the difference is taken against this moment.
-        update(db, 'stock_count_lines', line.id, { system_qty: loadMaterial(db, line.material_id).quantity });
+        if (line.system_qty == null) update(db, 'stock_count_lines', line.id, { system_qty: loadMaterial(db, line.material_id).quantity });
       }
     }
     update(db, 'stock_counts', id, { note: text(body, 'note', 'Note', { max: 500 }), updated_at: now(), ...(body.submit ? { status: 'submitted', submitted_by: user.id, submitted_at: now(), decision_note: '' } : {}) });
@@ -79,6 +89,8 @@ export function countRoutes(route: Route) {
     if (body.approved !== true) {
       const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
       update(db, 'stock_counts', id, { status: 'open', decision_note: reason, updated_at: now() });
+      // It is counted again, so it is compared with the stock at that time.
+      run(db, 'UPDATE stock_count_lines SET system_qty = NULL WHERE count_id = ?', id);
       log(db, user.id, `Sent back stock count ${count.number}: ${reason}`, `/counts/${id}`);
       notify(db, user, 'count_returned', { title: titled(count), link: `/counts/${id}`, detail: reason, to: [count.submitted_by] });
       return { id };
@@ -96,11 +108,12 @@ export function countRoutes(route: Route) {
     notify(db, user, 'count_approved', { title: titled(count), link: `/counts/${id}`, detail: '', to: [count.submitted_by] });
     return { id, changed };
   });
-  route('post', '/counts/:id/cancel', 'stock.count', ({ db, user, id }) => {
+  route('post', '/counts/:id/cancel', 'stock.count', ({ db, user, body, id }) => {
     const count = load(db, id);
     if (count.status !== 'open') bad('This count is already closed');
-    update(db, 'stock_counts', id, { status: 'cancelled', updated_at: now() });
-    log(db, user.id, `Cancelled stock count ${count.number}`, `/counts/${id}`);
+    const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
+    update(db, 'stock_counts', id, { status: 'cancelled', decision_note: reason, updated_at: now() });
+    log(db, user.id, `Cancelled stock count ${count.number}: ${reason}`, `/counts/${id}`);
     return { id };
   });
 }

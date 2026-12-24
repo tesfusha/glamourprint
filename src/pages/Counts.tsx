@@ -36,6 +36,7 @@ function CountForm({ count, lines, back }: { count: Row; lines: Row[]; back: Rea
   const [rows, setRows] = useState<Row[]>(() => lines.map((line) => ({ ...line, damaged: line.damaged || null })));
   const [note, setNote] = useState(count.note as string);
   const [error, setError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
   const fields = useRef<HTMLDivElement>(null);
   const unsaved = useUnsaved({ rows, note });
   const set = (id: number, change: Row) => setRows((old) => old.map((row) => (row.id === id ? { ...row, ...change } : row)));
@@ -44,7 +45,7 @@ function CountForm({ count, lines, back }: { count: Row; lines: Row[]; back: Rea
     setError('');
     if (submit && !checkFields(fields.current)) return;
     try {
-      await send('PUT', `/counts/${count.id}`, { updated_at: count.updated_at, note, submit, lines: rows.map(({ id, counted, damaged, note: text }) => ({ id, counted, damaged: damaged ?? 0, note: text })) });
+      await send('PUT', `/counts/${count.id}`, { updated_at: count.updated_at, note, submit, lines: rows.map(({ id, counted, damaged, note: text, at }) => ({ id, counted, damaged: damaged ?? 0, note: text, ...(at ? { ago: Date.now() - at } : {}) })) });
       unsaved.saved();
       toast(submit ? t('Sent. Finance checks the differences.') : t('Saved. You can go on later.'));
     } catch (problem) { setError((problem as Error).message); window.scrollTo(0, 0); }
@@ -58,13 +59,14 @@ function CountForm({ count, lines, back }: { count: Row; lines: Row[]; back: Rea
         {[...new Set(rows.map((row) => row.category as string))].map((category) => (
           <Panel key={category} title={t(category)}><div className="count-list">{rows.filter((row) => row.category === category).map((row) => (
             <div className="count-row" key={row.id}><div><strong>{row.name}</strong><span className="sub">{[row.location, t('Counted in')  + ' ' + t(row.unit)].filter(Boolean).join(' · ')}</span></div>
-              <Field label={t('Good')}><NumberInput required aria-label={t('Good, {name}', { name: row.name })} value={row.counted} onChange={(counted) => set(row.id, { counted })} /></Field>
-              <Field label={t('Damaged')}><NumberInput placeholder="0" aria-label={t('Damaged, {name}', { name: row.name })} value={row.damaged} onChange={(damaged) => set(row.id, { damaged })} /></Field>
+              <Field label={t('Good')}><NumberInput required aria-label={t('Good, {name}', { name: row.name })} value={row.counted} onChange={(counted) => set(row.id, { counted, at: Date.now() })} /></Field>
+              <Field label={t('Damaged')}><NumberInput placeholder="0" aria-label={t('Damaged, {name}', { name: row.name })} value={row.damaged} onChange={(damaged) => set(row.id, { damaged, at: Date.now() })} /></Field>
               {row.damaged > 0 && <Field className="count-note" label={t('What happened')}><input required value={row.note} onChange={(event) => set(row.id, { note: event.target.value })} /></Field>}</div>))}</div></Panel>
         ))}
         <Panel><div className="panel-body stack"><Field label={t('Note')}><textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} /></Field>
-          <div><ActionButton kind="quiet" run={async () => { await send('POST', `/counts/${count.id}/cancel`); unsaved.saved(); navigate('/counts', true); }}>{t('Cancel this count')}</ActionButton></div></div></Panel>
+          <div><Button kind="quiet" onClick={() => setCancelling(true)}>{t('Cancel this count')}</Button></div></div></Panel>
       </div>
+      {cancelling && <ReasonDialog title={t('Cancel this count')} submit={t('Cancel this count')} note={t('The reason stays in the activity history.')} onClose={() => setCancelling(false)} onSubmit={async (reason) => { await send('POST', `/counts/${count.id}/cancel`, { reason }); unsaved.saved(); navigate('/counts', true); }} />}
     </Page>
   );
 }
@@ -82,6 +84,7 @@ function CountResult({ count, lines, back }: { count: Row; lines: Row[]; back: R
     <Page title={count.number} back={back} actions={decide && <><Button onClick={() => setReturning(true)}>{t('Count again')}</Button><ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/counts/${count.id}/decide`, { approved: true }); toast(t('Stock updated')); }}>{t('Accept and correct the stock')}</ActionButton></>}>
       <div className="toolbar"><CountTag status={count.status} /><span className="muted">{count.category ? t(count.category) : t('Whole stock')}</span>{count.submitted_at && <span className="muted">{t('Counted by {name}, {date}', { name: count.submitted_by_name, date: formatTime(count.submitted_at, lang()) })}</span>}{count.decided_by_name && <span className="muted">{t('Accepted by {name}', { name: count.decided_by_name })}</span>}</div>
       {waits && !decide && <div className="notice">{own ? t('Somebody else checks a count you made') : t('Finance or the admin checks the differences. The stock changes after that.')}</div>}
+      {count.status === 'cancelled' && count.decision_note && <div className="notice"><strong>{t('Reason')}:</strong> {count.decision_note}</div>}
       {count.note && <p className="prose" style={{ marginBottom: 12 }}>{count.note}</p>}
       {manage && count.status !== 'cancelled' && <Panel title={t('What differs')} side={may('costs') && changed.length > 0 && <span className="num">{loss > 0 ? t('Loss: {amount} birr', { amount: money(loss) }) : t('Gain: {amount} birr', { amount: money(-loss) })}</span>}>{changed.length ? <table className="table stackable"><thead><tr><th>{t('Material')}</th><th className="num">{t('System')}</th><th className="num">{t('Good')}</th><th className="num">{t('Damaged')}</th><th className="num">{t('Difference')}</th></tr></thead><tbody>
         {changed.map((line) => <tr key={line.id}><td><Link to={`/stock/${line.material_id}`}>{line.name}</Link><span className="sub">{line.note}</span></td><td className="num">{quantity(line.system_qty)} {t(line.unit)}</td><td className="num">{quantity(line.counted)}</td><td className="num">{line.damaged ? <span className="bad-text">{quantity(line.damaged)}</span> : '—'}</td><td className="num"><strong className={line.difference < 0 ? 'bad-text' : ''}>{line.difference > 0 ? '+' : ''}{quantity(line.difference)}</strong></td></tr>)}</tbody></table> : <Empty>{t('Everything matches the system')}</Empty>}</Panel>}

@@ -20,12 +20,16 @@ export function unclosedDay(db: Db, today: string): string | null {
   return last && first <= last ? (last < today ? one(db, "SELECT date(?, '+1 day') AS day", last)!.day : null) : first;
 }
 
-function expected(db: Db, day: string, opening: number) {
+/** Cash carried to the bank after a closing comes in on the next bank statement. It is not new income. */
+const BANK = 'Bank transfer';
+const carried = (closing: Row | undefined) => (closing ? ((JSON.parse(closing.lines) as Row[]).find((line) => line.method === 'Cash')?.banked ?? 0) as number : 0);
+function expected(db: Db, day: string, opening: number, moved: number) {
   return PAYMENT_METHODS.map((method) => {
     const sums = TABLES.map(([table, date]) => one(db, `SELECT COALESCE((SELECT SUM(amount) FROM ${table} WHERE method = ? AND ${FRESH(date)}), 0) - COALESCE((SELECT SUM(amount) FROM ${table} WHERE method = ? AND ${UNDONE}), 0) AS n`, method, day, method)!.n as number);
     const start = method === 'Cash' ? opening : 0;
-    return { method, opening: start, in: sums[0], out: sums[1], expected: start + sums[0] - sums[1] };
-  }).filter((line) => line.method === 'Cash' || line.in || line.out);
+    const deposit = method === BANK ? moved : 0;
+    return { method, opening: start, in: sums[0], out: sums[1], moved: deposit, expected: start + sums[0] - sums[1] + deposit };
+  }).filter((line) => line.method === 'Cash' || line.in || line.out || line.moved);
 }
 const left = (closing: Row | undefined) => { const cash = closing && (JSON.parse(closing.lines) as Row[]).find((line) => line.method === 'Cash'); return cash ? (cash.counted as number) - (cash.banked as number) : null; };
 const release = (db: Db, id: number) => { for (const [table] of TABLES) { run(db, `UPDATE ${table} SET void_closing_id = NULL WHERE void_closing_id = ?`, id); run(db, `UPDATE ${table} SET closing_id = NULL WHERE closing_id = ?`, id); } };
@@ -36,13 +40,14 @@ export function closingRoutes(route: Route) {
     const last = latest(db);
     const day = query.day ? readDay(query, 'day', 'Date') : (unclosedDay(db, today) ?? today);
     const saved = one(db, 'SELECT k.*, u.name AS user_name FROM closings k LEFT JOIN users u ON u.id = k.user_id WHERE k.day = ?', day);
-    const opening = left(latest(db, day));
+    const before = latest(db, day);
+    const opening = left(before);
     return {
-      day, today, first: !latest(db, day), opening: opening ?? 0,
+      day, today, first: !before, opening: opening ?? 0,
       closing: saved ? { ...saved, lines: JSON.parse(saved.lines) } : null,
       // Only the newest closing can be done again, because the next one starts from it.
       can_redo: Boolean(saved && saved.id === last?.id), blocked: Boolean(!saved && last && day < last.day) || day > today,
-      lines: saved ? [] : expected(db, day, opening ?? 0),
+      lines: saved ? [] : expected(db, day, opening ?? 0, carried(before)),
       waiting: all(db, 'SELECT p.id, p.number, p.amount, p.method, c.name AS customer_name FROM payments p JOIN jobs j ON j.id = p.job_id JOIN customers c ON c.id = j.customer_id WHERE p.confirmed_at IS NULL AND p.voided_at IS NULL AND p.paid_on <= ? ORDER BY p.id', day),
       rows: all(db, 'SELECT k.id, k.day, k.lines, k.difference, k.note, u.name AS user_name FROM closings k LEFT JOIN users u ON u.id = k.user_id ORDER BY k.day DESC LIMIT 60').map((row) => ({ ...row, lines: JSON.parse(row.lines) })),
     };
@@ -56,7 +61,7 @@ export function closingRoutes(route: Route) {
     if (one(db, 'SELECT 1 FROM payments WHERE confirmed_at IS NULL AND voided_at IS NULL AND paid_on <= ?', day)) bad('Confirm or void the payments of this day first');
     const opening = last ? left(last)! : amount(body, 'opening', 'Cash at the start');
     const answers: Row[] = Array.isArray(body.lines) ? body.lines : [];
-    const lines = expected(db, day, opening).map((line) => {
+    const lines = expected(db, day, opening, carried(last)).map((line) => {
       const answer = answers.find((row) => row.method === line.method) ?? bad('Enter what you counted for {method}', { method: line.method });
       // A wallet or bank can end a day lower than it started; a cash drawer cannot.
       const counted = amount(answer, 'counted', 'Counted', line.method === 'Cash' ? 0 : -1e12);
@@ -76,12 +81,13 @@ export function closingRoutes(route: Route) {
     notify(db, user, 'day_closed', { title: formatDate(day), link: '/closing', detail: off ? `${money(difference)} birr` : '' });
     return { id, difference };
   });
-  route('post', '/closings/:id/redo', 'closing', ({ db, user, id }) => {
+  route('post', '/closings/:id/redo', 'closing', ({ db, user, body, id }) => {
     const last = latest(db);
     if (!last || last.id !== id) bad('Only the last closed day can be opened again');
+    const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
     release(db, id);
     run(db, 'DELETE FROM closings WHERE id = ?', id);
-    log(db, user.id, `Opened ${last!.day} again to close it once more`, `/closing?day=${last!.day}`);
+    log(db, user.id, `Opened ${last!.day} again to close it once more: ${reason}`, `/closing?day=${last!.day}`);
     return { day: last!.day };
   });
 
