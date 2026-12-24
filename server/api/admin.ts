@@ -66,6 +66,26 @@ export function adminRoutes(route: Route) {
         collected: one(db, 'SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE voided_at IS NULL AND paid_on >= ?', month)!.n,
         spent: one(db, 'SELECT COALESCE(SUM(amount), 0) AS n FROM expenses WHERE voided_at IS NULL AND spent_on >= ?', month)!.n,
       };
+      const startDay = addDays(today, -6);
+      const inMap = new Map(all(db, 'SELECT paid_on AS day, COALESCE(SUM(amount), 0) AS n FROM payments WHERE voided_at IS NULL AND paid_on >= ? AND paid_on <= ? GROUP BY paid_on', startDay, today).map((r) => [r.day as string, r.n as number]));
+      const outMap = new Map(all(db, 'SELECT spent_on AS day, COALESCE(SUM(amount), 0) AS n FROM expenses WHERE voided_at IS NULL AND spent_on >= ? AND spent_on <= ? GROUP BY spent_on', startDay, today).map((r) => [r.day as string, r.n as number]));
+      result.cash_week = Array.from({ length: 7 }, (_, i) => {
+        const d = addDays(startDay, i);
+        return { day: d, collected: inMap.get(d) ?? 0, spent: outMap.get(d) ?? 0 };
+      });
+    }
+    if (can(user.role, 'opportunities.view')) {
+      const counts = Object.fromEntries(all(db, 'SELECT status, COUNT(*) AS n FROM opportunities GROUP BY status').map((r) => [r.status as string, r.n as number]));
+      result.funnel = { new: counts.new ?? 0, priced: counts.priced ?? 0, quoted: counts.quoted ?? 0, lost: counts.lost ?? 0 };
+    }
+    {
+      const startDay = addDays(today, -6);
+      const opened = new Map(all(db, 'SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM jobs WHERE cancelled_at IS NULL AND substr(created_at, 1, 10) >= ? GROUP BY day', startDay).map((r) => [r.day as string, r.n as number]));
+      const done = new Map(all(db, 'SELECT substr(delivered_at, 1, 10) AS day, COUNT(*) AS n FROM jobs WHERE cancelled_at IS NULL AND delivered_at IS NOT NULL AND substr(delivered_at, 1, 10) >= ? GROUP BY day', startDay).map((r) => [r.day as string, r.n as number]));
+      result.activity = Array.from({ length: 7 }, (_, i) => {
+        const d = addDays(startDay, i);
+        return { day: d, opened: opened.get(d) ?? 0, delivered: done.get(d) ?? 0 };
+      });
     }
     if (can(user.role, 'admin')) {
       const settings = getSettings(db);

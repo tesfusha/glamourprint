@@ -50,22 +50,27 @@ export function createApp(db: Db, options: AppOptions = {}) {
   api.use(express.json({ limit: '6mb' }));
   api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-  const signIn = (req: Request, res: Response, user: User) => {
-    const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
-    res.cookie(cookieName, startSession(db, user.id), { httpOnly: true, sameSite: 'strict', secure, path: '/', maxAge: 7 * 86400000 });
-    res.json({ ok: true });
-  };
-
-  api.get('/session', (req, res) => {
-    const user = sessionUser(db, cookie(req));
+  const sessionPayload = (req: Request, user: User | null | undefined) => {
     const { company_name, logo, ...rest } = getSettings(db);
-    res.json({
+    return {
       state: user ? 'in' : hasUsers(db) ? 'out' : 'setup',
       user: user ?? null,
       settings: user ? { company_name, logo, ...rest } : { company_name, logo },
       needs_code: !isLocal(req),
-      demo: options.demo ? all(db, "SELECT id, name, role FROM users ORDER BY instr('owner manager sales production finance', role), id") : null,
-    });
+      demo: options.demo ? all(db, "SELECT id, name, role FROM users ORDER BY instr('owner manager sales production stock finance', role), id") : null,
+    };
+  };
+
+  const signIn = (req: Request, res: Response, user: User) => {
+    const oldToken = cookie(req);
+    if (oldToken) endSession(db, oldToken);
+    const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    res.cookie(cookieName, startSession(db, user.id), { httpOnly: true, sameSite: 'strict', secure, path: '/', maxAge: 7 * 86400000 });
+    res.json({ ok: true, session: sessionPayload(req, user) });
+  };
+
+  api.get('/session', (req, res) => {
+    res.json(sessionPayload(req, sessionUser(db, cookie(req))));
   });
   api.post('/setup', (req, res) => {
     if (hasUsers(db)) throw new HttpError(403, 'This system is already set up. Sign in instead.');
@@ -91,7 +96,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   api.post('/logout', (req, res) => {
     const token = cookie(req);
     if (token) endSession(db, token);
-    res.clearCookie(cookieName, { path: '/' }).json({ ok: true });
+    res.clearCookie(cookieName, { path: '/' }).json({ ok: true, session: sessionPayload(req, null) });
   });
 
   const signedIn = (req: Request): User => {

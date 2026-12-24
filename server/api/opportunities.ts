@@ -3,7 +3,7 @@
 import { undecided, money, addDays, billedQuantity, calcRecipeQty, can, costOf, lineTotal, recipeFor, todayInAddis, type Costing, type LineItem } from '../../shared/domain.ts';
 import { all, getSettings, insert, log, nextNumber, now, one, run, update, type Db, type Row } from '../db.ts';
 import { amount, bad, day, found, like, num, rowId, text, type Route } from '../http.ts';
-import { notify } from '../notify.ts';
+import { mentioned, notify } from '../notify.ts';
 import { contactAnswered, customerFor, recordContact } from './customers.ts';
 import { checkSpecs, cleanSpecs, listedPrice, parseRecipe, parseSpecs, priceFields, readItems, recipeMaterial, refuseStale, saveItems } from './proformas.ts';
 import { loadMaterial } from './stock.ts';
@@ -90,7 +90,7 @@ export function opportunityRoutes(route: Route) {
     items.forEach((item, position) => insert(db, 'opportunity_items', { opportunity_id: id, position, ...item, service_id: item.service_id ?? null, specs: JSON.stringify(cleanSpecs(item.specs)), design_by: item.design_by ?? 'none' }));
     log(db, user.id, `Added opportunity ${number}: ${values.title}`, `/opportunities/${id}`);
     recordContact(db, user, customer_id, `Asked for: ${values.title} (${number})`, `/opportunities/${id}`, { kind: ({ 'Walk-in': 'Visit', Phone: 'Call' } as Record<string, string>)[values.source] ?? 'Message' });
-    notify(db, user, 'opportunity_new', { title: values.title, link: `/opportunities/${id}`, detail: number, ask: 'prices.set' });
+    notify(db, user, 'opportunity_new', { title: values.title, link: `/opportunities/${id}`, detail: number, ask: 'prices.set', to: mentioned(db, values.details) });
     return { id, number };
   });
   route('put', '/opportunities/:id', 'opportunities.edit', ({ db, user, body, id }) => {
@@ -114,7 +114,7 @@ export function opportunityRoutes(route: Route) {
     const reprice = changed && row.status === 'priced';
     update(db, 'opportunities', id, { ...values, customer_id, ...(reprice ? { status: 'new', priced_at: null, priced_by: null, price_note: '' } : {}), updated_at: now() });
     log(db, user.id, `Edited opportunity ${row.number}`, `/opportunities/${id}`);
-    if (changed) notify(db, user, 'opportunity_changed', { title: values.title, link: `/opportunities/${id}`, detail: row.number, ask: 'prices.set' });
+    if (changed) notify(db, user, 'opportunity_changed', { title: values.title, link: `/opportunities/${id}`, detail: row.number, ask: 'prices.set', to: mentioned(db, values.details) });
     return { id };
   });
 

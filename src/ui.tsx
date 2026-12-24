@@ -1,13 +1,13 @@
 import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, MoreVertical, Plus, Search, Share2, X, type Icon } from './icons.ts';
+import { Bell, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Copy, Eye, EyeOff, FileUp, MessageCircle, MoreVertical, Plus, Search, Share2, X, type Icon } from './icons.ts';
 import { Avatar } from '@/components/base/avatar/avatar';
 import { Chip, type ChipColor } from '@/components/base/badges/chip';
 import { Button as BoardButton, ButtonLink } from '@/components/base/buttons/button';
 import { PillTab, PillTabList } from '@/components/base/tabs/pill-tab';
 import { addDays, APPROVAL_LABEL, ethiopianDate, formatDate, money, OPEN_STAGES, OPPORTUNITY_LABEL, phoneDigits, PROFORMA_LABEL, PURCHASE_LABEL, shownStatus, STAGE_LABEL, STAGES, todayInAddis, type Approval, type OpportunityStatus, type PurchaseStatus, type Stage } from '../shared/domain.ts';
 import { lang, t } from './i18n.ts';
-import { params, toast, useApi, useDebounced, type ApiError, type Row, Link } from './lib.tsx';
+import { params, toast, useApi, useDebounced, type ApiError, type Row, type ToastPayload, Link } from './lib.tsx';
 
 // ---------------------------------------------------------------- page parts
 export function Page({ title, back, actions, children, wide }: { title: ReactNode; back?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean }) {
@@ -46,13 +46,22 @@ export function Button({ icon, kind = 'plain', children, className = '', ...rest
   return <BoardButton {...rest} variant={variant} leadingIcon={icon} className={`button ${kind} gap-1 ${look} ${className}`}>{children}</BoardButton>;
 }
 /** A button that runs a request, blocks double clicks and reports a failure. */
-export function ActionButton({ run, ...rest }: { run: () => Promise<unknown> } & Omit<Parameters<typeof Button>[0], 'onClick'>) {
+export function ActionButton({ run, children, className = '', ...rest }: { run: () => Promise<unknown> } & Omit<Parameters<typeof Button>[0], 'onClick'>) {
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   return (
-    <Button {...rest} disabled={busy || rest.disabled} aria-busy={busy} onClick={async () => {
-      setBusy(true);
-      try { await run(); } catch (error) { toast((error as Error).message); } finally { setBusy(false); }
-    }} />
+    <Button {...rest} className={`${className}${done ? ' is-done' : ''}`} disabled={busy || rest.disabled} aria-busy={busy} onClick={async () => {
+      setBusy(true); setDone(false);
+      try {
+        await run();
+        if (mounted.current) {
+          setDone(true);
+          window.setTimeout(() => { if (mounted.current) setDone(false); }, 320);
+        }
+      } catch (error) { toast((error as Error).message); } finally { if (mounted.current) setBusy(false); }
+    }}>{busy && <span className="button-spinner" aria-hidden />}{children}</Button>
   );
 }
 export function Tabs({ value, options, onChange, label }: { value: string; options: [key: string, text: ReactNode, icon?: Icon][]; onChange: (value: string) => void; label: string }) {
@@ -158,8 +167,22 @@ export function checkFields(root: HTMLElement | null) {
   const wrong = [...(root?.querySelectorAll<Control>(CONTROLS) ?? [])].filter((control) => !control.checkValidity());
   const first = wrong[0];
   if (first) {
+    const shaken = new Set<HTMLElement>();
+    for (const control of wrong) {
+      const box = control.closest<HTMLElement>('.question-box, .field');
+      if (box && !shaken.has(box)) {
+        shaken.add(box);
+        box.classList.remove('field-shake');
+        void box.offsetWidth;
+        box.classList.add('field-shake');
+        window.setTimeout(() => box.classList.remove('field-shake'), 300);
+      }
+    }
     const proxy = first.closest('.ui-select, .ui-date')?.querySelector<HTMLElement>('button');
-    (proxy ?? first).focus();
+    const target = proxy ?? first;
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.focus({ preventScroll: true });
+    toast(wrong.length === 1 ? t('Fill 1 required field') : t('Fill {n} required fields', { n: wrong.length }));
   }
   return wrong.length === 0;
 }
@@ -469,7 +492,7 @@ export function Picked({ name, detail, onChange }: { name: string; detail?: stri
   return <div className="picked"><span><strong>{name}</strong>{detail && <span className="muted"> · {detail}</span>}</span>{onChange && <Button kind="quiet" onClick={onChange}>{t('Change')}</Button>}</div>;
 }
 
-export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Dialog({ title, onClose, children, wide, className = '', onBackdrop }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string; onBackdrop?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -479,7 +502,8 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     dialog.querySelector<HTMLElement>('.dialog-body input:not([type=checkbox], [type=radio], [type=file]), .dialog-body textarea, .dialog-body select')?.focus();
   }, []);
   return (
-    <dialog ref={ref} className={wide ? 'dialog wide' : 'dialog'} aria-labelledby={id} 
+    <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}${className ? ` ${className}` : ''}`} aria-labelledby={id}
+      onClick={(event) => { if (onBackdrop && event.target === ref.current) onClose(); }}
       // Escape is answered here: left to the browser, a second press closes the box without asking.
       onKeyDown={(event) => { if (event.key !== 'Escape' || event.defaultPrevented) return; event.preventDefault(); onClose(); }}
       onCancel={(event) => { if (event.target !== ref.current) return; event.preventDefault(); onClose(); }} onClose={(event) => { if (event.target === ref.current && ref.current?.isConnected) ref.current.showModal(); }}>
@@ -612,16 +636,31 @@ export function ActionMenu({ label, items }: { label?: string; items: { key: str
   );
 }
 export function Toasts() {
-  const [items, setItems] = useState<{ id: number; text: string }[]>([]);
+  const [items, setItems] = useState<(ToastPayload & { id: number })[]>([]);
   useEffect(() => {
     let id = 0;
     const show = (event: Event) => {
-      const item = { id: ++id, text: (event as CustomEvent<string>).detail };
+      const detail = (event as CustomEvent<ToastPayload | string>).detail;
+      const payload: ToastPayload = typeof detail === 'string' ? { message: detail } : detail;
+      const item = { id: ++id, ...payload };
       setItems((old) => [...old.slice(-2), item]);
-      setTimeout(() => setItems((old) => old.filter((other) => other.id !== item.id)), 5000);
+      window.setTimeout(() => setItems((old) => old.filter((other) => other.id !== item.id)), 5000);
     };
     window.addEventListener('toast', show);
     return () => window.removeEventListener('toast', show);
   }, []);
-  return <div className="toasts no-print" role="status" lang={lang()}>{items.map((item) => <div key={item.id}>{item.text}</div>)}</div>;
+  const dismiss = (id: number) => setItems((old) => old.filter((other) => other.id !== id));
+  return (
+    <div className="toasts no-print" role="status" aria-live="polite" lang={lang()}>
+      {items.map((item) => (
+        <div key={item.id} className={`toast-card${item.kind === 'notice' ? ' is-notice' : ''}`}>
+          <span className="toast-icon" aria-hidden><Bell size={16} /></span>
+          <span className="toast-text">{item.message}</span>
+          {item.link && <Link to={item.link} className="toast-link" onClick={() => dismiss(item.id)}>{t('View')}</Link>}
+          <button type="button" className="toast-close" aria-label={t('Dismiss')} onClick={() => dismiss(item.id)}><X size={15} aria-hidden /></button>
+          <span className="toast-timer" aria-hidden />
+        </div>
+      ))}
+    </div>
+  );
 }

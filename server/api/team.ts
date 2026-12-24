@@ -30,12 +30,52 @@ export function announceNote(db: Db, user: User, topic: Topic, id: number, note:
 
 export function teamRoutes(route: Route) {
   // ---------------------------------------------------------------- Notifications
-  const shown = (row: Row) => ({ ...row, vars: JSON.parse(row.vars) });
+  const shown = (row: Row): Row => ({ ...row, vars: JSON.parse(row.vars) });
   route('get', '/notifications', 'jobs.view', ({ db, user, query }) => {
+    const active = all(db, 'SELECT id, name, role FROM users WHERE active = 1');
+    const byId = new Map(active.map((person) => [person.id as number, { id: person.id as number, name: person.name as string, role: person.role as string }]));
     const list = (where: string, ...args: unknown[]) => all(db, `SELECT n.*, u.name AS actor FROM notifications n LEFT JOIN users u ON u.id = n.actor_id WHERE n.user_id = ? AND ${where} ORDER BY n.id DESC LIMIT 60`, user.id, ...args).map(shown);
+    const rawRows = query.show === 'me' ? list('n.direct = 1') : Object.keys(SECTIONS).flatMap((section) => list('n.section = ?', section));
+    const jobIds = [...new Set(rawRows.map((row) => /^\/jobs\/(\d+)/.exec(String(row.link ?? ''))?.[1]).filter(Boolean).map(Number))];
+    const oppIds = [...new Set(rawRows.map((row) => /^\/opportunities\/(\d+)/.exec(String(row.link ?? ''))?.[1]).filter(Boolean).map(Number))];
+    const watchersByJob = new Map<number, { id: number; name: string; role: string }[]>();
+    if (jobIds.length) {
+      const marks = jobIds.map(() => '?').join(',');
+      for (const watch of all(db, `SELECT w.job_id, u.id, u.name, u.role FROM job_watchers w JOIN users u ON u.id = w.user_id WHERE w.job_id IN (${marks}) AND u.active = 1 ORDER BY u.name`, ...jobIds)) {
+        const current = watchersByJob.get(watch.job_id) ?? [];
+        current.push({ id: watch.id, name: watch.name, role: watch.role });
+        watchersByJob.set(watch.job_id, current);
+      }
+    }
+    const detailsByOpp = new Map<number, string>();
+    if (oppIds.length) {
+      const marks = oppIds.map(() => '?').join(',');
+      for (const opp of all(db, `SELECT id, details FROM opportunities WHERE id IN (${marks})`, ...oppIds)) {
+        detailsByOpp.set(opp.id, String(opp.details ?? ''));
+      }
+    }
+    const rows = rawRows.map((row) => {
+      const map = new Map<number, { id: number; name: string; role: string }>();
+      const link = String(row.link ?? '');
+      const jobMatch = /^\/jobs\/(\d+)/.exec(link);
+      if (jobMatch) for (const person of watchersByJob.get(Number(jobMatch[1])) ?? []) map.set(person.id, person);
+      const oppMatch = /^\/opportunities\/(\d+)/.exec(link);
+      const mentionText = [typeof row.detail === 'string' ? row.detail : '', oppMatch ? detailsByOpp.get(Number(oppMatch[1])) ?? '' : ''].join(' ');
+      if (mentionText.includes('@')) {
+        for (const id of mentioned(db, mentionText)) {
+          const person = byId.get(id);
+          if (person) map.set(person.id, person);
+        }
+      }
+      if (!map.size && row.actor_id) {
+        const actor = byId.get(row.actor_id);
+        if (actor) map.set(actor.id, actor);
+      }
+      return { ...row, people: [...map.values()] };
+    });
     return {
       // Each section has its own share, so a busy one never pushes the others out.
-      rows: query.show === 'me' ? list('n.direct = 1') : Object.keys(SECTIONS).flatMap((section) => list('n.section = ?', section)),
+      rows,
       unread: Object.fromEntries(all(db, 'SELECT section, COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL GROUP BY section', user.id).map((row) => [row.section, row.n])),
       direct: one(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND direct = 1 AND read_at IS NULL', user.id)!.n,
       team: one(db, 'SELECT t.name FROM users u JOIN teams t ON t.id = u.team_id WHERE u.id = ?', user.id)?.name ?? null,
@@ -51,7 +91,8 @@ export function teamRoutes(route: Route) {
     };
   });
   route('post', '/notifications/read', 'jobs.view', ({ db, user, body }) => {
-    if (body.link) run(db, 'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND link = ?', now(), user.id, String(body.link));
+    if (body.id !== undefined) run(db, 'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND id = ?', now(), user.id, rowId(body, 'id', 'notification'));
+    else if (body.link) run(db, 'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND link = ?', now(), user.id, String(body.link));
     else if (body.section) run(db, 'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND section = ?', now(), user.id, String(body.section));
     else run(db, 'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', now(), user.id);
     return { ok: true };

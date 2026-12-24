@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, amountInWords, billedQuantity, can, ethiopianDate, lineTotal, phoneDigits, shownStatus, todayInAddis, totals } from '../shared/domain.ts';
+import { addDays, amountInWords, billedQuantity, can, ethiopianDate, lineTotal, opportunityTitle, phoneDigits, shownStatus, todayInAddis, totals } from '../shared/domain.ts';
 
 test('banner price is width × height × copies × rate', () => {
   const banner = { description: 'Banner', width: 3, height: 1.5, qty: 4, unit: 'm²', unit_price: 42000 };
@@ -41,4 +41,19 @@ test('a sent proforma expires the day after its last valid day', () => {
 test('workshop staff have no access to money', () => {
   for (const permission of ['money.view', 'payments.record', 'expenses', 'costs', 'reports', 'admin', 'customers.view'] as const) assert.equal(can('production', permission), false);
   assert.equal(can('sales', 'stock.manage'), false);
+});
+test('opportunity titles auto-format from items and customer', () => {
+  assert.equal(opportunityTitle([{ description: 'Magazine', qty: 100, unit: 'pcs' }], 'Awra Events'), 'Magazine 100pcs - Awra Events');
+  assert.equal(opportunityTitle([{ description: 'Banner', width: 3, height: 1.5, qty: 2, unit: 'm²' }], 'Awra Events'), 'Banner 3×1.5m ×2 - Awra Events');
+  assert.equal(opportunityTitle([{ description: 'Banner', width: 3, height: 1.5, qty: 1, unit: 'm²' }], 'Awra Events'), 'Banner 3×1.5m - Awra Events');
+  assert.equal(opportunityTitle([{ description: 'Flyer', qty: 5, unit: 'pack' }], 'Selam'), 'Flyer 5 pack - Selam');
+  assert.equal(opportunityTitle([{ description: 'Magazine', qty: 100, unit: 'pcs' }, { description: 'Flyer', qty: 500, unit: 'pcs' }], 'Awra Events'), 'Magazine 100pcs, Flyer 500pcs - Awra Events');
+  assert.equal(opportunityTitle([
+    { description: 'Magazine', qty: 100, unit: 'pcs' },
+    { description: 'Flyer', qty: 500, unit: 'pcs' },
+    { description: 'Mugs', qty: 20, unit: 'pcs' },
+  ], 'Awra Events'), 'Magazine 100pcs + 2 more - Awra Events');
+  assert.equal(opportunityTitle([{ description: 'Magazine', qty: 100, unit: 'pcs' }], ''), 'Magazine 100pcs');
+  assert.equal(opportunityTitle([{ description: '   ', qty: 1, unit: 'pcs' }], 'Awra Events'), '');
+  assert.equal(opportunityTitle([{ description: 'A'.repeat(250), qty: 1, unit: 'pcs' }], 'Awra Events').length, 200);
 });

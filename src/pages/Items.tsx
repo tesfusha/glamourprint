@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
-import { Palette, Plus, Trash2 } from '../icons.ts';
+import { ChevronDown, Palette, Plus, Trash2 } from '../icons.ts';
 import { nearest } from '../find.ts';
-import { ASK_LATER, DESIGN_BY_LABEL, manyOf, NOTHING, lineTotal, listPrice as priceOf, money, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
+import { ASK_LATER, DESIGN_BY_LABEL, manyOf, NOTHING, lineTotal, listPrice as priceOf, money, quantity, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
 import { may, send, settings, toast, useApi, type Row } from '../lib.tsx';
 import { Button, Combo, Field, MoneyInput, NumberInput, Panel, Select } from '../ui.tsx';
@@ -35,33 +35,72 @@ function ServiceInput({ services, value, onChange, ...field }: { services: Row[]
   return <Combo {...field} free placeholder={t('Service or description')} text={value} onText={onChange} options={options} open={open} onOpen={setOpen} />;
 }
 
-/** One question for the customer, with its answers to tap. */
-function Question({ group, value, required, onChange }: { group: SpecGroup; value: string; required?: boolean; onChange: (value: string) => void }) {
+/** One question for the customer, collapsing to a compact summary once chosen so the rest stay in view. */
+function Question({ group, value, required, onChange, footer }: { group: SpecGroup; value: string; required?: boolean; onChange: (value: string) => void; footer?: React.ReactNode }) {
   const [missed, setMissed] = useState(false);
+  const [collapsed, setCollapsed] = useState(Boolean(value));
   const first = useRef<HTMLButtonElement>(null);
   const open = group.kind === 'number' || group.kind === 'text';
   const typed = value === ASK_LATER ? '' : value;
   const picked = group.kind === 'many' ? manyOf(value) : [value];
+  const state = value === ASK_LATER ? 'later' : value ? 'done' : required ? 'todo' : 'optional';
+  const isCollapsed = collapsed && Boolean(value);
+  const summary = value === ASK_LATER ? t(ASK_LATER) : group.kind === 'many' ? picked.map((name) => t(name)).join(' + ') : open ? value : t(value);
   const toggle = (choice: string) => {
-    if (group.kind !== 'many') return onChange(value === choice ? '' : choice);
-    if (choice === NOTHING) return onChange(value === NOTHING ? '' : NOTHING);
+    if (group.kind !== 'many') {
+      const next = value === choice ? '' : choice;
+      onChange(next);
+      setCollapsed(Boolean(next));
+      return;
+    }
+    if (choice === NOTHING) {
+      const next = value === NOTHING ? '' : NOTHING;
+      onChange(next);
+      setCollapsed(Boolean(next));
+      return;
+    }
     const next = picked.includes(choice) ? picked.filter((name) => name !== choice) : [...picked.filter((name) => name !== NOTHING && name !== ASK_LATER), choice];
     onChange(group.choices.filter((name) => next.includes(name)).join(' + '));
   };
-  const chip = (choice: string, extra = '', ref?: React.Ref<HTMLButtonElement>) => <button key={choice} ref={ref} type="button" className={extra} aria-pressed={picked.includes(choice)} onClick={() => (choice === ASK_LATER ? onChange(value === ASK_LATER ? '' : ASK_LATER) : toggle(choice))}>{t(choice)}</button>;
+  const pickLater = () => {
+    const next = value === ASK_LATER ? '' : ASK_LATER;
+    onChange(next);
+    setCollapsed(Boolean(next));
+  };
+  const chip = (choice: string, extra = '', ref?: React.Ref<HTMLButtonElement>) => <button key={choice} ref={ref} type="button" className={extra} aria-pressed={picked.includes(choice)} onClick={() => (choice === ASK_LATER ? pickLater() : toggle(choice))}>{t(choice)}</button>;
   const others = open ? [] : picked.filter((name) => name && name !== ASK_LATER && name !== NOTHING && !group.choices.includes(name));
+  const canDone = Boolean(value) && value !== ASK_LATER && (group.kind === 'many' || open);
   return (
-    <div role="group" aria-label={t(group.name)} style={{ position: 'relative' }}>
-      <span className="label">{t(group.name)}{required && <span className="bad-text" aria-hidden> *</span>}{group.kind === 'many' && <span className="muted"> · {t('more than one is fine')}</span>}</span>
-      <input type="text" className="sr-proxy" tabIndex={-1} aria-hidden value={value} required={required} onChange={() => undefined} onInvalid={() => { setMissed(true); first.current?.scrollIntoView({ block: 'center' }); }} />
-      <div className="quick">
-        {open ? <input className="answer" type="text" inputMode={group.kind === 'number' ? 'numeric' : undefined} maxLength={group.kind === 'number' ? 7 : 100} aria-label={t(group.name)} value={typed} onChange={(event) => onChange(group.kind === 'number' ? event.target.value.replace(/\D/g, '') : event.target.value.replace(/^\s+/, ''))} />
-          : [...group.choices, ...others].map((choice, index) => chip(choice, '', index ? undefined : first))}
-        {group.kind === 'many' && chip(NOTHING)}
-        {chip(ASK_LATER, 'later', open ? first : undefined)}
+    <div role="group" aria-label={t(group.name)} data-state={state} className={`question-box${isCollapsed ? ' is-collapsed' : ''}${missed && !value ? ' needs-answer' : ''}`} style={{ position: 'relative' }}>
+      <button type="button" className="question-toggle" aria-expanded={!isCollapsed} disabled={!value} onClick={() => { if (value) setCollapsed((prev) => !prev); }}>
+        <span className="question-head-main">
+          <span className="label">{t(group.name)}{required && <span className="bad-text" aria-hidden> *</span>}{!isCollapsed && group.kind === 'many' && <span className="muted"> · {t('more than one is fine')}</span>}</span>
+          {isCollapsed && <span className={`question-summary${value === ASK_LATER ? ' is-later' : ''}`}>{summary}</span>}
+        </span>
+        <span className="question-head-meta">
+          {state === 'todo' && <span className="need-badge">{t('Need')}</span>}
+          {state === 'later' && <span className="later-badge">{t('Later')}</span>}
+          {state === 'done' && <span className="done-badge" aria-hidden>✓</span>}
+          {value && <ChevronDown size={16} className={`question-chevron${isCollapsed ? '' : ' open'}`} aria-hidden />}
+        </span>
+      </button>
+      <input type="text" className="sr-proxy" tabIndex={-1} aria-hidden value={value} required={required} onChange={() => undefined} onInvalid={() => { setMissed(true); setCollapsed(false); first.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }} />
+      <div className="question-body" aria-hidden={isCollapsed || undefined}>
+        <div>
+          <div className="quick">
+            {open ? <input className="answer" type="text" inputMode={group.kind === 'number' ? 'numeric' : undefined} maxLength={group.kind === 'number' ? 7 : 100} aria-label={t(group.name)} value={typed}
+              onKeyDown={(event) => { if (event.key === 'Enter' && typed.trim()) { event.preventDefault(); setCollapsed(true); } }}
+              onChange={(event) => onChange(group.kind === 'number' ? event.target.value.replace(/\D/g, '') : event.target.value.replace(/^\s+/, ''))} />
+              : [...group.choices, ...others].map((choice, index) => chip(choice, '', index ? undefined : first))}
+            {group.kind === 'many' && chip(NOTHING)}
+            {chip(ASK_LATER, 'later', open ? first : undefined)}
+            {canDone && <button type="button" className="done-chip" onClick={() => setCollapsed(true)}>{t('Done')}</button>}
+          </div>
+          {footer}
+        </div>
       </div>
       {value === 'Other size' && <p className="hint">{t('Write the size in the details')}</p>}
-      {missed && !value && <p className="hint bad-text" role="alert">{t('Ask the customer, or choose “Not decided yet”')}</p>}
+      {missed && !value && <p className="hint bad-text" role="alert">{t('Pick one or “Not decided yet”')}</p>}
     </div>
   );
 }
@@ -92,22 +131,33 @@ function SpecEditor({ item, service, onChange, onAddFee, prices, mustAsk }: { mu
     } catch (error) { toast((error as Error).message); }
   }
   const extraKeys = Object.keys(item.specs).filter((key) => !options.some((g) => g.name === key));
+  const missingCount = mustAsk ? options.filter((g) => !item.specs[g.name]).length : 0;
   if (!service && !Object.keys(item.specs).length && item.design_by === 'none') return null;
   return (
     <div className="spec-editor">
+      {mustAsk && options.length > 0 && (
+        <div className={`spec-progress${missingCount ? '' : ' ready'}`}>
+          {missingCount ? t('{n} left to pick', { n: missingCount }) : t('All picked')}
+        </div>
+      )}
       {service?.info?.size && !options.some((group) => group.name === 'Size') && <p className="hint full">{[service.info.size, service.info.material, service.info.weight].filter(Boolean).join(' · ')}{!options.length && service.info.ask ? <><br />{t('Ask the customer about: {list}', { list: service.info.ask })}</> : null}</p>}
       {options.map((group) => (
         <div key={group.name} className="field question">
-          <Question group={group} value={item.specs[group.name] ?? ''} required={mustAsk} onChange={(value) => setSpec(group.name, value)} />
-          {canAdd && group.kind !== 'number' && group.kind !== 'text' && (adding?.group === group.name ? (
-            <div className="add-opt">
-              <input autoFocus placeholder={t('New option')} value={adding.value} onChange={(e) => setAdding({ group: group.name, value: e.target.value })}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveOption(group.name, adding.value); } }} />
-              <Button onClick={() => saveOption(group.name, adding.value)}>{t('Add')}</Button>
-            </div>
-          ) : (
-            <button type="button" className="hint link" onClick={() => setAdding({ group: group.name, value: '' })}>+ {t('Add option')}</button>
-          ))}
+          <Question
+            group={group}
+            value={item.specs[group.name] ?? ''}
+            required={mustAsk}
+            onChange={(value) => setSpec(group.name, value)}
+            footer={canAdd && group.kind !== 'number' && group.kind !== 'text' ? (adding?.group === group.name ? (
+              <div className="add-opt">
+                <input autoFocus placeholder={t('New option')} value={adding.value} onChange={(e) => setAdding({ group: group.name, value: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveOption(group.name, adding.value); } }} />
+                <Button onClick={() => saveOption(group.name, adding.value)}>{t('Add')}</Button>
+              </div>
+            ) : (
+              <button type="button" className="hint link" onClick={() => setAdding({ group: group.name, value: '' })}>+ {t('Add option')}</button>
+            )) : undefined}
+          />
         </div>
       ))}
       {extraKeys.map((key) => (
@@ -126,16 +176,20 @@ function SpecEditor({ item, service, onChange, onAddFee, prices, mustAsk }: { mu
         </div>
       )}
       <div className="design-row">
-        <span className="small muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Palette size={15} aria-hidden /> {t('Design')}:</span>
-        <span className="quick" style={{ marginTop: 0 }}>
+        <span className="small muted design-label"><Palette size={15} aria-hidden /> {t('Design')}:</span>
+        <span className="quick design-options">
           {(['none', 'gp', 'client'] as DesignBy[]).map((mode) => (
             <button key={mode} type="button" aria-pressed={item.design_by === mode} onClick={() => onChange({ design_by: mode })}>{t(DESIGN_BY_LABEL[mode])}</button>
           ))}
         </span>
-        {prices && item.design_by === 'gp' && onAddFee && (
-          <Button kind="quiet" icon={Plus} onClick={() => onAddFee(defaultFee, item.description)}>{t('Add design fee')}{defaultFee > 0 ? ` (${money(defaultFee)})` : ''}</Button>
+        {((prices && item.design_by === 'gp' && onAddFee) || (canAdd && !showNewGroup)) && (
+          <div className="design-actions">
+            {prices && item.design_by === 'gp' && onAddFee && (
+              <Button kind="quiet" icon={Plus} onClick={() => onAddFee(defaultFee, item.description)}>{t('Add design fee')}{defaultFee > 0 ? ` (${money(defaultFee)})` : ''}</Button>
+            )}
+            {canAdd && !showNewGroup && <button type="button" className="hint link" onClick={() => setShowNewGroup(true)}>+ {t('Add feature')}</button>}
+          </div>
         )}
-        {canAdd && !showNewGroup && <button type="button" className="hint link" onClick={() => setShowNewGroup(true)}>+ {t('Add feature')}</button>}
       </div>
     </div>
   );
@@ -180,7 +234,10 @@ export function ItemsPanel({ value, onChange, prices = true, approval, mustAsk }
           return (
             <div className={columns} key={item.key}>
               <Field className="cell wide-cell" label={t('Description')}><ServiceInput aria-label={label('Description')} required={needed} services={services} value={item.description} onChange={(description) => describe(item, description)} /></Field>
-              <Field className="cell" label={t('Size in metres (W × H)')}>{item.unit === 'm²' ? <div className="size"><NumberInput aria-label={label('Width')} required={needed} positive value={item.width} onChange={(width) => set(item.key, { width })} /><span aria-hidden>×</span><NumberInput aria-label={label('Height')} required={needed} positive value={item.height} onChange={(height) => set(item.key, { height })} /></div> : <div className="muted none">—</div>}</Field>
+              <Field className={`cell size-cell${item.unit === 'm²' ? '' : ' empty-size'}`} label={t('Size in metres (W × H)')}
+                hint={item.unit === 'm²' && item.width && item.height ? t('Area: {n} m²', { n: quantity(Math.round(item.width * item.height * 10000) / 10000) }) : undefined}>
+                {item.unit === 'm²' ? <div className="size"><NumberInput aria-label={label('Width')} required={needed} positive value={item.width} onChange={(width) => set(item.key, { width })} /><span aria-hidden>×</span><NumberInput aria-label={label('Height')} required={needed} positive value={item.height} onChange={(height) => set(item.key, { height })} /></div> : <div className="muted none">—</div>}
+              </Field>
               <Field className="cell" label={t('Quantity')}><NumberInput aria-label={label('Quantity')} required={needed} positive value={item.qty} onChange={(qty) => set(item.key, { qty })} /></Field>
               <Field className="cell" label={t('Unit')}><Select aria-label={label('Unit')} value={item.unit} options={UNITS} onChange={(unit) => set(item.key, { unit })} /></Field>
               {prices && <><Field className="cell" label={t('Unit price')} hint={listed !== null && listed !== item.unit_price ? t('List price {n}', { n: money(listed) }) : undefined}><MoneyInput aria-label={label('Unit price')} placeholder="0.00" value={item.unit_price} onChange={(unit_price) => set(item.key, { unit_price })} /></Field>

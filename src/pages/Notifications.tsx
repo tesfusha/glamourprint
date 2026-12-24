@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, ChevronDown, CheckCheck } from '../icons.ts';
-import { formatTime, NOTICES, SECTIONS, type Notice, type Section } from '../../shared/domain.ts';
+import { AtSign, Check, ChevronDown, CheckCheck } from '../icons.ts';
+import { Avatar } from '@/components/base/avatar/avatar';
+import { formatTime, NOTICES, ROLES, SECTIONS, type Notice, type Role, type Section } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, send, toast, useApi, type Row } from '../lib.tsx';
 import { ActionButton, Empty, Loading, Page, Panel, remember, remembered, Tabs } from '../ui.tsx';
@@ -12,14 +13,17 @@ export function noticeText(row: Row) {
 }
 
 /** Checks for news every 20 seconds, says so when something is meant for this person, and marks a page's news as read once it is open. */
-export function useNews(path: string): number {
+export function useNews(path: string, userId?: number): number {
   const { data } = useApi('/notifications/new', 20_000);
   const last = useRef<number | null>(null);
   const clearing = useRef('');
+  useEffect(() => { last.current = null; clearing.current = ''; }, [userId]);
   useEffect(() => {
     if (!data) return;
     const id = data.latest?.id ?? 0;
-    if (last.current !== null && id > last.current && data.latest.link !== path) toast(noticeText(data.latest));
+    if (last.current !== null && id > last.current && data.latest.link !== path) {
+      toast(noticeText(data.latest), { link: data.latest.link || undefined, kind: 'notice' });
+    }
     last.current = Math.max(last.current ?? 0, id);
     if (data.links.includes(path) && clearing.current !== path && !document.hidden) {
       clearing.current = path;
@@ -29,13 +33,51 @@ export function useNews(path: string): number {
   return data?.count ?? 0;
 }
 
-function NoticeRow({ row }: { row: Row }) {
+export function AvatarStack({ people }: { people: { id: number; name: string; role?: string }[] }) {
+  if (!people.length) return null;
+  const shown = people.slice(0, 4);
+  const extra = people.length - shown.length;
+  const names = people.map((person) => person.name).join(', ');
+  return (
+    <span className="notice-people" title={`${t('Mentioned')}: ${names}`}>
+      <span className="avatar-stack" aria-hidden>
+        {shown.map((person) => (
+          <span key={person.id} className="stack-av" title={`${person.name}${person.role ? ` (${t(ROLES[person.role as Role])})` : ''}`}>
+            <Avatar size="sm" initials={[...person.name.trim()][0]?.toUpperCase()} />
+          </span>
+        ))}
+        {extra > 0 && <span className="stack-more">+{extra}</span>}
+      </span>
+      <span className="notice-names">{shown.map((person) => person.name).join(', ')}{extra > 0 ? ` +${extra}` : ''}</span>
+    </span>
+  );
+}
+
+export function NoticeRow({ row }: { row: Row }) {
   const note = row.notice === 'mention' || row.notice === 'comment';
+  const people = (row.people ?? []) as { id: number; name: string; role?: string }[];
   return (
     <li className={row.read_at ? 'notice-row' : 'notice-row unread'}>
-      <div>{row.link ? <Link to={row.link}>{noticeText(row)}</Link> : <strong>{noticeText(row)}</strong>}{!row.read_at && <span className="sr-only"> ({t('New')})</span>}
-        {note && <span className="sub">{row.detail}</span>}<span className="sub">{note ? row.actor : [row.detail, row.actor].filter(Boolean).join(' · ')}{row.notice === 'mention' ? <> · <AtSign size={14} aria-hidden /> {t('Mention')}</> : null}</span></div>
-      <span className="side muted small">{formatTime(row.created_at, lang())}</span>
+      <div className="notice-main">
+        {row.link ? <Link to={row.link} className="notice-title">{noticeText(row)}</Link> : <strong className="notice-title">{noticeText(row)}</strong>}
+        {!row.read_at && <span className="sr-only"> ({t('New')})</span>}
+        {note && row.detail && <span className="sub">{row.detail}</span>}
+        <span className="sub notice-meta">
+          {note ? row.actor : [row.detail, row.actor].filter(Boolean).join(' · ')}
+          {row.notice === 'mention' ? <> · <AtSign size={13} aria-hidden /> {t('Mention')}</> : null}
+          {' · '}{formatTime(row.created_at, lang())}
+        </span>
+        {people.length > 0 && <AvatarStack people={people} />}
+      </div>
+      <div className="notice-action">
+        {!row.read_at && (
+          <button type="button" className="icon-button notice-read" aria-label={t('Mark as read')} title={t('Mark as read')}
+            onClick={() => { send('POST', '/notifications/read', { id: row.id }).catch((error) => toast((error as Error).message)); }}>
+            <Check size={16} aria-hidden />
+          </button>
+        )}
+        {row.link && <Link to={row.link} className="button plain notice-view">{t('View')}</Link>}
+      </div>
     </li>
   );
 }

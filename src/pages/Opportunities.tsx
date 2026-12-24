@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileText, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
-import { undecided, billedQuantity, costOf, formatDate, formatSpecs, formatTime, lineTotal, money, quantity, SOURCES, totals, type CostLine, type LineItem } from '../../shared/domain.ts';
+import { Copy, FileText, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
+import { undecided, billedQuantity, costOf, formatDate, formatSpecs, formatTime, lineTotal, money, opportunityTitle, quantity, ROLES, SOURCES, totals, type CostLine, type LineItem, type Role } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs } from '../ui.tsx';
 import { ContactDialog, useCustomer, usePresetCustomer } from './Customers.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
-import { NotesPanel } from './Notes.tsx';
+import { NotesPanel, NoteText } from './Notes.tsx';
 import { Due } from './Today.tsx';
 
 export function OpportunitiesPage() {
@@ -17,7 +17,7 @@ export function OpportunitiesPage() {
   const create = may('opportunities.edit') && <Button kind="primary" icon={Plus} onClick={() => navigate('/opportunities/new')}>{t('New opportunity')}</Button>;
   return (
     <Page title={t('Opportunities')} actions={create}>
-      <p className="lead">{t('Start here when a customer asks for something. Write what they want; the sales manager approves the price, and then you make the proforma.')}</p>
+      <p className="lead">{t('Write the request → manager prices it → make proforma.')}</p>
       <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Number, customer or title')} />
         <Tabs label={t('Status')} value={show} onChange={setShow} options={[['open', <>{t('Open')}{count('open')}</>], ['new', <>{t('Waiting for price')}{count('new')}</>], ['priced', <>{t('Price ready')}{count('priced')}</>], ['quoted', t('Proforma made')], ['lost', t('Lost')]]} /></div>
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? (
@@ -31,22 +31,74 @@ export function OpportunitiesPage() {
   );
 }
 
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const box = document.createElement('textarea');
+    box.value = text;
+    box.style.position = 'fixed';
+    box.style.opacity = '0';
+    document.body.appendChild(box);
+    box.select();
+    document.execCommand('copy');
+    box.remove();
+  }
+  toast(t('Copied'));
+}
+
 export function OpportunityEditor({ id }: { id: number }) {
   const { query } = useLocation();
   const [ready, setReady] = useState(!id);
   const [error, setError] = useState('');
   const { customer, setCustomer, ...chosen } = useCustomer();
+  const { data: staffData } = useApi('/people');
+  const people = ((staffData?.rows ?? []) as Row[]).filter((person) => person.role === 'owner' || person.role === 'manager' || person.role === 'sales' || person.role === 'production');
+  const defaultMentions = people.filter((person) => person.role === 'manager' || person.role === 'owner').map((person) => person.name as string);
   const [form, setForm] = useState({ title: '', details: '', source: '', needed_on: '', updated_at: '' });
+  const [titleAuto, setTitleAuto] = useState(!id);
+  const [detailsAuto, setDetailsAuto] = useState(!id);
+  const [mentioned, setMentioned] = useState<string[] | null>(null);
   const [pricing, setPricing] = useState<Pricing>(blankPricing);
   const [priced, setPriced] = useState(false);
   const fields = useRef<HTMLDivElement>(null);
-  const unsaved = useUnsaved({ customer: customer?.fresh ?? customer?.id, form, pricing });
+  const autoTitle = opportunityTitle(pricing.items, customer?.name);
+  const titleValue = titleAuto ? autoTitle : form.title;
+  const activeMentions = mentioned ?? defaultMentions;
+  const summaryLines: string[] = [];
+  if (activeMentions.length) summaryLines.push(activeMentions.map((name) => `@${name}`).join(' '));
+  if (customer?.name) summaryLines.push(`${t('Customer')}: ${customer.name}${customer.phone ? ` (${customer.phone})` : ''}`);
+  if (form.needed_on) summaryLines.push(`${t('Needed by')}: ${formatDate(form.needed_on, lang())}`);
+  for (const item of pricing.items) {
+    const desc = item.description.trim();
+    if (!desc) continue;
+    const qtyText = item.unit === 'm²' && item.width && item.height
+      ? `${quantity(item.width)}×${quantity(item.height)}m${item.qty && item.qty > 1 ? ` ×${quantity(item.qty)}` : ''}`
+      : `${quantity(item.qty ?? 0)} ${t(item.unit)}`;
+    const specText = formatSpecs(item.specs, item.design_by);
+    summaryLines.push(`• ${desc} — ${qtyText}${specText ? ` (${specText})` : ''}`);
+  }
+  const autoDetails = summaryLines.join('\n').slice(0, 4000);
+  const detailsValue = detailsAuto ? autoDetails : form.details;
+  const isRegistered = Boolean(customer && !customer.fresh);
+  const unsaved = useUnsaved({ customer: customer?.fresh ?? customer?.id, form: { ...form, title: titleValue, details: detailsValue }, pricing });
+  const toggleMention = (name: string) => {
+    const current = mentioned ?? defaultMentions;
+    const next = current.includes(name) ? current.filter((n) => n !== name) : [...current, name];
+    setMentioned(next);
+    if (!detailsAuto) {
+      const hasTag = form.details.includes(`@${name}`);
+      if (!current.includes(name) && !hasTag) setForm({ ...form, details: `@${name} ${form.details}`.trim() });
+    }
+  };
   usePresetCustomer(id ? 0 : Number(query.get('customer')), (preset) => { unsaved.expect(); setCustomer(preset); });
   useEffect(() => {
     if (!id) return;
     get(`/opportunities/${id}`).then(({ opportunity: row, items }) => {
       setCustomer({ id: row.customer_id, name: row.customer_name, phone: row.customer_phone });
       setForm({ title: row.title, details: row.details, source: row.source, needed_on: row.needed_on ?? '', updated_at: row.updated_at });
+      setTitleAuto(false);
+      setDetailsAuto(false);
       setPricing({ ...blankPricing(), items: items.map(toDraft) });
       setPriced(row.status === 'priced');
       setReady(true);
@@ -57,7 +109,9 @@ export function OpportunityEditor({ id }: { id: number }) {
     setError('');
     if (!checkFields(fields.current) || !customer) return;
     try {
-      const saved = await send(id ? 'PUT' : 'POST', id ? `/opportunities/${id}` : '/opportunities', { ...form, ...chosen.body(), items: toItems(pricing.items) });
+      const saved = await send(id ? 'PUT' : 'POST', id ? `/opportunities/${id}` : '/opportunities', {
+        ...form, title: titleValue, details: detailsValue, source: !id && isRegistered ? '' : form.source, ...chosen.body(), items: toItems(pricing.items),
+      });
       unsaved.saved();
       navigate(`/opportunities/${saved.id}`, true);
       toast(id ? t('Opportunity saved') : t('Saved. The sales manager was asked for a price.'));
@@ -73,12 +127,37 @@ export function OpportunityEditor({ id }: { id: number }) {
       <div className="stack" ref={fields}>
         <Panel><div className="panel-body fields">
           {chosen.field}
-          <Field label={t('Title')} className="full"><input required placeholder={t('For example: Mugs for the staff party')} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></Field>
+          <Field label={t('Title')} className="full"
+            hint={titleAuto ? t('Auto-filled · tap to edit') : undefined}
+            after={!titleAuto && autoTitle ? <button type="button" className="hint link" onClick={() => setTitleAuto(true)}>{t('Use auto title')}</button> : undefined}>
+            <input required placeholder={t('For example: Magazine 100pcs - Awra Events')} value={titleValue}
+              onChange={(event) => { setTitleAuto(false); setForm({ ...form, title: event.target.value }); }} />
+          </Field>
           <DateField label={t('Needed by')} soon value={form.needed_on} onChange={(needed_on) => setForm({ ...form, needed_on })} />
-          <Field label={t('How the request came in')}><Select value={form.source} options={SOURCES} empty={t('Not recorded')} onChange={(source) => setForm({ ...form, source })} /></Field>
+          {!isRegistered && <Field label={t('How the request came in')}><Select value={form.source} options={SOURCES} empty={t('Not recorded')} onChange={(source) => setForm({ ...form, source })} /></Field>}
         </div></Panel>
         <ItemsPanel value={pricing} onChange={setPricing} prices={false} mustAsk />
-        <Panel><div className="panel-body"><Field label={t('What the customer wants')} hint={t('Size, paper, colours, delivery, and anything the price depends on')}><textarea rows={5} value={form.details} onChange={(event) => setForm({ ...form, details: event.target.value })} /></Field></div></Panel>
+        <Panel title={t('What the customer wants')} side={<Button kind="quiet" icon={Copy} disabled={!detailsValue.trim()} onClick={() => copyText(detailsValue)}>{t('Copy')}</Button>}>
+          <div className="panel-body">
+            {people.length > 0 && (
+              <div className="mention-bar">
+                <span className="small muted">{t('Mention')}:</span>
+                <span className="quick">
+                  {people.map((person) => {
+                    const name = person.name as string;
+                    const on = activeMentions.includes(name);
+                    return <button key={person.id} type="button" aria-pressed={on} title={t(ROLES[person.role as Role])} onClick={() => toggleMention(name)}>@{name}</button>;
+                  })}
+                </span>
+              </div>
+            )}
+            <Field label={t('What the customer wants')} className="sr-label"
+              hint={detailsAuto ? t('Auto-filled · tap to edit') : t('Size, paper, colours, delivery.')}
+              after={!detailsAuto && autoDetails ? <button type="button" className="hint link" onClick={() => setDetailsAuto(true)}>{t('Use auto summary')}</button> : undefined}>
+              <textarea rows={5} value={detailsValue} onChange={(event) => { setDetailsAuto(false); setForm({ ...form, details: event.target.value }); }} />
+            </Field>
+          </div>
+        </Panel>
       </div>
     </Page>
   );
@@ -225,7 +304,7 @@ export function OpportunityPage({ id }: { id: number }) {
 /** What was asked, by whom and for when. */
 function Request({ row }: { row: Row }) {
   return (
-    <Panel title={t('The request')}><div className="panel-body stack">{row.details && <p className="prose">{row.details}</p>}
+    <Panel title={t('The request')} side={row.details ? <Button kind="quiet" icon={Copy} onClick={() => copyText(row.details)}>{t('Copy')}</Button> : undefined}><div className="panel-body stack">{row.details && <NoteText>{row.details}</NoteText>}
       <dl className="facts"><dt>{t('Customer')}</dt><dd><Link to={`/customers/${row.customer_id}`}>{row.customer_name}</Link></dd>
         {row.customer_phone && <><dt>{t('Phone')}</dt><dd><a href={`tel:${row.customer_phone}`}>{row.customer_phone}</a></dd></>}
         {row.needed_on && <><dt>{t('Needed by')}</dt><dd><Due day={row.needed_on} done={row.status === 'quoted' || row.status === 'lost'} /></dd></>}

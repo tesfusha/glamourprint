@@ -274,6 +274,30 @@ export function billedQuantity(item: LineItem): number {
 }
 export const lineTotal = (item: LineItem) => Math.round(billedQuantity(item) * item.unit_price);
 
+const SHORT_UNITS = new Set(['pcs', 'm²', 'm', 'kg']);
+/** Auto title for a new opportunity, e.g. "Magazine 100pcs - Awra Events". */
+export function opportunityTitle(
+  items: { description: string; width?: number | null; height?: number | null; qty?: number | null; unit?: string | null }[],
+  customerName?: string | null,
+): string {
+  const parts = items.flatMap((item) => {
+    const desc = item.description.trim();
+    if (!desc) return [];
+    const unit = (item.unit ?? '').trim();
+    const qty = item.qty ?? 0;
+    if (unit === 'm²' && item.width && item.height) {
+      const size = `${quantity(item.width)}×${quantity(item.height)}m`;
+      return [qty > 1 ? `${desc} ${size} ×${quantity(qty)}` : `${desc} ${size}`];
+    }
+    if (qty > 0 && unit) return [`${desc} ${quantity(qty)}${SHORT_UNITS.has(unit) ? '' : ' '}${unit}`];
+    return [desc];
+  });
+  if (!parts.length) return '';
+  const head = parts.length === 1 ? parts[0] : parts.length === 2 ? `${parts[0]}, ${parts[1]}` : `${parts[0]} + ${parts.length - 1} more`;
+  const who = (customerName ?? '').trim();
+  return (who ? `${head} - ${who}` : head).slice(0, 200);
+}
+
 /** What the price list needs to know about a service. */
 export interface Listed { price: number; unit: string; pricing_mode?: string; auto_max_qty?: number | null; options?: SpecGroup[] }
 /**

@@ -37,22 +37,30 @@ export async function send(method: 'POST' | 'PUT' | 'DELETE', path: string, body
 
 /** Opens a Server-Sent Events connection so job moves and notices appear across phones and computers right away. */
 export function connectLive(): () => void {
-  if (typeof EventSource === 'undefined') return () => undefined;
   let source: EventSource | null = null;
+  let fallback: number | null = null;
+  const stopFallback = () => { if (fallback !== null) { window.clearInterval(fallback); fallback = null; } };
+  const startFallback = () => {
+    if (fallback !== null) return;
+    fallback = window.setInterval(() => { if (!document.hidden) window.dispatchEvent(new Event('data-changed')); }, 10_000);
+  };
+  if (typeof EventSource === 'undefined') { startFallback(); return stopFallback; }
   try {
     source = new EventSource('/api/events');
+    source.onopen = stopFallback;
+    source.onerror = startFallback;
     source.onmessage = (event) => {
       try {
-        const payload = JSON.parse(event.data) as { type?: string; toast?: string; vars?: Record<string, unknown> };
+        const payload = JSON.parse(event.data) as { type?: string; link?: string; toast?: string; vars?: Record<string, unknown> };
         window.dispatchEvent(new Event('data-changed'));
         if (payload.type === 'notice' && payload.toast) {
           const vars = Object.fromEntries(Object.entries(payload.vars ?? {}).map(([k, v]) => [k, typeof v === 'string' ? t(v) : v]));
-          toast(t(payload.toast, vars as Row));
+          toast(t(payload.toast, vars as Row), { link: payload.link || undefined, kind: 'notice' });
         }
       } catch { /* ignore malformed event */ }
     };
-  } catch { /* fall back to periodic refresh */ }
-  return () => { source?.close(); };
+  } catch { startFallback(); }
+  return () => { stopFallback(); source?.close(); };
 }
 
 /** Loads data and keeps it current: via real-time events, after any save, when focused, and every 60s as fallback. */
@@ -159,7 +167,10 @@ export const settings = () => current!.settings;
 export const may = (permission: Permission) => Boolean(current?.user && can(current.user.role, permission));
 
 // ---------------------------------------------------------------- small helpers
-export function toast(message: string) { window.dispatchEvent(new CustomEvent('toast', { detail: message })); }
+export interface ToastPayload { message: string; link?: string; kind?: 'info' | 'notice' }
+export function toast(message: string, opts?: Omit<ToastPayload, 'message'>) {
+  window.dispatchEvent(new CustomEvent<ToastPayload>('toast', { detail: { message, ...opts } }));
+}
 
 export function useDebounced<T>(value: T, wait = 200): T {
   const [settled, setSettled] = useState(value);
