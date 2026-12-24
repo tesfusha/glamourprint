@@ -289,6 +289,9 @@ export function Today() {
           <p className="small muted">{t(ROLES[user!.role])} · {ecDate}</p>
         </div>
       </section>
+      {/* What only this person can move on comes before the news and the charts. */}
+      {data.todo.length > 0 && <Panel title={t('Waiting for you')} className="todo"><ul className="rows">{data.todo.map((row: Row) => <li key={row.kind + row.link}><div><Link to={row.link}>{row.kind === 'count_stock' ? t('Stock count') : row.kind === 'close_day' ? formatDate(row.day, lang()) : row.title}</Link><span className="sub">{row.detail}</span></div>
+        <div className="side"><Tag color="yellow">{t(TODO[row.kind])}</Tag>{row.day && row.kind !== 'close_day' && <span className="sub"><Due day={row.day} /></span>}</div></li>)}</ul></Panel>}
       <NewsFeed userId={user!.id} />
       <nav className="strip" aria-label={t('Work in progress')}>
         {OPEN_STAGES.map((stage) => {
@@ -301,8 +304,6 @@ export function Today() {
         {data.cash_week ? <CashWeekChart rows={data.cash_week} /> : data.activity ? <WeekActivityChart rows={data.activity} /> : null}
       </div>
       {data.funnel && <PipelineChart funnel={data.funnel} />}
-      {data.todo.length > 0 && <Panel title={t('Waiting for you')} className="todo"><ul className="rows">{data.todo.map((row: Row) => <li key={row.kind + row.link}><div><Link to={row.link}>{row.kind === 'count_stock' ? t('Stock count') : row.kind === 'close_day' ? formatDate(row.day, lang()) : row.title}</Link><span className="sub">{row.detail}</span></div>
-        <div className="side"><Tag color="yellow">{t(TODO[row.kind])}</Tag>{row.day && row.kind !== 'close_day' && <span className="sub"><Due day={row.day} /></span>}</div></li>)}</ul></Panel>}
       {may('money.all') && (
         <dl className="figures">
           <div><dt>{t('Received today')}</dt><dd>{money(data.collected_today)}</dd></div>
