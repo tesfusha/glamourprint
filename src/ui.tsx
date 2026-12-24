@@ -239,7 +239,13 @@ function FloatingSheet({ anchor, onClose, title, children, className = '' }: { a
     const place = () => {
       if (window.innerWidth <= 820 || !anchor.current || !box.current) { setStyle({}); return; }
       const rect = anchor.current.getBoundingClientRect();
-      const width = Math.max(rect.width, className.includes('cal-sheet') ? 320 : 220);
+      if (className.includes('cal-sheet')) {
+        // A calendar is shown whole: it moves up in a short window instead of hiding its last weeks.
+        const height = Math.min(box.current.scrollHeight + 2, window.innerHeight - 24);
+        setStyle({ position: 'fixed', top: Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - height - 12)), left: Math.max(12, Math.min(rect.left, window.innerWidth - 334)), width: 322, maxHeight: window.innerHeight - 24 });
+        return;
+      }
+      const width = Math.max(rect.width, 220);
       const maxH = Math.min(380, window.innerHeight - 24);
       const below = window.innerHeight - rect.bottom - 8;
       const under = below >= 240 || below >= rect.top;
