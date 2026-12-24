@@ -509,6 +509,7 @@
     .notice-view { min-height: 36px !important; }
     .pager-btn, .pager-num { min-height: 38px; }
     .toasts .toast-card { width: 100%; }
+    .rows .side > .inline-flex { max-width: 100%; height: auto; white-space: normal; text-align: right; } .donut-wrap button { min-height: 40px; }
     .cal-grid button.picked { padding: 0; gap: 1px; } .cal-grid button.picked > :first-child { padding: 0; } .question-toggle { min-height: 40px; } .hint .link, .hint.link { display: inline-block; padding-block: 8px; } .stage-filter button { min-height: 44px; }
     .notice-row { flex-wrap: wrap; } .notice-main { flex-basis: 100%; } .notice-action { margin-left: auto; }
   }
