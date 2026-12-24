@@ -134,7 +134,7 @@ function SpecEditor({ item, service, onChange, onAddFee, prices, mustAsk }: { mu
   const missingCount = mustAsk ? options.filter((g) => !item.specs[g.name]).length : 0;
   if (!service && !Object.keys(item.specs).length && item.design_by === 'none') return null;
   return (
-    <div className="spec-editor">
+    <div className="spec-editor" data-missing={missingCount || undefined}>
       {mustAsk && options.length > 0 && (
         <div className={`spec-progress${missingCount ? '' : ' ready'}`}>
           {missingCount ? t('{n} left to pick', { n: missingCount }) : t('All picked')}

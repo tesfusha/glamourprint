@@ -1175,3 +1175,51 @@ test('a finished design is a file or a link, and a refused one makes way for a n
   assert.equal((await move('printing', { client_approved: true, client_note: 'Signed the proof' })).status, 200);
   assert.equal((await call('production', 'POST', `/jobs/${id}/designs`, { url: 'https://drive.google.com/late' })).status, 400, 'what is printed is what was approved');
 });
+
+test('practice happens in a room of its own', async () => {
+  const count = () => ['jobs', 'users', 'customers', 'activity', 'notifications'].map((table) => one(db, `SELECT COUNT(*) AS n FROM ${table}`)!.n);
+  const before = count();
+  assert.equal((await call('sales', 'POST', '/practice', { person: 'selam' })).status, 403, 'only their own work');
+  assert.equal((await call('', 'POST', '/practice', { person: 'meron' })).status, 401);
+  const { token } = await ok('sales', 'POST', '/practice', { person: 'meron' });
+  const inside = (who: string, method: string, path: string, body?: Row) => call(who, method, path, body, { 'X-Practice': token });
+  const session = (await inside('sales', 'GET', '/session')).data;
+  assert.deepEqual([session.user.name, session.user.role, session.practice, session.demo], ['Meron', 'sales', 'meron', null]);
+  assert.equal((await ok('sales', 'GET', '/session')).practice, null, 'without the token it is the real system');
+  assert.equal((await inside('sales', 'POST', '/customers', { name: 'Only for practice', phone: '0911999999' })).status, 200);
+  assert.ok((await inside('sales', 'GET', '/customers?q=Only')).data.rows.length);
+  assert.equal((await ok('sales', 'GET', '/customers?q=Only+for')).rows.length, 0);
+  assert.equal((await inside('sales', 'GET', '/closings')).status, 403, 'the same rules hold in practice');
+  for (const path of ['/logout', '/password', '/login', '/practice/']) assert.equal((await inside('sales', 'POST', path, {})).status, 403, path);
+  assert.equal((await inside('sales', 'GET', '/backup')).status, 403);
+  assert.equal((await inside('manager', 'GET', '/session')).status, 410, 'nobody else can use the token');
+  assert.equal((await inside('', 'GET', '/session')).status, 401, 'the real sign-in is still needed');
+  assert.deepEqual(count(), before);
+
+  // Live news of the practice stays in the practice, and the other way round.
+  const heard: string[] = [];
+  const stop = new AbortController();
+  const listen = async (query: string, name: string) => {
+    const reader = (await fetch(`${base}/events${query}`, { headers: { cookie: cookies.sales }, signal: stop.signal })).body!.getReader();
+    await reader.read();
+    void (async () => { for (;;) { const { done, value } = await reader.read(); if (done) return; if (new TextDecoder().decode(value).includes('data:')) heard.push(name); } })().catch(() => undefined);
+  };
+  await listen('', 'real');
+  await listen(`?practice=${token}`, 'practice');
+  await inside('sales', 'POST', '/customers', { name: 'Second', phone: '0911999998' });
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual([...new Set(heard)], ['practice']);
+  heard.length = 0;
+  await newCustomer();
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual([...new Set(heard)], ['real']);
+  stop.abort();
+
+  assert.equal((await call('sales', 'DELETE', '/practice', {}, { 'X-Practice': token })).status, 200);
+  assert.equal((await inside('sales', 'GET', '/session')).status, 410);
+  const first = (await ok('owner', 'POST', '/practice', { person: 'yared' })).token;
+  for (const person of ['hana', 'abel']) await ok('owner', 'POST', '/practice', { person });
+  assert.equal((await call('owner', 'GET', '/session', undefined, { 'X-Practice': first })).status, 200, 'two people may share an account');
+  await ok('owner', 'POST', '/practice', { person: 'selam' });
+  assert.equal((await call('owner', 'GET', '/session', undefined, { 'X-Practice': first })).status, 410, 'the oldest room closes');
+});

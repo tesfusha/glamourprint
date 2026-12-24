@@ -26,6 +26,12 @@ The window prints the address to open on the other devices. Windows may ask whet
 
 The office connection is plain HTTP, so use it only on a network you trust. Do not open the port to the internet. For access from outside, put the server behind a VPN or an HTTPS proxy.
 
+## Practise first
+
+Everybody has a **Practise** button on Today and in the menu. It opens a room with invented records for that person, and a pointer shows what to press, one step at a time, for each part of their work. The admin can practise anyone's work.
+
+A pink bar on top and a pink frame say that it is not real, and its papers carry the word PRACTICE. A room has its own database in memory: nothing in it reaches the real records or other people. It belongs to one browser tab, starts fresh each time, and closes after two hours without use or when the system restarts.
+
 ## Before the first real proforma
 
 These are blank because only the company knows them:
@@ -157,6 +163,8 @@ The look is [BoardUI](https://github.com/BoardUI/boardui) (MIT) on Tailwind CSS 
 - `server/catalog.json` and `server/catalog.ts`: the print catalog. It fills the price list once, when the database is upgraded; after that, change products in Settings, Price list
 - `server/notify.ts`: who hears about a change. The sentences are in `NOTICES` in `shared/domain.ts`
 - `server/api/`: one file per area. The server recalculates every total and checks every permission
+- `server/practice.ts`: the practice rooms. Each is `createApp` with its own in-memory sample database; the browser sends the room's token in `X-Practice`
+- `src/lessons.tsx`: the exercises of each person. A step finds its target by the English label on the screen, so change it here too when a button is renamed. `src/practice.tsx` is the guide itself
 - `src/pages/`: one file per area. `src/am.ts` holds the Amharic text
 - `src/ui.tsx`: every form control. Use `Choice` for up to about six answers and `Select` for longer lists. Wrap a control in `Field` to get its label, hint and problem text
 - `src/styles.css`: spacing in steps of 4px, and one gold action per screen. The five stage colours are only for job stages

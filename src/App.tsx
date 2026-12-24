@@ -4,9 +4,10 @@ import { Avatar } from '@/components/base/avatar/avatar';
 import { Kbd } from '@/components/base/kbd/kbd';
 import { ROLES } from '../shared/domain.ts';
 import { lang, setLang, t } from './i18n.ts';
-import { ApiError, connectLive, get, leave, Link, may, navigate, send, session, setSession, settings, toast, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
+import { ApiError, connectLive, get, keepPractice, leave, leavePractice, practice, practiceEnded, Link, may, navigate, send, session, setSession, settings, toast, useApi, useDebounced, useLocation, type Row, type Session } from './lib.tsx';
 import { Button, Dialog, Field, LeaveDialog, Page, PasswordInput, remember, remembered, SearchBox, Toasts, Person } from './ui.tsx';
 import { ThemeToggle } from './theme.tsx';
+import { Guide, PracticeBar, PracticeButton } from './practice.tsx';
 import { Today } from './pages/Today.tsx';
 import { CustomerPage, CustomersPage } from './pages/Customers.tsx';
 import { NotificationsPage, useNews } from './pages/Notifications.tsx';
@@ -212,6 +213,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
   const [collapseKey, setCollapseKey] = useState(0);
   const [switchingId, setSwitchingId] = useState<number | null>(null);
   const [switching, setSwitching] = useState(false);
+  const [guide, setGuide] = useState(0);
   const [small, setSmall] = useState(() => remembered('glamour-menu-small', false));
   const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
   const user = state.user ?? session().user!;
@@ -220,6 +222,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
   const rail = small && wide;
   const collapseMenu = () => { setCollapseKey((n) => n + 1); setPickerOpen(false); };
   useEffect(() => { setOpen(false); setFinding(false); setPickerOpen(false); }, [path]);
+  useEffect(() => { if (practiceEnded()) window.setTimeout(() => toast(t('This practice has ended. Start it again.')), 300); }, []);
   useEffect(() => {
     const disconnect = connectLive();
     return disconnect;
@@ -260,7 +263,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
       }
     });
   };
-  const signOutNow = () => leave(async () => {
+  const signOutNow = () => state.practice ? leavePractice() : leave(async () => {
     setSwitching(true);
     try {
       const res = await send('POST', '/logout');
@@ -273,9 +276,9 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
   });
   const shrink = () => { setSmall(!small); remember('glamour-menu-small', !small); setPickerOpen(false); };
   const bar = [...TOP, ...GROUPS.flatMap((group) => group.items)].filter((item) => PHONE_BAR.includes(item.to) && visible(item)).sort((a, b) => PHONE_BAR.indexOf(a.to) - PHONE_BAR.indexOf(b.to)).slice(0, 5);
-  const signOut = demo ? t('Switch person') : t('Sign out');
+  const signOut = state.practice ? t('Leave the practice') : demo ? t('Switch person') : t('Sign out');
   return (
-    <div className={`${rail ? 'shell small-menu' : 'shell'}${switching ? ' is-switching' : ''}`}>
+    <div className={`${rail ? 'shell small-menu' : 'shell'}${state.practice ? ' practising' : ''}${switching ? ' is-switching' : ''}`}>
       {switching && <div className="switch-bar" aria-hidden />}
       <aside className={open ? 'sidebar open' : 'sidebar'} onClick={(event) => {
         if (!(event.target as Element).closest('a, button, .nav-group, .nav-head, .switcher-panel, .theme-toggle')) collapseMenu();
@@ -302,6 +305,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
               <button type="button" className="switcher-exit" disabled={switching} onClick={signOutNow}><LogOut size={16} aria-hidden /> <span>{t('Back to sign-in screen')}</span></button>
             </div>
           )}
+          {!state.practice && !rail && <PracticeButton className="practise"><Sparkles size={20} aria-hidden /> <span>{t('Practise')}</span></PracticeButton>}
           <button type="button" aria-label={signOut} aria-expanded={demo && !rail ? pickerOpen : undefined} title={rail ? `${user.name}: ${signOut}` : undefined} onClick={() => { if (demo && !rail) setPickerOpen((prev) => !prev); else signOutNow(); }}><LogOut size={20} aria-hidden /> <span>{signOut}</span>{demo && !rail && <ChevronDown className={`chevron switcher-chevron${pickerOpen ? ' open' : ''}`} size={18} aria-hidden />}</button>
           {demo && !rail ? (
             <button type="button" key={user.id} className="me me-enter me-button" onClick={() => setPickerOpen((prev) => !prev)}>
@@ -318,6 +322,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
       </aside>
       {open && <button type="button" className="scrim" aria-label={t('Close menu')} onClick={() => { setOpen(false); collapseMenu(); }} />}
       <main>
+        {state.practice && <PracticeBar onLessons={() => { keepPractice({ ...practice()!, lesson: null, step: 0 }); setGuide(guide + 1); }} />}
         <div className="topbar"><Link to="/" className="logo" aria-label={t('Today')}><Logo /></Link><div>
           <Link to="/notifications" className="icon-button bell" aria-label={news ? `${t('Notifications')}, ${t('{n} new', { n: news })}` : t('Notifications')}><Bell size={20} aria-hidden />{news > 0 && <span className="badge" aria-hidden>{news > 99 ? '99+' : news}</span>}</Link>
           <button type="button" className="icon-button" aria-label={t('Search')} onClick={() => setFinding(true)}><Search size={20} /></button>
@@ -327,6 +332,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
         <div key={`${user.id}:${path}`} className="view-enter"><Routes path={path} /></div>
         <nav className="bottom-nav no-print" aria-label={t('Main menu')}>{bar.map((item) => <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined}><item.icon size={20} aria-hidden />{t(item.label)}</Link>)}</nav>
       </main>
+      {state.practice && practice() && <Guide key={guide} />}
       {finding && <Finder onClose={() => setFinding(false)} />}
       <LeaveDialog />
     </div>

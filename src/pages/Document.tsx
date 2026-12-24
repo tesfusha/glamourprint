@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { billedQuantity, ethiopianDate, formatDate, formatSpecs, money, quantity, type LineItem } from '../../shared/domain.ts';
 import { Download, Printer } from '../icons.ts';
 import { t } from '../i18n.ts';
-import { settings, toast, type Row } from '../lib.tsx';
+import { session, settings, toast, type Row } from '../lib.tsx';
 import { downloadPaper } from '../pdf.ts';
 import { ActionButton, Button } from '../ui.tsx';
 import { Logo } from '../App.tsx';
@@ -31,6 +31,7 @@ export function Sheet({ title, am, number, children, short, sign, stamp, closed 
   return (
     <div className={closed ? 'pasteboard closed' : 'pasteboard'} ref={board}><article className={short ? 'sheet short' : 'sheet'} lang="en">
       {['tl', 'tr', 'bl', 'br'].map((corner) => <span key={corner} className={`crop ${corner}`} aria-hidden />)}
+      {!stamp && session().practice && <><div className="doc-draft" aria-hidden>PRACTICE</div><div className="doc-stamp">PRACTICE, NOT REAL · ለልምምድ ብቻ</div></>}
       {stamp && <><div className="doc-draft" aria-hidden>DRAFT</div><div className="doc-stamp">{stamp}</div></>}
       <header className="doc-head"><div className="doc-logo"><Logo /></div><div className="doc-title"><h2>{title}</h2><div className="am" lang="am">{am}</div><div className="no">{number}</div></div></header>
       {children}

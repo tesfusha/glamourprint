@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { can, ROLES } from '../shared/domain.ts';
+import { can, PRACTICE, ROLES, type PracticePerson } from '../shared/domain.ts';
 import { all, getSettings, insert, log, now, one, transaction, update, type Db } from './db.ts';
 import { checkPassword, createLogin, endSession, hashPassword, hasUsers, newPassword, sessionUser, startSession } from './auth.ts';
 import { HttpError, text, type Route, type User } from './http.ts';
@@ -20,14 +20,15 @@ import { adminRoutes, readUsername } from './api/admin.ts';
 import { teamRoutes } from './api/team.ts';
 import { closingRoutes } from './api/closing.ts';
 import { countRoutes } from './api/counts.ts';
-import { addLiveClient, emitLive } from './live.ts';
+import { addLiveClient, emitLive, liveRoom } from './live.ts';
+import { practiceRooms, practiceToken } from './practice.ts';
 
 const isLocal = (req: Request) =>
   !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
 
-export interface AppOptions { demo?: boolean; setupCode?: string; /** Where uploaded designs are kept. */ files?: string }
+export interface AppOptions { demo?: boolean; setupCode?: string; /** Where uploaded designs are kept. */ files?: string; /** Set inside a practice room: who is signed in there. */ practice?: { user: number; person: PracticePerson } }
 
-export function createApp(db: Db, options: AppOptions = {}) {
+export function createApp(db: Db, options: AppOptions = {}): express.Express {
   // Browsers share cookies between ports, so the demo needs its own name to run beside the real system.
   const cookieName = options.demo ? 'glamour_demo_session' : 'glamour_erp_session';
   const cookie = (req: Request) => req.headers.cookie?.split(/;\s*/).find((part) => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
@@ -49,6 +50,20 @@ export function createApp(db: Db, options: AppOptions = {}) {
     }
     next();
   });
+  /** In a practice room the person was chosen when it opened; the cookie belongs to the real system. */
+  const whoAsks = (req: Request) => (options.practice
+    ? one(db, 'SELECT id, name, username, role FROM users WHERE id = ?', options.practice.user) as User
+    : sessionUser(db, cookie(req)));
+  const rooms = options.practice ? null : practiceRooms(db, createApp);
+  api.use((req, res, next) => {
+    if (options.practice) return /^\/(login|logout|setup|demo-login|password|backup|practice)\b/i.test(req.path) ? next(new HttpError(403, 'This cannot be practised. Leave the practice first.')) : next();
+    const token = practiceToken(req);
+    if (!token || req.path === '/practice') return next();
+    const room = rooms!.find(token, signedIn(req));
+    req.url = req.originalUrl;
+    req.baseUrl = '';
+    liveRoom.run(token, () => room(req, res));
+  });
   api.use(express.json({ limit: '6mb' }));
   api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
@@ -59,6 +74,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
       user: user ?? null,
       settings: user ? { company_name, logo, ...rest } : { company_name, logo },
       needs_code: !isLocal(req),
+      practice: options.practice?.person ?? null,
       demo: options.demo ? all(db, "SELECT id, name, role FROM users ORDER BY instr('owner manager sales production stock finance', role), id") : null,
     };
   };
@@ -72,7 +88,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   };
 
   api.get('/session', (req, res) => {
-    res.json(sessionPayload(req, sessionUser(db, cookie(req))));
+    res.json(sessionPayload(req, whoAsks(req)));
   });
   api.post('/setup', (req, res) => {
     if (hasUsers(db)) throw new HttpError(403, 'This system is already set up. Sign in instead.');
@@ -102,10 +118,19 @@ export function createApp(db: Db, options: AppOptions = {}) {
   });
 
   const signedIn = (req: Request): User => {
-    const user = sessionUser(db, cookie(req));
+    const user = whoAsks(req);
     if (!user) throw new HttpError(401, 'Your session has ended. Sign in again.');
     return user;
   };
+  api.post('/practice', (req, res) => {
+    const person = String(req.body.person ?? '');
+    if (!Object.hasOwn(PRACTICE, person)) throw new HttpError(404, 'Page not found');
+    res.json({ token: rooms!.start(signedIn(req), person as PracticePerson) });
+  });
+  api.delete('/practice', (req, res) => {
+    rooms!.stop(practiceToken(req), signedIn(req));
+    res.json({ ok: true });
+  });
   api.get('/events', (req, res) => {
     const user = signedIn(req);
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

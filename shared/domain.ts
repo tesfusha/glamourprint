@@ -118,6 +118,12 @@ export const SERVICE_CATEGORIES = [
 ] as const;
 export const SOURCES = ['Walk-in', 'Phone', 'Telegram', 'WhatsApp', 'Facebook', 'Website', 'Referral', 'Returning customer'] as const;
 export const CONTACT_KINDS = ['Call', 'Message', 'Visit', 'Complaint', 'Note'] as const;
+/** Whose work can be practised, with the role it belongs to. The names are the usernames in the sample records. */
+export const PRACTICE = { hana: 'owner', abel: 'manager', meron: 'sales', dawit: 'production', yared: 'production', bekele: 'stock', selam: 'finance' } as const satisfies Record<string, Role>;
+export type PracticePerson = keyof typeof PRACTICE;
+/** Everybody practises their own work; the admin may try anyone's. */
+export const mayPractise = (role: Role, person: PracticePerson) => role === 'owner' || PRACTICE[person] === role;
+
 export const MOVE_LABEL = {
   in: 'Received', use: 'Used', waste: 'Wasted', return: 'Returned', adjust: 'Count correction',
 } as const;

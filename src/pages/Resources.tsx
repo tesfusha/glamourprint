@@ -33,7 +33,7 @@ function EditPrices({ onDone }: { onDone: () => void }) {
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState('');
   const fields = useRef<HTMLDivElement>(null);
-  const edits = rows.filter((row) => prices[row.id] !== undefined && prices[row.id] !== row.price);
+  const edits = rows.filter((row) => prices[row.id] !== undefined && (prices[row.id] ?? 0) !== row.price);
   const unsaved = useUnsaved({ note, edits: edits.map((row) => [row.id, prices[row.id]]) });
   const categories = useMemo(() => [...new Set(rows.map((row) => row.category as string))], [data]);
   async function save() {
@@ -48,16 +48,16 @@ function EditPrices({ onDone }: { onDone: () => void }) {
     } catch (failure) { setProblem((failure as Error).message); window.scrollTo(0, 0); }
   }
   return (
-    <Page title={t('Update resource prices')} back={<button type="button" className="link" onClick={() => leave(onDone)}>{t('Resource prices')}</button>} actions={<><Button onClick={() => leave(onDone)}>{t('Cancel')}</Button><ActionButton kind="primary" icon={Save} run={save}>{edits.length ? t('Save {n} prices', { n: edits.length }) : t('Save prices')}</ActionButton></>}>
+    <Page title={t('Update resource prices')} back={<button type="button" className="link" onClick={() => leave(onDone)}>{t('Resource prices')}</button>} actions={<><Button onClick={() => leave(onDone)}>{t('Cancel')}</Button><ActionButton kind="primary" icon={Save} run={save}>{edits.length === 1 ? t('Save 1 price') : edits.length ? t('Save {n} prices', { n: edits.length }) : t('Save prices')}</ActionButton></>}>
       {problem && <div className="notice bad" role="alert">{problem}</div>}
       {!data ? <Loading error={error} /> : <div className="stack" ref={fields}>
         <Panel><div className="panel-body"><Field label={t('Why the prices changed')} hint={t('Kept in the price history of each material')}><input placeholder={t('For example: New price list from the supplier')} value={note} onChange={(event) => setNote(event.target.value)} /></Field></div></Panel>
         {categories.map((category) => <Panel key={category} title={t(category)}><div className="price-edit">{rows.filter((row) => row.category === category).map((row) => {
-          const value = prices[row.id] === undefined ? row.price : prices[row.id];
+          const value = prices[row.id] === undefined ? row.price || null : prices[row.id];
           return (
             <div key={row.id} className={edits.includes(row) ? 'edited' : ''}><span><strong>{row.name}</strong><span className="sub">{t('Now {n} / {unit}', { n: money(row.price), unit: t(row.unit) })}</span></span>
               <Field className="cell" label={t('Price')} after={row.last_price && row.last_price !== value && <span className="quick"><button type="button" onClick={() => setPrices({ ...prices, [row.id]: row.last_price })}>{t('Last paid')}: {money(row.last_price)}</button></span>}>
-                <MoneyInput required positive aria-label={t('Price of {name}', { name: row.name })} value={value} onChange={(price) => setPrices({ ...prices, [row.id]: price })} /></Field></div>
+                <MoneyInput required={row.price > 0} positive aria-label={t('Price of {name}', { name: row.name })} value={value} onChange={(price) => setPrices({ ...prices, [row.id]: price })} /></Field></div>
           );
         })}</div></Panel>)}
       </div>}

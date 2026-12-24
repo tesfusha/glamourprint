@@ -1,8 +1,42 @@
 import { useCallback, useEffect, useRef, useState, type AnchorHTMLAttributes } from 'react';
-import { can, type Permission, type Role, type Settings } from '../shared/domain.ts';
+import { can, type Permission, type PracticePerson, type Role, type Settings } from '../shared/domain.ts';
 import { t } from './i18n.ts';
 
 export type Row = Record<string, any>;
+
+// ---------------------------------------------------------------- practice
+/** Kept for this browser tab only, so another tab goes on with the real work. */
+export interface PracticeState { token: string; person: PracticePerson; lesson: string | null; step: number; place: string }
+const PRACTICE_KEY = 'glamour-practice';
+let practising: PracticeState | null = null;
+try { practising = JSON.parse(sessionStorage.getItem(PRACTICE_KEY) ?? 'null'); } catch { /* storage is off */ }
+export const practice = () => practising;
+export function keepPractice(next: PracticeState | null) {
+  practising = next;
+  try { if (next) sessionStorage.setItem(PRACTICE_KEY, JSON.stringify(next)); else sessionStorage.removeItem(PRACTICE_KEY); } catch { /* it lasts until the page is loaded again */ }
+}
+/** Both start with a fresh page, so nothing from one system stays on screen in the other. */
+export async function startPractice(person: PracticePerson) {
+  const { token } = await request('POST', '/practice', { person });
+  keepPractice({ token, person, lesson: null, step: 0, place: '/' });
+  isUnsaved = null;
+  location.assign('/');
+}
+export async function leavePractice() {
+  await request('DELETE', '/practice', {}).catch(() => undefined);
+  endPractice();
+}
+const ENDED_KEY = 'glamour-practice-ended';
+/** True once, on the first page after the practice was closed by the server. */
+export function practiceEnded() {
+  try { const ended = sessionStorage.getItem(ENDED_KEY) === '1'; sessionStorage.removeItem(ENDED_KEY); return ended; } catch { return false; }
+}
+function endPractice() { keepPractice(null); isUnsaved = null; location.assign('/'); }
+/** For addresses the browser opens by itself, where a header cannot be added. */
+export const apiAddress = (path: string) => `/api${path}${practising ? `${path.includes('?') ? '&' : '?'}practice=${practising.token}` : ''}`;
+const headers = (type?: string) => ({ ...(type ? { 'Content-Type': type } : {}), ...(practising ? { 'X-Practice': practising.token } : {}) });
+/** The practice guide moves on when something was really saved. */
+const tellSaved = (method: string, path: string) => window.dispatchEvent(new CustomEvent('saved', { detail: `${method} ${path}` }));
 
 // ---------------------------------------------------------------- requests
 export class ApiError extends Error {
@@ -18,12 +52,16 @@ export class ApiError extends Error {
 async function request(method: string, path: string, body?: Row): Promise<any> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    response = await fetch(`/api${path}`, { method, headers: headers(body && 'application/json'), body: body ? JSON.stringify(body) : undefined });
   } catch {
     throw new ApiError(0, { error: 'The server cannot be reached. Check the connection and try again.' });
   }
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
+  if (response.status === 410 && practising) {
+    try { sessionStorage.setItem(ENDED_KEY, '1'); } catch { /* it ends without a message */ }
+    endPractice();
+  }
   if (response.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out'));
   throw new ApiError(response.status, data);
 }
@@ -31,6 +69,7 @@ export const get = (path: string) => request('GET', path);
 /** Saves something, then refreshes every list on screen. */
 export async function send(method: 'POST' | 'PUT' | 'DELETE', path: string, body: Row = {}) {
   const result = await request(method, path, body);
+  tellSaved(method, path);
   window.dispatchEvent(new Event('data-changed'));
   return result;
 }
@@ -39,13 +78,14 @@ export async function send(method: 'POST' | 'PUT' | 'DELETE', path: string, body
 export async function upload(path: string, file: File): Promise<any> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    response = await fetch(`/api${path}`, { method: 'POST', headers: headers('application/octet-stream'), body: file });
   } catch {
     throw new ApiError(0, { error: 'The server cannot be reached. Check the connection and try again.' });
   }
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) window.dispatchEvent(new Event('signed-out'));
   if (!response.ok) throw new ApiError(response.status, data);
+  tellSaved('POST', path);
   window.dispatchEvent(new Event('data-changed'));
   return data;
 }
@@ -61,7 +101,7 @@ export function connectLive(): () => void {
   };
   if (typeof EventSource === 'undefined') { startFallback(); return stopFallback; }
   try {
-    source = new EventSource('/api/events');
+    source = new EventSource(apiAddress('/events'));
     source.onopen = stopFallback;
     source.onerror = startFallback;
     source.onmessage = (event) => {
@@ -138,7 +178,7 @@ export function useUnsaved(form: unknown) {
   latest.current = now;
   useEffect(() => {
     const changed = () => latest.current !== saved.current;
-    const closing = (event: BeforeUnloadEvent) => { if (changed()) event.preventDefault(); };
+    const closing = (event: BeforeUnloadEvent) => { if (isUnsaved && changed()) event.preventDefault(); };
     isUnsaved = changed;
     window.addEventListener('beforeunload', closing);
     return () => { isUnsaved = null; window.removeEventListener('beforeunload', closing); };
@@ -173,6 +213,7 @@ export interface Session {
   user: { id: number; name: string; username: string; role: Role } | null;
   settings: Settings;
   needs_code: boolean;
+  practice: PracticePerson | null;
   demo: { id: number; name: string; role: Role }[] | null;
 }
 let current: Session | null = null;

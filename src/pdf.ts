@@ -1,3 +1,5 @@
+import { apiAddress } from './lib.tsx';
+
 // A PDF file of a paper, made in the browser. Phones, and the browsers inside Telegram and similar apps, often cannot print to a file.
 // The paper goes in as a picture, so Amharic letters look the same on every phone.
 
@@ -35,7 +37,7 @@ function pdfOf(pages: { jpeg: Uint8Array; width: number; height: number }[], tit
 async function embedPictures(copy: HTMLElement): Promise<void> {
   for (const picture of copy.querySelectorAll('img')) {
     try {
-      const answer = await fetch(picture.src.startsWith('data:') || picture.src.startsWith(location.origin) ? picture.src : '/api/logo');
+      const answer = await fetch(picture.src.startsWith('data:') || picture.src.startsWith(location.origin) ? picture.src : apiAddress('/logo'));
       if (!answer.ok) throw new Error('No picture');
       const bitmap = await createImageBitmap(await answer.blob());
       const drawing = document.createElement('canvas');

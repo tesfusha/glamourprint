@@ -14,6 +14,8 @@ export function strings() {
     for (const match of source.matchAll(/label: '([^']+)', icon/g)) add(match[1]);
     for (const match of source.matchAll(/label\('([^']+)'\)/g)) add(match[1]);
     for (const match of source.matchAll(/(?:const ROLE_HELP[\s\S]*?\};|const TODO[\s\S]*?\};|const TYPES[^;]*;)/g)) for (const text of match[0].matchAll(/'([A-Z][^']+)'/g)) add(text[1]);
+    // The practice exercises: what to do, and the words on the screen they point at.
+    if (file.endsWith('lessons.tsx')) for (const match of source.matchAll(/\b(?:say|title|press|field|choose|panel|stage): '((?:[^'\\]|\\.)*)'/g)) add(match[1]);
     for (const match of source.matchAll(/error: '([^']+)'/g)) add(match[1]);
   }
   for (const list of [domain.ROLES, domain.STAGE_LABEL, domain.PROFORMA_LABEL, domain.PURCHASE_LABEL, domain.MOVE_LABEL, domain.APPROVAL_LABEL, domain.OPPORTUNITY_LABEL, domain.COUNT_LABEL, domain.REQUEST_LABEL, domain.SECTIONS]) Object.values(list).forEach(add);
@@ -26,7 +28,7 @@ export function strings() {
   for (const product of catalog.products) for (const group of optionsOf(product, catalog).options) for (const name of [group.name, ...group.choices]) if (!/^[\d×. ]+( (mm|ml|oz|GB))?$/.test(name) && !/^(PDF|JPG|TIFF|A\d \(.*|SRA3 .*)$/.test(name)) add(name);
   [domain.ASK_LATER, domain.NOTHING].forEach(add);
   // Server messages, and the names slotted into them.
-  for (const file of ['server/http.ts', 'server/auth.ts', 'server/app.ts', ...readdirSync('server/api').map((f) => `server/api/${f}`)]) {
+  for (const file of ['server/http.ts', 'server/auth.ts', 'server/app.ts', 'server/practice.ts', ...readdirSync('server/api').map((f) => `server/api/${f}`)]) {
     const source = readFileSync(file, 'utf8');
     for (const match of source.matchAll(/(?:bad\(|HttpError\(\d+, |error: |NOT_YET = )'((?:[^'\\]|\\.)*)'/g)) add(match[1]);
     for (const match of source.matchAll(/(?:text|num|amount|day|choice|rowId)\((?:\w+|req\.body|\{ \w+ \}), '\w+', '([^']+)'/g)) add(match[1]);

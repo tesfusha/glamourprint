@@ -30,7 +30,9 @@ export function adminRoutes(route: Route) {
       due: all(db, `${JOB_LIST} WHERE ${open} AND j.due_date <= ? ORDER BY j.due_date, j.urgent DESC LIMIT 12`, addDays(today, 1)).map((row) => hideMoney(row, user)),
       mine: all(db, `${JOB_LIST} WHERE ${open} AND j.assigned_to = ? ORDER BY j.urgent DESC, j.due_date LIMIT 12`, user.id).map((row) => hideMoney(row, user)),
       low: all(db, `SELECT m.id, m.name, m.unit, m.quantity, m.reorder_level, COALESCE(o.qty, 0) AS on_order FROM materials m LEFT JOIN on_order o ON o.material_id = m.id
-        WHERE m.active = 1 AND m.quantity <= m.reorder_level ORDER BY m.quantity / MAX(m.reorder_level, 0.001) LIMIT 20`).filter((row) => !countingNow(db, user).has(row.id)).slice(0, 8),
+        WHERE m.active = 1 AND m.quantity <= m.reorder_level
+          -- A paper that was never in the store has not run out.
+          AND (m.reorder_level > 0 OR EXISTS (SELECT 1 FROM stock_moves s WHERE s.material_id = m.id)) ORDER BY m.quantity / MAX(m.reorder_level, 0.001) LIMIT 20`).filter((row) => !countingNow(db, user).has(row.id)).slice(0, 8),
       arriving: all(db, `SELECT p.id, p.number, p.expected_on, s.name AS supplier_name, x.status FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id
         WHERE x.status IN ('ordered', 'part') ORDER BY p.expected_on IS NULL, p.expected_on LIMIT 8`),
     };

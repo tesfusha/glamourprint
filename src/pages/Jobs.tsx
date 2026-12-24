@@ -3,7 +3,7 @@ import { ArrowRight, Bookmark, BookmarkFill, Check, Columns3, List, Package, Pal
 import { mayMoveTo, usesMaterial, addDays, billedQuantity, daysBetween, DESIGN_BY_LABEL, DESIGN_FILE_MB, ethiopianDate, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, REQUEST_LABEL, STAGE_LABEL, STAGES, todayInAddis, type DesignBy, type ExpectedMaterial, type LineItem, type Stage } from '../../shared/domain.ts';
 import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
-import { ApiError, get, Link, may, navigate, params, send, session, settings, toast, upload, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
+import { apiAddress, ApiError, get, Link, may, navigate, params, send, session, settings, toast, upload, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Empty, Field, FileInput, FormDialog, Loading, MessageButtons, NumberInput, Page, Panel, Picked, Picker, ReasonDialog, remember, remembered, SearchBox, Select, ShareLinkButton, StageFill, Tabs, Tag, Person, Urgent } from '../ui.tsx';
 import { useCustomer, usePresetCustomer } from './Customers.tsx';
 import { DocDate, DocItems, PaperButtons, Sheet, Two } from './Document.tsx';
@@ -48,7 +48,7 @@ function DesignDialog({ job, finish, onClose, onDone }: { job: Row; finish?: boo
 const isPicture = (name: string) => /\.(png|jpe?g|webp|gif)$/i.test(name);
 const fileSize = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 function DesignRow({ row }: { row: Row }) {
-  const href = row.kind === 'link' ? row.url : `/api/designs/${row.id}/file`;
+  const href = row.kind === 'link' ? row.url : apiAddress(`/designs/${row.id}/file`);
   return (
     <li className={row.retired ? 'old' : ''}><div><a href={href} target="_blank" rel="noreferrer">{row.name}</a>
       <span className="sub">{formatTime(row.created_at, lang())} · {row.user_name}{row.size ? ` · ${fileSize(row.size)}` : ''}</span>{row.note && <span className="sub">{row.note}</span>}
