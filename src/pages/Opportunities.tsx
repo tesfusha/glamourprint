@@ -82,7 +82,7 @@ export function OpportunityEditor({ id }: { id: number }) {
   const [pricing, setPricing] = useState<Pricing>(blankPricing);
   const [priced, setPriced] = useState(false);
   const fields = useRef<HTMLDivElement>(null);
-  const autoTitle = opportunityTitle(pricing.items, customer?.name);
+  const autoTitle = opportunityTitle(pricing.items, customer?.fresh?.name || customer?.name);
   const titleValue = titleAuto ? autoTitle : form.title;
   const activeMentions = mentioned ?? defaultMentions;
   const autoDetails = summaryOf(activeMentions, customer, form.needed_on, pricing.items);
@@ -309,7 +309,7 @@ export function OpportunityPage({ id }: { id: number }) {
         {pricing && <><NotesPanel topic="opportunity" id={id} /><div><Button onClick={() => setLosing(true)}>{t('Mark as lost')}</Button></div></>}
       </div>
       {talking && <ContactDialog id={row.customer_id} link={`/opportunities/${id}`} onClose={() => setTalking(false)} />}
-      {losing && <ReasonDialog title={t('Mark as lost?')} submit={t('Mark as lost')} required={false} note={t('The reason helps you see why offers are lost')} onClose={() => setLosing(false)} onSubmit={(reason) => send('POST', `/opportunities/${id}/lost`, { reason })} />}
+      {losing && <ReasonDialog title={t('Mark as lost?')} submit={t('Mark as lost')} note={t('The reason helps you see why offers are lost')} onClose={() => setLosing(false)} onSubmit={(reason) => send('POST', `/opportunities/${id}/lost`, { reason })} />}
     </Page>
   );
 }

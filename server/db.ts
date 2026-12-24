@@ -334,6 +334,17 @@ export const MIGRATIONS = [
   ALTER TABLE notifications ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE comments ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE job_events ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;`,
+  // The finished design of a job, as a file or a link, what the customer wants changed, and who asks to hand over unpaid work.
+  `CREATE TABLE designs (
+    id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id), kind TEXT NOT NULL CHECK (kind IN ('file', 'link')),
+    name TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', stored TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+    retired INTEGER NOT NULL DEFAULT 0, user_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE INDEX designs_job ON designs(job_id);
+  ALTER TABLE jobs ADD COLUMN design_feedback TEXT NOT NULL DEFAULT '';
+  ALTER TABLE jobs ADD COLUMN handover_reason TEXT NOT NULL DEFAULT '';
+  ALTER TABLE jobs ADD COLUMN handover_by INTEGER REFERENCES users(id);
+  ALTER TABLE jobs ADD COLUMN handover_at TEXT;`,
 ];
 const TEMPLATES_VERSION = 3;
 const CATALOG_VERSION = 4;

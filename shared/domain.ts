@@ -71,6 +71,8 @@ export const STAGE_LABEL: Record<Stage, string> = {
   ready: 'Ready',
   delivered: 'Delivered',
 };
+/** Bigger designs belong on Google Drive, with a link here. */
+export const DESIGN_FILE_MB = 50;
 export const OPEN_STAGES = STAGES.slice(0, 5) as Stage[];
 export const nextStage = (stage: Stage): Stage | null => STAGES[STAGES.indexOf(stage) + 1] ?? null;
 
@@ -146,6 +148,10 @@ export const NOTICES = {
   proforma_declined: ['sales', 'proformas.view', 'Customer declined: {title}'],
   job_new: ['jobs', 'jobs.view', 'New job: {title}'],
   job_moved: ['jobs', 'jobs.view', '{title} moved to {stage}'],
+  design_ready: ['jobs', 'jobs.view', 'The design is finished. Show it to the customer: {title}'],
+  design_changes: ['jobs', 'jobs.view', 'The design needs changes: {title}'],
+  handover_ask: ['jobs', 'prices.set', 'May unpaid work be handed over? {title}'],
+  handover_refused: ['jobs', 'money.view', 'Do not hand over before it is paid: {title}'],
   job_assigned: ['jobs', 'jobs.view', 'You are assigned to {title}'],
   job_sent_design: ['jobs', 'jobs.view', 'Sent to design: {title}'],
   job_deposit_override: ['jobs', 'money.view', 'Job started without the advance payment: {title}'],

@@ -35,6 +35,21 @@ export async function send(method: 'POST' | 'PUT' | 'DELETE', path: string, body
   return result;
 }
 
+/** Sends a file as it is, then refreshes every list on screen. */
+export async function upload(path: string, file: File): Promise<any> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  } catch {
+    throw new ApiError(0, { error: 'The server cannot be reached. Check the connection and try again.' });
+  }
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) window.dispatchEvent(new Event('signed-out'));
+  if (!response.ok) throw new ApiError(response.status, data);
+  window.dispatchEvent(new Event('data-changed'));
+  return data;
+}
+
 /** Opens a Server-Sent Events connection so job moves and notices appear across phones and computers right away. */
 export function connectLive(): () => void {
   let source: EventSource | null = null;

@@ -212,7 +212,7 @@ export function proformaRoutes(route: Route) {
     proforma: found(one(db, `SELECT p.*, COALESCE(u.name, '') AS created_by_name, a.name AS approved_by_name, s.name AS sent_by_name FROM proformas p LEFT JOIN users u ON u.id = p.created_by LEFT JOIN users a ON a.id = p.approved_by LEFT JOIN users s ON s.id = p.sent_by WHERE p.id = ?`, id), 'This proforma'),
     items: loadItems(db, 'proforma_id', id),
     changes: offList(db, loadItems(db, 'proforma_id', id) as LineItem[]),
-    opportunity: one(db, 'SELECT id, number, urgent FROM opportunities WHERE proforma_id = ?', id) ?? null,
+    opportunity: one(db, 'SELECT id, number, urgent, needed_on FROM opportunities WHERE proforma_id = ?', id) ?? null,
     customer: one(db, 'SELECT c.* FROM customers c JOIN proformas p ON p.customer_id = c.id WHERE p.id = ?', id),
     job: one(db, 'SELECT id, number, stage, cancelled_at FROM jobs WHERE proforma_id = ?', id) ?? null,
   }));
@@ -266,7 +266,7 @@ export function proformaRoutes(route: Route) {
     update(db, 'proformas', id, {
       status, updated_at: at, decided_at: status === 'declined' ? at : null,
       ...(status === 'sent' ? { sent_at: at, sent_by: user.id } : status === 'draft' ? { sent_at: null, sent_by: null } : {}),
-      decline_reason: status === 'declined' ? text(body, 'reason', 'Reason', { max: 300 }) : '',
+      decline_reason: status === 'declined' ? text(body, 'reason', 'Reason', { required: true, max: 300 }) : '',
     });
     log(db, user.id, `Marked proforma ${row.number} as ${status}`, `/proformas/${id}`);
     const page = `/proformas/${id}`;

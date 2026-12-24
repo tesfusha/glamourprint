@@ -242,9 +242,12 @@ function FloatingSheet({ anchor, onClose, title, children, className = '' }: { a
       const width = Math.max(rect.width, className.includes('cal-sheet') ? 320 : 220);
       const maxH = Math.min(380, window.innerHeight - 24);
       const below = window.innerHeight - rect.bottom - 8;
-      const top = below >= 240 || below >= rect.top ? rect.bottom + 6 : Math.max(12, rect.top - Math.min(box.current.offsetHeight || maxH, maxH) - 6);
+      const under = below >= 240 || below >= rect.top;
+      // It never runs past the edge of the window; the list inside scrolls instead.
+      const height = Math.max(160, Math.min(maxH, (under ? below : rect.top) - 12));
+      const top = under ? rect.bottom + 6 : Math.max(12, rect.top - Math.min(box.current.scrollHeight || height, height) - 6);
       const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-      setStyle({ position: 'fixed', top, left, minWidth: width, maxWidth: Math.min(420, window.innerWidth - 24) });
+      setStyle({ position: 'fixed', top, left, maxHeight: height, minWidth: width, maxWidth: Math.min(420, window.innerWidth - 24) });
     };
     place();
     window.addEventListener('resize', place);

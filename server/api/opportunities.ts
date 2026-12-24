@@ -168,7 +168,7 @@ export function opportunityRoutes(route: Route) {
     }
     if (row.status === 'quoted') bad('This opportunity has a proforma. Mark the proforma as declined instead.');
     if (row.status === 'lost') return { id };
-    const reason = text(body, 'reason', 'Reason', { max: 300 });
+    const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
     update(db, 'opportunities', id, { status: 'lost', lost_reason: reason, updated_at: now() });
     contactAnswered(db, `/opportunities/${id}`);
     recordContact(db, user, row.customer_id, `Did not go on with ${row.number}${reason ? `: ${reason}` : ''}`, `/opportunities/${id}`);

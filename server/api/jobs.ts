@@ -5,6 +5,7 @@ import { notify } from '../notify.ts';
 import { customerFor } from './customers.ts';
 import { checkSpecs, loadItems, offList, priceFields, readItems, refuseStale, resolveExpectedMaterials, samePrices, saveItems } from './proformas.ts';
 import { loadMaterial, move as stockMove } from './stock.ts';
+import { designsOf, hasDesign, retireDesigns } from './designs.ts';
 
 const MONEY_KEYS = ['subtotal', 'discount', 'vat_rate', 'vat', 'total', 'paid', 'confirmed', 'balance', 'unit_price', 'line_total', 'unit_cost', 'deposit_needed'];
 /** Workshop staff see the work, never the prices. */
@@ -51,10 +52,15 @@ function checkDepositGate(db: Db, user: User, job: Row, body: Row) {
 function checkClientApproval(db: Db, user: User, job: Row, body: Row, at: string): Row {
   if (job.client_approved_at) return {};
   if (body.client_approved !== true) throw new HttpError(409, 'The customer has not approved {title} yet', { code: 'client_approval', vars: { title: job.title } });
-  const how = text(body, 'client_note', 'How the customer approved', { max: 300 });
-  insert(db, 'job_events', { job_id: job.id, note: `Customer approved${how ? `: ${how}` : ''}`, user_id: user.id, created_at: at });
+  const how = text(body, 'client_note', 'How the customer approved', { required: true, max: 300 });
+  insert(db, 'job_events', { job_id: job.id, note: `Customer approved: ${how}`, user_id: user.id, created_at: at });
   return { client_approved_at: at, client_approved_by: user.id };
 }
+/** A design made here is finished once it can be opened: the file, or a link to it. */
+function checkDesign(db: Db, job: Row) {
+  if (job.design_by === 'gp' && !hasDesign(db, job.id)) throw new HttpError(409, 'Add the finished design first, as a file or a link', { code: 'design' });
+}
+const noHandover = { handover_reason: '', handover_by: null, handover_at: null };
 const refuseUnapproved = (job: Row) => { if (job.approval !== 'ok') bad('The sales manager has not approved the price of this job yet'); };
 
 /** After the work changed: what was already used stays, and only the rest is still expected. */
@@ -115,9 +121,9 @@ export function jobRoutes(route: Route) {
   });
 
   route('get', '/jobs/:id', 'jobs.view', ({ db, user, id }) => {
-    const job = found(one(db, `SELECT j.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, u.name AS assignee, m.paid, m.confirmed, m.balance, p.number AS proforma_number, o.name AS deposit_override_name, a.name AS approved_by_name, w.name AS created_by_name
+    const job = found(one(db, `SELECT j.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, u.name AS assignee, m.paid, m.confirmed, m.balance, p.number AS proforma_number, o.name AS deposit_override_name, a.name AS approved_by_name, w.name AS created_by_name, h.name AS handover_name
       FROM jobs j JOIN customers c ON c.id = j.customer_id JOIN job_money m ON m.job_id = j.id LEFT JOIN users u ON u.id = j.assigned_to
-      LEFT JOIN proformas p ON p.id = j.proforma_id LEFT JOIN users o ON o.id = j.deposit_override_by LEFT JOIN users a ON a.id = j.approved_by LEFT JOIN users w ON w.id = j.created_by WHERE j.id = ?`, id), 'This job');
+      LEFT JOIN proformas p ON p.id = j.proforma_id LEFT JOIN users o ON o.id = j.deposit_override_by LEFT JOIN users a ON a.id = j.approved_by LEFT JOIN users w ON w.id = j.created_by LEFT JOIN users h ON h.id = j.handover_by WHERE j.id = ?`, id), 'This job');
     if (!can(user.role, 'customers.view')) { delete job.customer_phone; delete job.contact_person; }
     Object.assign(job, depositState(getSettings(db), job));
     const materials = all(db, `SELECT s.material_id, a.name, a.unit, -SUM(s.qty) AS used, -SUM(CASE WHEN s.type = 'waste' THEN s.qty ELSE 0 END) AS wasted, ROUND(-SUM(s.qty * s.unit_cost)) AS cost
@@ -132,6 +138,7 @@ export function jobRoutes(route: Route) {
       events: all(db, 'SELECT e.*, u.name AS user_name FROM job_events e LEFT JOIN users u ON u.id = e.user_id WHERE e.job_id = ? ORDER BY e.id DESC', id),
       payments: can(user.role, 'money.view') ? all(db, 'SELECT p.*, u.name AS user_name FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.job_id = ? ORDER BY p.id DESC', id) : [],
       materials,
+      designs: designsOf(db, id),
       expected_materials: parseExpected(job.expected_materials),
       watching,
       watchers,
@@ -205,29 +212,44 @@ export function jobRoutes(route: Route) {
     if (!mayMoveTo(user.role, job.stage, to)) bad('Production says when the work is printed and finished');
     if (job.stage === 'delivered' && !can(user.role, 'jobs.edit')) bad('Only the admin, sales manager or front desk can reopen a delivered job');
     const at = now();
+    let client: Row = {};
     const forward = STAGES.indexOf(to) > STAGES.indexOf(job.stage);
     if (forward) refuseUnapproved(job);
-    if (forward && job.stage === 'design') checkDepositGate(db, user, job, body);
-    let client: Row = {};
+    // Going back undoes somebody's work, so it says why.
+    const why = forward ? '' : text(body, 'reason', 'Reason', { max: 300 });
+    if (!forward && !why) throw new HttpError(409, 'Say why {title} goes back', { code: 'reason', vars: { title: job.title } });
+    if (forward && job.stage === 'design') {
+      // Whoever may start without the advance is asked for the design first, so that answer is not lost.
+      if (can(user.role, 'prices.set')) checkDesign(db, job);
+      checkDepositGate(db, user, job, body);
+      checkDesign(db, job);
+      client = { design_feedback: '' };
+    }
     if (forward && usesMaterial(to)) {
       const [open] = undecided(loadItems(db, 'job_id', id) as unknown as { description: string; specs: Record<string, string> }[]);
       if (open) bad('Ask the customer first about {name}: {list}. Then press Edit and fill it in.', { name: open.item, list: open.names.join(', ') });
     }
-    if (forward && STAGES.indexOf(job.stage) < STAGES.indexOf('printing') && STAGES.indexOf(to) >= STAGES.indexOf('printing')) client = checkClientApproval(db, user, job, body, at);
+    if (forward && STAGES.indexOf(job.stage) < STAGES.indexOf('printing') && STAGES.indexOf(to) >= STAGES.indexOf('printing')) client = { ...client, ...checkClientApproval(db, user, job, body, at) };
     // Back to design means there will be something new to approve.
-    if (to === 'design') client = { client_approved_at: null, client_approved_by: null };
+    if (to === 'design') {
+      client = { client_approved_at: null, client_approved_by: null, design_feedback: why };
+      retireDesigns(db, id);
+    }
+    let unpaidReason = '';
     const held = one(db, 'SELECT balance, paid - confirmed AS unconfirmed FROM job_money WHERE job_id = ?', id)!;
     const balance = held.balance + held.unconfirmed;
     if (to === 'delivered' && balance > 0) {
       if (!can(user.role, 'money.view')) bad('This job is not fully paid. Ask the front desk before handing it over.');
       if (!body.allow_unpaid && !held.balance) throw new HttpError(409, 'Finance has not confirmed the last {amount} birr on this job yet', { code: 'unpaid', vars: { amount: money(balance) } });
       if (!body.allow_unpaid) throw new HttpError(409, 'The customer still owes {balance} birr on this job', { code: 'unpaid', vars: { balance: money(balance) } });
+      if (!can(user.role, 'prices.set')) bad('Only the sales manager or the admin can hand over work that is not paid. Ask them and say why.');
+      unpaidReason = text(body, 'unpaid_reason', 'Reason', { required: true, max: 300 });
     }
     // The designer hands the job on to whoever prints it.
     const next = to === 'printing' && body.assigned_to != null && body.assigned_to !== job.assigned_to ? found(one(db, 'SELECT id, name FROM users WHERE id = ? AND active = 1', rowId(body, 'assigned_to', 'staff member')), 'This staff member') : null;
-    update(db, 'jobs', id, { ...client, ...(next ? { assigned_to: next.id } : {}), stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
-    insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
-    log(db, user.id, `Moved job ${job.number} to ${STAGE_LABEL[to]}${to === 'delivered' && balance > 0 ? ` with ${money(balance)} birr unpaid` : ''}`, `/jobs/${id}`);
+    update(db, 'jobs', id, { ...client, ...noHandover, ...(next ? { assigned_to: next.id } : {}), stage: to, stage_since: at, updated_at: at, delivered_at: to === 'delivered' ? at : null });
+    insert(db, 'job_events', { job_id: id, from_stage: job.stage, to_stage: to, note: unpaidReason ? `Handed over with ${money(balance)} birr not settled: ${unpaidReason}` : why || text(body, 'note', 'Note', { max: 1000 }), user_id: user.id, created_at: at });
+    log(db, user.id, `Moved job ${job.number} to ${STAGE_LABEL[to]}${to === 'delivered' && balance > 0 ? ` with ${money(balance)} birr unpaid: ${unpaidReason}` : why ? `: ${why}` : ''}`, `/jobs/${id}`);
     watch(db, id, user.id);
     if (next) {
       watch(db, id, next.id);
@@ -236,7 +258,33 @@ export function jobRoutes(route: Route) {
     }
     // Notify everyone watching/involved in the job (creator, assignee, commenters, mentions) in real time.
     const recipients = [...new Set([...watchersOf(db, id), ...(to === 'approval' || to === 'ready' ? [job.created_by] : []), job.assigned_to])];
-    notify(db, user, 'job_moved', { title: job.title, link: `/jobs/${id}`, vars: { stage: STAGE_LABEL[to] }, detail: job.number, to: recipients });
+    const about = { title: job.title, link: `/jobs/${id}`, to: recipients };
+    if (forward && to === 'approval' && job.design_by === 'gp') notify(db, user, 'design_ready', { ...about, detail: job.number });
+    else if (to === 'design') notify(db, user, 'design_changes', { ...about, detail: why });
+    else notify(db, user, 'job_moved', { ...about, vars: { stage: STAGE_LABEL[to] }, detail: why || unpaidReason || job.number });
+    return { id };
+  });
+
+  // Sales may not hand over unpaid work alone. They say why it should be, and whoever sets prices answers.
+  route('post', '/jobs/:id/handover', 'jobs.edit', ({ db, user, body, id }) => {
+    const job = loadJob(db, id);
+    if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
+    if (job.stage !== 'ready') bad('This job is not ready to hand over');
+    const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
+    update(db, 'jobs', id, { handover_reason: reason, handover_by: user.id, handover_at: now(), updated_at: now() });
+    insert(db, 'job_events', { job_id: id, note: `Asked to hand over before it is paid: ${reason}`, user_id: user.id, created_at: now() });
+    log(db, user.id, `Asked to hand over job ${job.number} before it is paid: ${reason}`, `/jobs/${id}`);
+    notify(db, user, 'handover_ask', { title: job.title, link: `/jobs/${id}`, detail: reason, ask: 'prices.set', only: true });
+    return { id };
+  });
+  route('post', '/jobs/:id/handover/refuse', 'prices.set', ({ db, user, body, id }) => {
+    const job = loadJob(db, id);
+    if (!job.handover_at) bad('Somebody already answered this request');
+    const reason = text(body, 'reason', 'Reason', { required: true, max: 300 });
+    update(db, 'jobs', id, { ...noHandover, updated_at: now() });
+    insert(db, 'job_events', { job_id: id, note: `Not to be handed over before it is paid: ${reason}`, user_id: user.id, created_at: now() });
+    log(db, user.id, `Did not allow handing over job ${job.number} before it is paid: ${reason}`, `/jobs/${id}`);
+    notify(db, user, 'handover_refused', { title: job.title, link: `/jobs/${id}`, detail: reason, to: [job.handover_by], only: true });
     return { id };
   });
 
@@ -256,14 +304,18 @@ export function jobRoutes(route: Route) {
     const job = loadJob(db, id);
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
     refuseUnapproved(job);
+    const back = job.stage !== 'design';
+    if (back && job.stage !== 'approval') bad('Move the job back to Design first');
     checkDepositGate(db, user, job, body);
+    const why = back ? text(body, 'reason', 'Reason', { required: true, max: 300 }) : '';
+    if (back) retireDesigns(db, id);
     const assigned_to = body.assigned_to == null ? job.assigned_to : rowId(body, 'assigned_to', 'staff member');
     const staff = assigned_to ? found(one(db, 'SELECT id, name FROM users WHERE id = ? AND active = 1', assigned_to), 'This staff member') : null;
-    update(db, 'jobs', id, { assigned_to: staff?.id ?? null, stage: 'design', client_approved_at: null, client_approved_by: null, updated_at: now() });
+    update(db, 'jobs', id, { assigned_to: staff?.id ?? null, stage: 'design', ...(back ? { stage_since: now(), design_feedback: why } : {}), client_approved_at: null, client_approved_by: null, updated_at: now() });
     watch(db, id, staff?.id);
-    insert(db, 'job_events', { job_id: id, note: staff ? `Sent to design (${staff.name})` : 'Sent to design', user_id: user.id, created_at: now() });
+    insert(db, 'job_events', { job_id: id, note: `Sent to design${staff ? ` (${staff.name})` : ''}${why ? `: ${why}` : ''}`, user_id: user.id, created_at: now() });
     log(db, user.id, `Sent job ${job.number} to design${staff ? ` (${staff.name})` : ''}`, `/jobs/${id}`);
-    notify(db, user, 'job_sent_design', { title: job.title, link: `/jobs/${id}`, detail: job.number, to: [...watchersOf(db, id), staff?.id] });
+    notify(db, user, 'job_sent_design', { title: job.title, link: `/jobs/${id}`, detail: why || job.number, to: [...watchersOf(db, id), staff?.id] });
     return { id };
   });
 

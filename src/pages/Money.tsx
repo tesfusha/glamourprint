@@ -7,7 +7,9 @@ import { Button, Choice, DateField, Empty, Field, FormDialog, Loading, MoneyInpu
 import { DocCustomer, DocDate, printSheet, Sheet, Two } from './Document.tsx';
 
 export function PaymentDialog({ job, refund = false, onClose }: { job: Row; refund?: boolean; onClose: () => void }) {
-  const [form, setForm] = useState({ amount: (refund ? job.paid : job.balance) as number | null, method: 'Cash', reference: '', paid_on: todayInAddis(), note: '' });
+  // Before work starts the customer pays the advance, not the whole price.
+  const advance = !refund && job.deposit_met === false ? Math.min(job.deposit_needed - job.paid, job.balance) : 0;
+  const [form, setForm] = useState({ amount: (refund ? job.paid : advance > 0 ? advance : job.balance) as number | null, method: 'Cash', reference: '', paid_on: todayInAddis(), note: '' });
   const reference = form.method === 'Cash' ? undefined : form.method === 'Withholding tax' ? t('Withholding certificate number') : t('Transaction or slip number');
   return (
     <FormDialog title={refund ? t('Record refund') : t('Record payment')} submit={refund ? t('Save refund') : t('Save payment')} onClose={onClose} onSubmit={async () => {
@@ -15,7 +17,7 @@ export function PaymentDialog({ job, refund = false, onClose }: { job: Row; refu
       toast(saved.confirmed ? t('Receipt {number} saved', { number: saved.number }) : t('Receipt {number} saved. Finance checks that the money arrived.', { number: saved.number }));
     }}>
       <p>{job.title} · {refund ? t('Paid so far: {amount} birr', { amount: money(job.paid) }) : t('Balance due: {amount} birr', { amount: money(job.balance) })}</p>
-      <div className="fields"><Field label={t('Amount (birr)')}><MoneyInput required positive autoFocus value={form.amount} onChange={(amount) => setForm({ ...form, amount })} /></Field>
+      <div className="fields"><Field label={t('Amount (birr)')} after={advance > 0 && advance < job.balance && <span className="quick">{([[advance, t('Advance: {amount}', { amount: money(advance) })], [job.balance, t('All of it: {amount}', { amount: money(job.balance) })]] as [number, string][]).map(([value, text]) => <button key={value} type="button" aria-pressed={form.amount === value} onClick={() => setForm({ ...form, amount: value })}>{text}</button>)}</span>}><MoneyInput required positive autoFocus value={form.amount} onChange={(amount) => setForm({ ...form, amount })} /></Field>
         <DateField label={t('Date')} required max={todayInAddis()} value={form.paid_on} onChange={(paid_on) => setForm({ ...form, paid_on })} />
         <Choice label={t('Paid by')} value={form.method} options={PAYMENT_METHODS} onChange={(method) => setForm({ ...form, method })} />
         {reference && <Field label={reference} hint={t('The same number cannot be used twice')}><input value={form.reference} onChange={(event) => setForm({ ...form, reference: event.target.value })} /></Field>}

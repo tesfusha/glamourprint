@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Bookmark, BookmarkFill, Check, Columns3, List, Package, Palette, Pencil, Plus, Printer, Save } from '../icons.ts';
-import { mayMoveTo, usesMaterial, addDays, billedQuantity, daysBetween, DESIGN_BY_LABEL, ethiopianDate, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, REQUEST_LABEL, STAGE_LABEL, STAGES, todayInAddis, type DesignBy, type ExpectedMaterial, type LineItem, type Stage } from '../../shared/domain.ts';
+import { ArrowRight, Bookmark, BookmarkFill, Check, Columns3, List, Package, Palette, Pencil, Plus, Printer, Save, Upload } from '../icons.ts';
+import { mayMoveTo, usesMaterial, addDays, billedQuantity, daysBetween, DESIGN_BY_LABEL, DESIGN_FILE_MB, ethiopianDate, formatDate, formatTime, money, nextStage, OPEN_STAGES, quantity, REQUEST_LABEL, STAGE_LABEL, STAGES, todayInAddis, type DesignBy, type ExpectedMaterial, type LineItem, type Stage } from '../../shared/domain.ts';
 import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
-import { ApiError, get, Link, may, navigate, params, send, session, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Empty, Field, FormDialog, Loading, MessageButtons, NumberInput, Page, Panel, Picked, Picker, ReasonDialog, remember, remembered, SearchBox, Select, ShareLinkButton, StageFill, Tabs, Tag, Person, Urgent } from '../ui.tsx';
+import { ApiError, get, Link, may, navigate, params, send, session, settings, toast, upload, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
+import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Empty, Field, FileInput, FormDialog, Loading, MessageButtons, NumberInput, Page, Panel, Picked, Picker, ReasonDialog, remember, remembered, SearchBox, Select, ShareLinkButton, StageFill, Tabs, Tag, Person, Urgent } from '../ui.tsx';
 import { useCustomer, usePresetCustomer } from './Customers.tsx';
 import { DocDate, DocItems, printSheet, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
@@ -22,36 +22,85 @@ export function StaffSelect({ value, onChange, ...field }: { value: number | nul
   return <Select {...field} value={value ? String(value) : ''} empty={t('Nobody yet')} options={options} onChange={(next) => onChange(next ? Number(next) : null)} />;
 }
 
+/** The finished design: the file itself, or a link to where it is kept. */
+function DesignDialog({ job, finish, onClose, onDone }: { job: Row; finish?: boolean; onClose: () => void; onDone?: () => void }) {
+  const [kind, setKind] = useState('file');
+  const [file, setFile] = useState<File | null>(null);
+  const [url, setUrl] = useState('');
+  const [note, setNote] = useState('');
+  return (
+    <FormDialog title={finish ? t('Finish the design') : t('Add a design')} submit={finish ? t('Design finished') : t('Add design')} onClose={onClose} onSubmit={async () => {
+      if (kind === 'file' && !file) throw new Error(t('Choose the design file'));
+      if (kind === 'file' && file!.size > DESIGN_FILE_MB * 1024 * 1024) throw new Error(t('This file is bigger than {n} MB. Put it on Google Drive and paste the link here.', { n: DESIGN_FILE_MB }));
+      if (kind === 'file') await upload(`/jobs/${job.id}/designs/file${params({ name: file!.name, note })}`, file!);
+      else await send('POST', `/jobs/${job.id}/designs`, { url, note });
+      if (!finish) toast(t('Design added'));
+      onDone?.();
+    }}>
+      {finish && <p>{t('Add the design of {title}. Sales is told that it is finished and shows it to the customer.', { title: job.title })}</p>}
+      <Choice label={t('Where is the design?')} value={kind} options={[['file', t('A file on this device')], ['link', t('A link, such as Google Drive')]]} onChange={setKind} />
+      {kind === 'file' ? <Field label={t('Design file')} hint={t('PDF, picture or any design file, up to {n} MB', { n: DESIGN_FILE_MB })}><FileInput required onPick={(picked) => setFile(picked ?? null)} /></Field>
+        : <Field label={t('Design link')}><input type="url" inputMode="url" required placeholder="https://" value={url} onChange={(event) => setUrl(event.target.value)} /></Field>}
+      <Field label={t('Note')}><textarea rows={2} placeholder={t('For example: Two options, check the phone number')} value={note} onChange={(event) => setNote(event.target.value)} /></Field>
+    </FormDialog>
+  );
+}
+const isPicture = (name: string) => /\.(png|jpe?g|webp|gif)$/i.test(name);
+const fileSize = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+function DesignRow({ row }: { row: Row }) {
+  const href = row.kind === 'link' ? row.url : `/api/designs/${row.id}/file`;
+  return (
+    <li className={row.retired ? 'old' : ''}><div><a href={href} target="_blank" rel="noreferrer">{row.name}</a>
+      <span className="sub">{formatTime(row.created_at, lang())} · {row.user_name}{row.size ? ` · ${fileSize(row.size)}` : ''}</span>{row.note && <span className="sub">{row.note}</span>}
+      {row.kind === 'file' && !row.retired && isPicture(row.name) && <a href={href} target="_blank" rel="noreferrer"><img src={href} alt={row.name} loading="lazy" /></a>}</div>
+      {row.retired ? <div className="side"><Tag color="yellow">{t('Old design')}</Tag></div> : null}</li>
+  );
+}
+
 /** Moves a job, and asks before an unpaid job is handed over or before GP design moves without 50% advance. */
 export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode] {
   const [unpaid, setUnpaid] = useState<{ job: Row; message: string } | null>(null);
+  const [design, setDesign] = useState<{ job: Row; to: Stage } | null>(null);
+  const [back, setBack] = useState<{ job: Row; to: Stage } | null>(null);
   const [deposit, setDeposit] = useState<{ job: Row; to: Stage; message: string } | null>(null);
   const [client, setClient] = useState<{ job: Row; to: Stage } | null>(null);
   const [how, setHow] = useState('');
   const [printer, setPrinter] = useState<number | null>(null);
   const [reason, setReason] = useState('');
+  const canOverride = may('prices.set');
   async function move(job: Row, to: Stage) {
     if (job.stage === to) return;
     try {
       await send('POST', `/jobs/${job.id}/stage`, { stage: to, from: job.stage });
       toast(t('{number} moved to {stage}', { number: job.number, stage: t(STAGE_LABEL[to]) }));
     } catch (error) {
-      if (error instanceof ApiError && error.data.code === 'unpaid') return setUnpaid({ job, message: error.message });
+      if (error instanceof ApiError && error.data.code === 'unpaid') { setReason(''); return setUnpaid({ job, message: error.message }); }
+      if (error instanceof ApiError && error.data.code === 'design') return setDesign({ job, to });
+      if (error instanceof ApiError && error.data.code === 'reason') return setBack({ job, to });
       if (error instanceof ApiError && error.data.code === 'deposit') { setReason(''); return setDeposit({ job, to, message: error.message }); }
       if (error instanceof ApiError && error.data.code === 'client_approval') { setHow(''); setPrinter(job.assigned_to ?? null); return setClient({ job, to }); }
       window.dispatchEvent(new Event('data-changed'));
       throw error;
     }
   }
-  const canOverride = may('prices.set');
   const dialog = (
     <>
       {unpaid && (
-        <FormDialog danger title={t('Hand over unpaid work?')} submit={t('Hand over anyway')} onClose={() => setUnpaid(null)} onSubmit={() => send('POST', `/jobs/${unpaid.job.id}/stage`, { stage: 'delivered', from: unpaid.job.stage, allow_unpaid: true })}
+        <FormDialog danger={canOverride} title={t('Hand over unpaid work?')} submit={canOverride ? t('Hand over anyway') : t('Ask the sales manager')} onClose={() => setUnpaid(null)}
+          onSubmit={async () => {
+            if (canOverride) return send('POST', `/jobs/${unpaid.job.id}/stage`, { stage: 'delivered', from: unpaid.job.stage, allow_unpaid: true, unpaid_reason: reason });
+            await send('POST', `/jobs/${unpaid.job.id}/handover`, { reason });
+            toast(t('Asked. You get a notification with the answer.'));
+          }}
           extra={<Button onClick={() => { setUnpaid(null); navigate(`/jobs/${unpaid.job.id}?pay=1`); }}>{t('Record payment')}</Button>}>
-          <p>{unpaid.message}</p><p>{t('The balance stays in the unpaid list until it is settled.')}</p>
+          <p>{unpaid.message}</p><p>{canOverride ? t('The balance stays in the unpaid list until it is settled.') : t('Only the sales manager or the admin can allow this. Say why, and they answer.')}</p>
+          <Field label={t('Reason')}><textarea rows={2} required value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
         </FormDialog>
       )}
+      {design && <DesignDialog finish job={design.job} onClose={() => setDesign(null)} onDone={() => { move(design.job, design.to).catch((problem) => toast(problem.message)); }} />}
+      {back && <ReasonDialog title={back.to === 'design' ? t('What does the customer want changed?') : t('Move back to {stage}?', { stage: t(STAGE_LABEL[back.to]) })} submit={back.to === 'design' ? t('Send back to design') : t('Move back')}
+        note={back.to === 'design' ? t('The designer sees this right away. The next design has to be a new one.') : t('The reason stays in the history of the job.')} onClose={() => setBack(null)}
+        onSubmit={async (why) => { await send('POST', `/jobs/${back.job.id}/stage`, { stage: back.to, from: back.job.stage, reason: why }); toast(t('{number} moved to {stage}', { number: back.job.number, stage: t(STAGE_LABEL[back.to]) })); }} />}
       {client && (
         <FormDialog title={t('Has the customer approved it?')} submit={t('Yes, the customer approved')} onClose={() => setClient(null)}
           onSubmit={async () => {
@@ -59,7 +108,7 @@ export function useMoveJob(): [(job: Row, to: Stage) => Promise<void>, ReactNode
             toast(t('{number} moved to {stage}', { number: client.job.number, stage: t(STAGE_LABEL[client.to]) }));
           }}>
           <p>{t('Printing starts only after the customer has checked the names, numbers and design of {title}. Your name is saved with this answer.', { title: client.job.title })}</p>
-          <Field label={t('How the customer approved')}><input placeholder={t('For example: WhatsApp, today at 10:30')} value={how} onChange={(event) => setHow(event.target.value)} /></Field>
+          <Field label={t('How the customer approved')}><input required placeholder={t('For example: WhatsApp, today at 10:30')} value={how} onChange={(event) => setHow(event.target.value)} /></Field>
           <Field label={t('Who does the printing')}><StaffSelect value={printer} onChange={setPrinter} /></Field>
         </FormDialog>
       )}
@@ -225,12 +274,13 @@ function SendDesignDialog({ job, onClose }: { job: Row; onClose: () => void }) {
   const [assigned, setAssigned] = useState<number | null>(job.assigned_to ?? null);
   const [override, setOverride] = useState(false);
   const [reason, setReason] = useState('');
+  const [why, setWhy] = useState('');
   const needsDeposit = job.deposit_met === false;
   const canOverride = may('prices.set');
   return (
     <FormDialog title={t('Send to designers')} submit={t('Send to design')} onClose={onClose}
       onSubmit={async () => {
-        await send('POST', `/jobs/${job.id}/send-design`, { assigned_to: assigned, deposit_override: override, deposit_reason: reason });
+        await send('POST', `/jobs/${job.id}/send-design`, { assigned_to: assigned, deposit_override: override, deposit_reason: reason, reason: why });
         toast(t('Sent to designers'));
       }}>
       {needsDeposit && (
@@ -241,6 +291,7 @@ function SendDesignDialog({ job, onClose }: { job: Row; onClose: () => void }) {
         </div>
       )}
       <Field label={t('Designer / staff')}><StaffSelect value={assigned} onChange={setAssigned} /></Field>
+      {job.stage !== 'design' && <Field label={t('What does the customer want changed?')}><textarea required rows={2} value={why} onChange={(event) => setWhy(event.target.value)} /></Field>}
       {needsDeposit && canOverride && (
         <>
           <label className="check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />{t('Allow starting without the advance (trusted client)')}</label>
@@ -284,18 +335,20 @@ function ExtraRow({ row }: { row: Row }) {
 export function JobPage({ id }: { id: number }) {
   const { query } = useLocation();
   const { data, error } = useApi(`/jobs/${id}`);
-  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | 'extra' | null>(null);
+  const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | 'extra' | 'add' | 'refuse' | null>(null);
   const [move, unpaid] = useMoveJob();
   const pay = query.get('pay');
   useEffect(() => { if (pay) setDialog('pay'); }, [pay]);
   const back = <Link to="/jobs">{t('Jobs')}</Link>;
   if (!data) return <Page title={t('Job')} back={back}><Loading error={error} /></Page>;
-  const { job, items, events, payments, materials, expected_materials = [], changes = [], watching, watchers = [], requests = [] } = data;
+  const { job, items, events, payments, materials, expected_materials = [], changes = [], watching, watchers = [], requests = [], designs = [] } = data;
   const reached = STAGES.indexOf(job.stage);
   const working = usesMaterial(job.stage);
   const next = movable(job.stage);
   const open = !job.cancelled_at;
   const waiting = job.paid - job.confirmed;
+  const designing = open && ['design', 'approval'].includes(job.stage);
+  const shown = designs.find((row: Row) => !row.retired && row.kind === 'link')?.url;
   const waits = open && job.approval !== 'ok';
   const cost = materials.reduce((sum: number, row: Row) => sum + (row.cost ?? 0), 0);
   const company = settings();
@@ -309,16 +362,16 @@ export function JobPage({ id }: { id: number }) {
     : job.stage === 'delivered' && job.balance > 0
       ? `${greeting}\n${t('This is a reminder about {title} ({number}).', { title: job.title, number: job.number })}${owes}\n${signature}`
       : job.stage === 'approval'
-        ? `${greeting}\n${t('The design for {title} is ready. Please check it and send your approval so we can print.', { title: job.title })}\n${signature}` : '';
+        ? `${greeting}\n${t('The design for {title} is ready. Please check it and send your approval so we can print.', { title: job.title })}${shown ? `\n${shown}` : ''}\n${signature}` : '';
   const amMessage = job.stage === 'ready'
     ? `ሰላም ${customerName}፣\nትዕዛዝዎ "${job.title}" (${job.number}) ተዘጋጅቶ ለመረከብ ዝግጁ ነው።\n${itemSummary}${job.balance > 0 ? `\nቀሪ ክፍያ: ${money(job.balance)} ብር።` : ''}\n\n${company.company_name}${company.address ? `\n${company.address}` : ''}${company.pickup_hours ? `\n${company.pickup_hours}` : ''}\n${company.phone}`
     : job.stage === 'approval'
-      ? `ሰላም ${customerName}፣\nለ"${job.title}" የተዘጋጀው ዲዛይን ዝግጁ ነው። እባክዎ አይተው ማጽደቂያዎን ይላኩልን።\n${company.company_name}፣ ${company.phone}`
+      ? `ሰላም ${customerName}፣\nለ"${job.title}" የተዘጋጀው ዲዛይን ዝግጁ ነው። እባክዎ አይተው ማጽደቂያዎን ይላኩልን።${shown ? `\n${shown}` : ''}\n${company.company_name}፣ ${company.phone}`
       : job.stage === 'delivered' && job.balance > 0
         ? `ሰላም ${customerName}፣\nስለ "${job.title}" (${job.number}) ቀሪ ክፍያ (${money(job.balance)} ብር) ለማስታወስ ነው።\n${company.company_name}፣ ${company.phone}` : '';
   const shareSummary = `${job.number} — ${job.title} (${t(STAGE_LABEL[job.stage as Stage])}) · ${t('Due')}: ${formatDate(job.due_date, lang())} / ${ethiopianDate(job.due_date, lang())}`;
   const moreItems = [
-    ...(open && !waits && may('jobs.move') ? [{ key: 'design', label: t('Send to designers'), icon: Palette, run: () => setDialog('design') }] : []),
+    ...(designing && !waits && may('jobs.move') ? [{ key: 'design', label: t('Send to designers'), icon: Palette, run: () => setDialog('design') }] : []),
     { key: 'ticket', label: t('Job ticket'), icon: Printer, run: () => navigate(`/jobs/${id}/ticket`) },
     ...(open && job.stage !== 'delivered' && may('jobs.edit') ? [{ key: 'cancel', label: t('Cancel this job'), danger: true, run: () => setDialog('cancel') }] : []),
   ];
@@ -331,10 +384,14 @@ export function JobPage({ id }: { id: number }) {
       </ActionButton>
       {open && may('jobs.edit') && <Button icon={Pencil} onClick={() => navigate(`/jobs/${id}/edit`)}>{t('Edit')}</Button>}
       {waits && may('prices.set') && <><Button onClick={() => setDialog('return')}>{t('Send back')}</Button><ActionButton kind="primary" icon={Check} run={async () => { await send('POST', `/jobs/${id}/approve`, { approved: true, updated_at: job.updated_at }); toast(t('Prices approved')); }}>{t('Approve prices')}</ActionButton></>}
-      {open && !waits && next && may('jobs.move') && <ActionButton kind="primary" icon={ArrowRight} run={() => move(job, next)}>{t('Move to {stage}', { stage: t(STAGE_LABEL[next]) })}</ActionButton>}
+      {open && !waits && job.stage === 'approval' && may('jobs.move') && <Button icon={Pencil} onClick={() => { move(job, 'design').catch((problem) => toast(problem.message)); }}>{t('Customer wants changes')}</Button>}
+      {open && !waits && next && may('jobs.move') && <ActionButton kind="primary" icon={ArrowRight} run={() => move(job, next)}>{next === 'approval' && job.design_by === 'gp' ? t('Design finished') : next === 'printing' && job.stage === 'approval' ? t('Customer approved') : t('Move to {stage}', { stage: t(STAGE_LABEL[next]) })}</ActionButton>}
       <ActionMenu items={moreItems} />
     </>}>
       {!open && <div className="notice bad">{t('Cancelled on {date}.', { date: formatDate(job.cancelled_at, lang()) })} {job.cancel_reason} {may('jobs.edit') && <ActionButton run={() => send('POST', `/jobs/${id}/cancel`, { cancelled: false })}>{t('Restore job')}</ActionButton>}</div>}
+      {open && job.stage === 'design' && job.design_feedback && <div className="notice"><strong>{t('The customer wants changes')}:</strong> {job.design_feedback}</div>}
+      {open && job.stage === 'ready' && job.handover_at && <div className="notice"><p><strong>{t('{name} asks to hand this over before it is paid', { name: job.handover_name })}:</strong> {job.handover_reason}</p>
+        {may('prices.set') && <div className="actions" style={{ marginTop: 8 }}><Button onClick={() => setDialog('refuse')}>{t('Do not allow')}</Button><ActionButton kind="primary" run={() => move(job, 'delivered')}>{t('Hand over')}</ActionButton></div>}</div>}
       {waits && <section className="panel approval" aria-label={t('Price approval')}>
         <header className="panel-head"><h2>{job.approval === 'returned' ? t('The prices were sent back') : may('prices.set') ? t('{name} asks you to approve these prices', { name: job.created_by_name }) : t('Waiting for the sales manager to approve these prices')}</h2></header>
         {job.approval === 'returned' && <p className="panel-body"><strong>{job.approved_by_name}:</strong> {job.approval_note}</p>}
@@ -350,7 +407,7 @@ export function JobPage({ id }: { id: number }) {
           </span>
           <div className="actions">
             {needsDeposit && job.paid < job.deposit_needed && may('payments.record') && <Button kind="primary" onClick={() => setDialog('pay')}>{t('Record payment')}</Button>}
-            {open && may('jobs.move') && <Button icon={Palette} onClick={() => setDialog('design')}>{t('Send to designers')}</Button>}
+            {open && job.stage === 'design' && may('jobs.move') && <Button icon={Palette} onClick={() => setDialog('design')}>{t('Send to designers')}</Button>}
           </div>
         </div>
       )}
@@ -371,6 +428,8 @@ export function JobPage({ id }: { id: number }) {
               {job.instructions && <div><h3>{t('Instructions for the workshop')}</h3><p className="prose">{job.instructions}</p></div>}
               {job.artwork && <div><h3>{t('Where the artwork is')}</h3><p className="prose">{/^https?:\/\/\S+$/.test(job.artwork) ? <a href={job.artwork} target="_blank" rel="noreferrer">{job.artwork}</a> : job.artwork}</p></div>}
             </div>}</Panel>
+          {(designs.length > 0 || (designing && job.design_by !== 'none')) && <Panel title={t('Designs')} side={designing && !waits && may('jobs.move') && <Button kind="quiet" icon={Upload} onClick={() => setDialog('add')}>{t('Add design')}</Button>}>
+            {designs.length ? <ul className="rows design-list">{designs.map((row: Row) => <DesignRow key={row.id} row={row} />)}</ul> : <Empty>{t('No design yet. The designer adds a file or a link when it is finished.')}</Empty>}</Panel>}
           {expected_materials.length > 0 && (
             <Panel title={t('Materials checklist')} side={<span className="muted small">{expected_materials.filter((m: ExpectedMaterial) => m.done).length} / {expected_materials.length}</span>}>
               {!working && <p className="panel-note">{t('Production ticks these once the job is in printing.')}</p>}
@@ -411,6 +470,8 @@ export function JobPage({ id }: { id: number }) {
       </div>
       {unpaid}
       {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: job.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/jobs/${id}/approve`, { approved: false, reason, updated_at: job.updated_at })} />}
+      {dialog === 'add' && <DesignDialog job={job} onClose={() => setDialog(null)} />}
+      {dialog === 'refuse' && <ReasonDialog title={t('Do not allow the handover?')} submit={t('Do not allow')} note={t('Say what to change. {name} is told right away.', { name: job.handover_name })} onClose={() => setDialog(null)} onSubmit={(why) => send('POST', `/jobs/${id}/handover/refuse`, { reason: why })} />}
       {dialog === 'design' && <SendDesignDialog job={job} onClose={() => setDialog(null)} />}
       {(dialog === 'pay' || dialog === 'refund') && <PaymentDialog job={job} refund={dialog === 'refund'} onClose={() => { setDialog(null); if (pay) navigate(`/jobs/${id}`, true); }} />}
       {dialog === 'extra' && <ExtraDialog job={job} planned={expected_materials} onClose={() => setDialog(null)} />}

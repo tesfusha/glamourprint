@@ -6,6 +6,7 @@ import type { Ctx, User } from './http.ts';
 import { customerRoutes } from './api/customers.ts';
 import { proformaRoutes } from './api/proformas.ts';
 import { jobRoutes } from './api/jobs.ts';
+import { designRoutes } from './api/designs.ts';
 import { stockRoutes } from './api/stock.ts';
 import { moneyRoutes } from './api/money.ts';
 import { opportunityRoutes } from './api/opportunities.ts';
@@ -21,7 +22,7 @@ export function seedDemo(db: Db) {
   // Run the real route handlers, so sample records follow the same rules as real ones.
   const handlers = new Map<string, (c: Ctx) => unknown>();
   const register = (method: string, path: string, _permission: string, handler: (c: Ctx) => unknown) => { handlers.set(`${method} ${path}`, handler); };
-  for (const add of [customerRoutes, opportunityRoutes, proformaRoutes, jobRoutes, stockRoutes, purchaseRoutes, moneyRoutes, teamRoutes, closingRoutes, countRoutes]) add(register);
+  for (const add of [customerRoutes, opportunityRoutes, proformaRoutes, jobRoutes, designRoutes, stockRoutes, purchaseRoutes, moneyRoutes, teamRoutes, closingRoutes, countRoutes]) add(register);
 
   transaction(db, () => {
     const staff = (name: string, username: string, role: Role): User => ({
@@ -100,13 +101,13 @@ export function seedDemo(db: Db) {
     const mug = material('White sublimation mug', 'Blanks & gifts', 'pcs', 72, 48, 165, 'Store room');
 
     type Stage = 'design' | 'approval' | 'printing' | 'finishing' | 'ready' | 'delivered';
-    interface Sample { customer: number; title: string; items: Row[]; opened: number; due: number; stage: Stage; paid?: number; who?: User; urgent?: boolean; uses?: [number, number][]; discount?: number; proforma?: boolean; method?: string; done?: number; note?: string }
+    interface Sample { customer: number; title: string; items: Row[]; opened: number; due: number; stage: Stage; paid?: number; who?: User; urgent?: boolean; uses?: [number, number][]; discount?: number; proforma?: boolean; design?: 'gp'; method?: string; done?: number; note?: string }
     let slip = 41000;
     const path: Stage[] = ['design', 'approval', 'printing', 'finishing', 'ready', 'delivered'];
     const job = (sample: Sample) => {
       const opened = addDays(today, -sample.opened);
       const base = { customer_id: sample.customer, discount: birr(sample.discount ?? 0), vat_rate: 15, items: sample.items };
-      const details = { due_date: addDays(today, sample.due), urgent: sample.urgent, assigned_to: sample.who?.id ?? null, instructions: sample.note ?? '' };
+      const details = { due_date: addDays(today, sample.due), urgent: sample.urgent, assigned_to: sample.who?.id ?? null, instructions: sample.note ?? '', design_by: sample.design };
       let id: number;
       if (sample.proforma === false) {
         id = post('/jobs', desk, { ...base, ...details, title: sample.title }).id;
@@ -133,9 +134,10 @@ export function seedDemo(db: Db) {
       for (let step = 1; step <= steps; step++) {
         if (step === 3) for (const [materialId, qty] of sample.uses ?? []) post('/materials/:id/use', printer, { type: 'use', qty, job_id: id }, materialId);
         if (step === 5 && share === 1) pay(total - Math.round(total / 2), finish);
+        if (step === 1 && sample.design) post('/jobs/:id/designs', designer, { url: 'https://drive.google.com/sample-design', note: 'Two colour options' }, id);
         // A regular customer may start with less than the advance, which only the sales manager allows.
         const early = step === 1 && share < 0.5;
-        post('/jobs/:id/stage', early ? manager : step < 3 ? designer : step < 5 ? printer : desk, { stage: path[step], allow_unpaid: true, client_approved: true, ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
+        post('/jobs/:id/stage', early ? manager : step < 3 ? designer : step < 5 ? printer : share < 1 ? manager : desk, { stage: path[step], client_approved: true, client_note: 'Approved on Telegram', ...(step === 5 && share < 1 ? { allow_unpaid: true, unpaid_reason: 'Regular customer, pays at the end of the month' } : {}), ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
       }
       // Spread the history over the days between opening and now.
       const events = db.prepare('SELECT id FROM job_events WHERE job_id = ? ORDER BY id').all(id) as Row[];
@@ -166,10 +168,10 @@ export function seedDemo(db: Db) {
     // Work happening now.
     const banners = job({ customer: homes, title: 'Launch day banners', items: [line('Banner', 4, 'Launch banner with eyelets', [3, 1.5]), line('Roll-up banner', 2, 'Roll-up banner 85×200 cm')], opened: 9, due: -1, stage: 'printing', who: printer, urgent: true, note: 'Eyelets every 50 cm. Match the blue to the client’s printed sample.' });
     job({ customer: school, title: 'Graduation certificates', items: [line('Posters', 120, 'Certificate, 300 g card, A4', null, 55)], opened: 6, due: 0, stage: 'finishing', who: printer, uses: [[card, 34]] });
-    const logo = job({ customer: coffee, title: 'New logo and packaging design', items: [line('Logo design', 1), line('Packaging', 200, 'Coffee box, 250 g')], opened: 5, due: 4, stage: 'approval', who: designer, discount: 1000, note: 'Client wants two colour options.' });
-    job({ customer: restaurant, title: 'Holiday menu', items: [line('Brochure design', 1, 'Menu design, 4 pages'), line('Posters', 25, 'Laminated menus, A3')], opened: 2, due: 5, stage: 'design', who: designer });
+    const logo = job({ customer: coffee, title: 'New logo and packaging design', items: [line('Logo design', 1), line('Packaging', 200, 'Coffee box, 250 g')], opened: 5, due: 4, stage: 'approval', design: 'gp', who: designer, discount: 1000, note: 'Client wants two colour options.' });
+    job({ customer: restaurant, title: 'Holiday menu', items: [line('Brochure design', 1, 'Menu design, 4 pages'), line('Posters', 25, 'Laminated menus, A3')], opened: 2, due: 5, stage: 'design', design: 'gp', who: designer });
     job({ customer: bereket, title: 'Business cards', items: [line('Business cards', 300, 'Business cards, matte lamination')], opened: 3, due: 1, stage: 'ready', who: printer, proforma: false, method: 'Cash', uses: [[card, 12], [film, 6]] });
-    const stickers = job({ customer: clinic, title: 'Window stickers', items: [line('Sticker', 3, 'Frosted window sticker', [1.8, 0.9])], opened: 1, due: 6, stage: 'design', paid: 0 });
+    const stickers = job({ customer: clinic, title: 'Window stickers', items: [line('Sticker', 3, 'Frosted window sticker', [1.8, 0.9])], opened: 1, due: 6, stage: 'design', design: 'gp', paid: 0 });
     job({ customer: boutique, title: 'Sale posters', items: [line('Posters', 15, 'A2 poster, gloss')], opened: 16, due: -9, done: 9, stage: 'delivered', paid: 0.4, who: printer, uses: [[gloss, 18]] });
 
     // Offers still waiting for an answer.

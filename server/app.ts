@@ -11,6 +11,7 @@ import { customerRoutes } from './api/customers.ts';
 import { opportunityRoutes } from './api/opportunities.ts';
 import { proformaRoutes } from './api/proformas.ts';
 import { jobRoutes } from './api/jobs.ts';
+import { designFiles, designRoutes } from './api/designs.ts';
 import { stockRoutes } from './api/stock.ts';
 import { moneyRoutes } from './api/money.ts';
 import { purchaseRoutes } from './api/purchases.ts';
@@ -23,7 +24,7 @@ import { addLiveClient, emitLive } from './live.ts';
 const isLocal = (req: Request) =>
   !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
 
-export interface AppOptions { demo?: boolean; setupCode?: string }
+export interface AppOptions { demo?: boolean; setupCode?: string; /** Where uploaded designs are kept. */ files?: string }
 
 export function createApp(db: Db, options: AppOptions = {}) {
   // Browsers share cookies between ports, so the demo needs its own name to run beside the real system.
@@ -40,10 +41,10 @@ export function createApp(db: Db, options: AppOptions = {}) {
   const api = express.Router();
   app.use('/api', api);
   api.use((req, _res, next) => {
-    // Changes must come from this app's own pages, as JSON.
+    // Changes must come from this app's own pages, as JSON or as an uploaded file. Other sites cannot send either without being asked first.
     if (req.method !== 'GET') {
       const site = req.headers['sec-fetch-site'];
-      if ((site && site !== 'same-origin') || !req.is('application/json')) return next(new HttpError(403, 'This request was blocked'));
+      if ((site && site !== 'same-origin') || !req.is(['application/json', 'application/octet-stream'])) return next(new HttpError(403, 'This request was blocked'));
     }
     next();
   });
@@ -150,6 +151,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
   opportunityRoutes(route);
   proformaRoutes(route);
   jobRoutes(route);
+  designRoutes(route);
+  designFiles(api, db, options.files ?? join(tmpdir(), 'glamour-designs'), signedIn);
   stockRoutes(route);
   purchaseRoutes(route);
   moneyRoutes(route);

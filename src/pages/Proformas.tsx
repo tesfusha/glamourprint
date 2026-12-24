@@ -88,9 +88,9 @@ export function ProformaEditor({ id }: { id: number }) {
   );
 }
 
-function AcceptDialog({ proforma, items, urgent, onClose }: { urgent: boolean; proforma: Row; items: Row[]; onClose: () => void }) {
+function AcceptDialog({ proforma, items, urgent, needed, onClose }: { urgent: boolean; needed?: string | null; proforma: Row; items: Row[]; onClose: () => void }) {
   const inferred: DesignBy = items.some((i) => i.design_by === 'gp') ? 'gp' : items.some((i) => i.design_by === 'client') ? 'client' : 'none';
-  const [form, setForm] = useState({ due_date: addDays(todayInAddis(), 5), urgent, assigned_to: null as number | null, design_by: inferred, artwork_received: false, instructions: '' });
+  const [form, setForm] = useState({ due_date: needed && needed >= todayInAddis() ? needed : addDays(todayInAddis(), 5), urgent, assigned_to: null as number | null, design_by: inferred, artwork_received: false, instructions: '' });
   const pct = settings().deposit_percent;
   const advance = depositNeeded(proforma.total, pct);
   return (
@@ -98,7 +98,7 @@ function AcceptDialog({ proforma, items, urgent, onClose }: { urgent: boolean; p
       <p>{t('The items and price are copied to a new job. The proforma is locked.')}</p>
       {pct > 0 && (settings().deposit_for === 'all' || form.design_by === 'gp') && <div className="notice">{t('Advance payment ({pct}%): {amount} birr is required before work starts.', { pct, amount: money(advance) })}</div>}
       <div className="fields">
-        <DateField label={t('Due date')} required soon value={form.due_date} onChange={(due_date) => setForm({ ...form, due_date })} />
+        <DateField label={t('Due date')} required soon value={form.due_date} onChange={(due_date) => setForm({ ...form, due_date })} hint={needed ? t('The customer needs it by {date}', { date: formatDate(needed, lang()) }) : undefined} />
         <Field label={t('Send to designer / staff')}><StaffSelect value={form.assigned_to} onChange={(assigned_to) => setForm({ ...form, assigned_to })} /></Field>
         <Choice label={t('Design')} value={form.design_by} options={(['gp', 'client', 'none'] as DesignBy[]).map((key) => [key, t(DESIGN_BY_LABEL[key])] as [string, string])} onChange={(design_by) => setForm({ ...form, design_by: design_by as DesignBy })} />
         <Field label={t('Instructions for the workshop')} className="full"><textarea rows={3} value={form.instructions} onChange={(event) => setForm({ ...form, instructions: event.target.value })} /></Field>
@@ -195,8 +195,8 @@ export function ProformaPage({ id }: { id: number }) {
       )}
       {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: proforma.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/proformas/${id}/approve`, { approved: false, reason, updated_at: proforma.updated_at })} />}
       {dialog === 'contact' && <ContactDialog id={proforma.customer_id} link={`/proformas/${id}`} onClose={() => setDialog(null)} />}
-      {dialog === 'accept' && <AcceptDialog urgent={Boolean(data.opportunity?.urgent)} proforma={proforma} items={items} onClose={() => setDialog(null)} />}
-      {dialog === 'decline' && <ReasonDialog title={t('Customer declined')} submit={t('Mark as declined')} required={false} note={t('The reason helps you see why offers are lost')} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/proformas/${id}/status`, { status: 'declined', reason })} />}
+      {dialog === 'accept' && <AcceptDialog needed={data.opportunity?.needed_on} urgent={Boolean(data.opportunity?.urgent)} proforma={proforma} items={items} onClose={() => setDialog(null)} />}
+      {dialog === 'decline' && <ReasonDialog title={t('Customer declined')} submit={t('Mark as declined')} note={t('The reason helps you see why offers are lost')} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/proformas/${id}/status`, { status: 'declined', reason })} />}
       {dialog === 'delete' && <FormDialog danger title={t('Delete this draft?')} submit={t('Delete draft')} onClose={() => setDialog(null)} onSubmit={async () => { await send('DELETE', `/proformas/${id}`); navigate('/proformas', true); }}><p>{t('{number} will be removed for good', { number: proforma.number })}</p></FormDialog>}
     </Page>
   );

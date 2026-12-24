@@ -20,6 +20,8 @@ const dataDir = resolve(process.env.DATA_DIR || join(root, 'data'));
 
 // The demo has its own file and starts fresh each time. It never touches the real database.
 const file = join(dataDir, demo ? 'demo.db' : 'glamour.db');
+const files = join(dataDir, demo ? 'demo-designs' : 'designs');
+if (demo) rmSync(files, { recursive: true, force: true });
 if (demo) for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
 const db = openDb(file);
 if (demo) seedDemo(db);
@@ -43,7 +45,7 @@ if (!demo) {
 }
 
 const setupCode = randomBytes(4).toString('hex');
-const app = createApp(db, { demo, setupCode });
+const app = createApp(db, { demo, setupCode, files });
 if (dev) {
   const { createServer } = await import('vite');
   const vite = await createServer({ root, server: { middlewareMode: true }, appType: 'spa' });

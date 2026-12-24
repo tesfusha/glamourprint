@@ -60,7 +60,7 @@ function JobRows({ rows }: { rows: Row[] }) {
 
 // What the person has to do, and the word on the button-like tag beside it.
 const TODO: Record<string, string> = {
-  mention: 'Read and answer', price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved', approve_job: 'Approve the prices', fix_job: 'Prices sent back', confirm_payment: 'Confirm the payment', approve_extra: 'Approve extra material', close_day: 'Close the day', check_count: 'Check the count', count_stock: 'Count the stock',
+  mention: 'Read and answer', handover: 'Answer about the handover', fix_design: 'Change the design', ask_client: 'Show the design to the customer', price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved', approve_job: 'Approve the prices', fix_job: 'Prices sent back', confirm_payment: 'Confirm the payment', approve_extra: 'Approve extra material', close_day: 'Close the day', check_count: 'Check the count', count_stock: 'Count the stock',
 };
 const shortDay = (day: string) => new Intl.DateTimeFormat(lang() === 'am' ? 'am-ET-u-ca-gregory' : 'en-GB', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 const compactBirr = (santim: number) => {

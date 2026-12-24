@@ -157,11 +157,24 @@ test('payments cannot exceed the balance or reuse a bank slip', async () => {
 test('handing over an unpaid job needs a clear decision', async () => {
   const id = await newJob();
   await paid(id, 345000);
-  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage, client_approved: true });
+  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage, client_approved: true, client_note: 'By phone' });
   assert.equal((await call('production', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true })).status, 400);
   const warning = await call('sales', 'POST', `/jobs/${id}/stage`, { stage: 'delivered' });
   assert.deepEqual([warning.status, warning.data.code], [409, 'unpaid']);
-  await ok('sales', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true });
+  // Sales asks with a reason, and only whoever sets prices allows it.
+  assert.equal((await call('sales', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true, unpaid_reason: 'Trusted' })).status, 400);
+  assert.equal((await call('sales', 'POST', `/jobs/${id}/handover`, {})).status, 400, 'a reason is required');
+  const waits = async () => (await ok('manager', 'GET', '/today')).todo.some((row: Row) => row.kind === 'handover' && row.link === `/jobs/${id}`);
+  await ok('sales', 'POST', `/jobs/${id}/handover`, { reason: 'Pays on Friday' });
+  assert.equal((await news('manager'))[0].detail, 'Pays on Friday');
+  assert.ok(await waits());
+  assert.equal((await call('sales', 'POST', `/jobs/${id}/handover/refuse`, { reason: 'x' })).status, 403);
+  assert.equal((await call('manager', 'POST', `/jobs/${id}/handover/refuse`, {})).status, 400, 'a refusal needs a reason too');
+  await ok('manager', 'POST', `/jobs/${id}/handover/refuse`, { reason: 'Late last time' });
+  assert.deepEqual([(await news('sales'))[0].notice, (await news('sales'))[0].detail, await waits()], ['handover_refused', 'Late last time', false]);
+  assert.equal((await call('manager', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true })).status, 400);
+  await ok('manager', 'POST', `/jobs/${id}/stage`, { stage: 'delivered', allow_unpaid: true, unpaid_reason: 'The owner agreed' });
+  assert.ok((await ok('sales', 'GET', `/jobs/${id}`)).events[0].note.includes('The owner agreed'));
   assert.equal((await call('production', 'POST', `/jobs/${id}/stage`, { stage: 'printing' })).status, 400);
   assert.ok((await ok('finance', 'GET', '/unpaid')).rows.some((row: Row) => row.id === id));
 });
@@ -619,12 +632,14 @@ test('specs, recipes, 50% deposit gate for GP design, check-off, and watchers wo
 
   // Paying 50% unlocks Design -> Client approval
   await paid(job.id, jobDetail.job.deposit_needed);
+  assert.equal((await call('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'approval' })).data.code, 'design', 'a design made here is added first');
+  await ok('production', 'POST', `/jobs/${job.id}/designs`, { url: 'https://drive.google.com/x' });
   await ok('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'approval' });
 
   // Production checks off expected material -> stock deducts cleanly once
   assert.equal((await call('production', 'POST', `/jobs/${job.id}/materials/check`, { index: 0, done: true })).status, 400, 'nothing is used before printing');
   assert.equal((await call('sales', 'POST', `/jobs/${job.id}/materials/check`, { index: 0, done: true })).status, 403);
-  await ok('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'printing', client_approved: true });
+  await ok('production', 'POST', `/jobs/${job.id}/stage`, { stage: 'printing', client_approved: true, client_note: 'By phone' });
   assert.equal((await call('sales', 'POST', `/jobs/${job.id}/stage`, { stage: 'finishing' })).status, 400, 'production says when it is printed');
   assert.equal((await call('sales', 'POST', `/jobs/${job.id}/stage`, { stage: 'delivered', allow_unpaid: true })).status, 400, 'nor can production be skipped');
   const checked = await ok('production', 'POST', `/jobs/${job.id}/materials/check`, { index: 0, done: true });
@@ -726,7 +741,7 @@ test('a job opened by sales waits for the manager before work or money', async (
 test('printing needs the advance and the word of the customer, on every kind of job', async () => {
   const id = await newJob();
   const move = (stage: string, extra: Row = {}, who = 'production') => call(who, 'POST', `/jobs/${id}/stage`, { stage, ...extra });
-  assert.equal((await move('printing', { client_approved: true })).data.code, 'deposit', 'no design by us, and still an advance');
+  assert.equal((await move('printing', { client_approved: true, client_note: 'By phone' })).data.code, 'deposit', 'no design by us, and still an advance');
   await paid(id, 345000);
   assert.equal((await move('printing')).data.code, 'client_approval');
   assert.equal((await move('approval')).status, 200);
@@ -734,7 +749,8 @@ test('printing needs the advance and the word of the customer, on every kind of 
   assert.equal((await move('printing', { client_approved: true, client_note: 'WhatsApp' })).status, 200);
   const { job, events } = await ok('sales', 'GET', `/jobs/${id}`);
   assert.ok(job.client_approved_at && events.some((event: Row) => event.note === 'Customer approved: WhatsApp' && event.user_name === 'Production'));
-  await move('design');
+  assert.equal((await move('design')).data.code, 'reason', 'going back says why');
+  assert.equal((await move('design', { reason: 'New phone number' })).status, 200);
   assert.equal((await move('printing')).data.code, 'client_approval', 'a new design is approved again');
   const { settings } = (await call('owner', 'GET', '/session')).data;
   await ok('owner', 'PUT', '/settings', { ...settings, deposit_for: 'gp' });
@@ -758,7 +774,7 @@ test('work starts on money that finance has seen', async () => {
   const { id: receipt, confirmed } = await ok('sales', 'POST', '/payments', { job_id: id, amount: 690000, method: 'Telebirr', reference: 'SEEN1', paid_on: today });
   assert.equal(confirmed, false);
   assert.equal((await news('finance'))[0].notice, 'payment_check');
-  const move = (stage: string, who = 'production') => call(who, 'POST', `/jobs/${id}/stage`, { stage, client_approved: true });
+  const move = (stage: string, who = 'production') => call(who, 'POST', `/jobs/${id}/stage`, { stage, client_approved: true, client_note: 'By phone' });
   const early = await move('approval');
   assert.deepEqual([early.status, early.data.code], [409, 'deposit']);
   assert.ok((await ok('finance', 'GET', '/today')).todo.some((row: Row) => row.kind === 'confirm_payment' && row.link === `/payments/${receipt}`));
@@ -768,7 +784,7 @@ test('work starts on money that finance has seen', async () => {
   const other = await newJob();
   await paid(other, 345000);
   await ok('sales', 'POST', '/payments', { job_id: other, amount: 345000, method: 'Cash', paid_on: today });
-  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${other}/stage`, { stage, client_approved: true });
+  for (const stage of ['approval', 'printing', 'finishing', 'ready']) await ok('production', 'POST', `/jobs/${other}/stage`, { stage, client_approved: true, client_note: 'By phone' });
   assert.equal((await call('sales', 'POST', `/jobs/${other}/stage`, { stage: 'delivered' })).data.code, 'unpaid', 'paid in full, and not seen yet');
 });
 
@@ -927,7 +943,7 @@ test('every product asks its own questions, and the price waits for the answers'
 test('a database from before gets the questions, and keeps choices somebody filled in', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'glamour-')), 'ask.db');
   const first = openDb(file);
-  first.exec("UPDATE services SET options = '[]' WHERE catalog_id = 'paperback-book'; UPDATE services SET options = '[{\"name\":\"Mine\",\"choices\":[\"X\"]}]' WHERE catalog_id = 'magazine'; " + ['opportunities', 'notifications', 'comments', 'job_events'].map((table) => `ALTER TABLE ${table} DROP COLUMN urgent;`).join(' ') + " PRAGMA user_version = 7;");
+  first.exec("UPDATE services SET options = '[]' WHERE catalog_id = 'paperback-book'; UPDATE services SET options = '[{\"name\":\"Mine\",\"choices\":[\"X\"]}]' WHERE catalog_id = 'magazine'; " + ['opportunities', 'notifications', 'comments', 'job_events'].map((table) => `ALTER TABLE ${table} DROP COLUMN urgent;`).join(' ') + ' DROP TABLE designs;' + ['design_feedback', 'handover_reason', 'handover_by', 'handover_at'].map((column) => `ALTER TABLE jobs DROP COLUMN ${column};`).join(' ') + " PRAGMA user_version = 7;");
   first.close();
   const now = openDb(file);
   const names = (id: string) => JSON.parse(now.prepare('SELECT options FROM services WHERE catalog_id = ?').get(id)!.options as string).map((group: Row) => group.name);
@@ -966,4 +982,40 @@ test('urgent work comes first, and an urgent mention stays until it is opened', 
   await ok('manager', 'POST', '/notifications/read', { link });
   assert.ok(!(await list()).some((row) => row.link === link), 'opened');
   assert.equal((await call('sales', 'GET', '/today')).data.todo.some((row: Row) => row.link === link), false);
+});
+
+test('a finished design is a file or a link, and a refused one makes way for a new one', async () => {
+  const { id: quoted } = await ok('sales', 'POST', '/proformas', quote(await newCustomer()));
+  await agree(quoted);
+  const { id } = await ok('sales', 'POST', `/proformas/${quoted}/accept`, { due_date: today, design_by: 'gp', assigned_to: people.production });
+  const put = (who: string, name: string, body: string, type = 'application/octet-stream') => fetch(`${base}/jobs/${id}/designs/file?name=${encodeURIComponent(name)}&note=Check`, { method: 'POST', headers: { 'Content-Type': type, cookie: cookies[who] ?? '' }, body });
+  const move = (stage: string, extra: Row = {}, who = 'production') => call(who, 'POST', `/jobs/${id}/stage`, { stage, ...extra });
+  await paid(id, 345000);
+  assert.equal((await move('approval')).data.code, 'design');
+  assert.equal((await call('production', 'POST', `/jobs/${id}/designs`, { url: 'javascript:alert(1)' })).status, 400);
+  assert.deepEqual([(await put('', 'a.pdf', 'x')).status, (await put('finance', 'a.pdf', 'x')).status, (await put('production', 'a.pdf', '')).status, (await put('production', 'a.pdf', 'x', 'text/plain')).status], [401, 403, 400, 403]);
+  assert.equal((await put('production', '../ካርድ.html', '<script>1</script>')).status, 200);
+  assert.equal((await put('production', 'card.png', 'picture')).status, 200);
+  const load = async () => (await ok('sales', 'GET', `/jobs/${id}`));
+  const [picture, page] = (await load()).designs;
+  const open = (design: Row, who = 'sales') => fetch(`${base}/designs/${design.id}/file`, { headers: { cookie: cookies[who] ?? '' } });
+  const [shown, saved] = [await open(picture), await open(page)];
+  assert.deepEqual([shown.headers.get('content-type'), await shown.text()], ['image/png', 'picture']);
+  assert.ok(saved.headers.get('content-disposition')!.startsWith('attachment'), 'a page is never opened inside the system');
+  assert.equal((await open(picture, '')).status, 401);
+  assert.equal(page.name, '.._ካርድ.html');
+
+  assert.equal((await move('approval')).status, 200);
+  assert.equal((await news('sales'))[0].notice, 'design_ready');
+  assert.ok((await ok('sales', 'GET', '/today')).todo.some((row: Row) => row.kind === 'ask_client' && row.link === `/jobs/${id}`));
+  assert.equal((await move('printing', { client_approved: true })).status, 400, 'how the customer approved is written down');
+  assert.equal((await move('design', { reason: 'Bigger logo' }, 'sales')).status, 200);
+  assert.deepEqual([(await news('production'))[0].notice, (await news('production'))[0].detail], ['design_changes', 'Bigger logo']);
+  assert.ok((await ok('production', 'GET', '/today')).todo.some((row: Row) => row.kind === 'fix_design' && row.detail === 'Bigger logo'));
+  assert.equal((await move('approval')).data.code, 'design', 'the refused design does not count');
+  await ok('production', 'POST', `/jobs/${id}/designs`, { url: 'https://drive.google.com/new' });
+  assert.equal((await move('approval')).status, 200);
+  assert.equal((await load()).job.design_feedback, '');
+  assert.equal((await move('printing', { client_approved: true, client_note: 'Signed the proof' })).status, 200);
+  assert.equal((await call('production', 'POST', `/jobs/${id}/designs`, { url: 'https://drive.google.com/late' })).status, 400, 'what is printed is what was approved');
 });
