@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Eye, EyeOff, Palette, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
-import { addDays, amountInWords, billedQuantity, depositNeeded, DESIGN_BY_LABEL, formatDate, formatTime, money, quantity, shownStatus, todayInAddis, type DesignBy, type LineItem } from '../../shared/domain.ts';
+import { addDays, amountInWords, billedQuantity, formatSpecs, depositNeeded, DESIGN_BY_LABEL, formatDate, formatTime, money, quantity, shownStatus, todayInAddis, type DesignBy, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Dialog, Empty, Field, Flow, FormDialog, Loading, MessageButtons, Page, Panel, ProformaTag, ReasonDialog, SearchBox, ShareLinkButton, Tabs } from '../ui.tsx';
@@ -168,7 +168,7 @@ export function ProformaPage({ id }: { id: number }) {
         {agreed && <PaperButtons name={`${proforma.number} ${customer.name}`} />}</div>}>
         {!viewing && <><dl className="facts panel-body"><dt>{t('Customer')}</dt><dd>{customer.name}</dd><dt>{t('Date')}</dt><dd>{formatDate(proforma.issue_date, lang())}</dd><dt>{t('Valid until')}</dt><dd>{formatDate(proforma.valid_until, lang())}</dd>{proforma.delivery_time && <><dt>{t('Delivery')}</dt><dd>{proforma.delivery_time}</dd></>}</dl>
           <table className="table stackable"><thead><tr><th>{t('Item')}</th><th className="num">{t('Amount')}</th></tr></thead><tbody>
-            {items.map((item: Row) => <tr key={item.id}><td><strong>{item.description}</strong><span className="sub">{quantity(billedQuantity(item as LineItem))} {t(item.unit)} × {money(item.unit_price)}</span></td><td className="num">{money(item.line_total)}</td></tr>)}
+            {items.map((item: Row) => <tr key={item.id}><td><strong>{item.description}</strong><span className="sub">{quantity(billedQuantity(item as LineItem))} {t(item.unit)} × {money(item.unit_price)}</span>{formatSpecs(item.specs, item.design_by) && <span className="sub">{formatSpecs(item.specs, item.design_by)}</span>}</td><td className="num">{money(item.line_total)}</td></tr>)}
             {proforma.discount > 0 && <tr><td>{t('Discount')}</td><td className="num">−{money(proforma.discount)}</td></tr>}
             {proforma.vat_rate > 0 && <tr><td>{t('VAT')} {proforma.vat_rate}%</td><td className="num">{money(proforma.vat)}</td></tr>}
             <tr><td><strong>{t('Total')}</strong></td><td className="num"><strong>{money(proforma.total)}</strong></td></tr></tbody></table></>}

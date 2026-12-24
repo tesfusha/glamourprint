@@ -354,6 +354,7 @@ function ExtraRow({ row }: { row: Row }) {
 export function JobPage({ id }: { id: number }) {
   const { query } = useLocation();
   const { data, error } = useApi(`/jobs/${id}`);
+  const [taking, setTaking] = useState<{ index: number; name: string; qty: number; unit: string } | null>(null);
   const [dialog, setDialog] = useState<'pay' | 'refund' | 'use' | 'cancel' | 'design' | 'return' | 'extra' | 'add' | 'refuse' | 'credit' | null>(null);
   const [move, unpaid] = useMoveJob();
   const pay = query.get('pay');
@@ -459,8 +460,8 @@ export function JobPage({ id }: { id: number }) {
                 {expected_materials.map((row: ExpectedMaterial, index: number) => (
                   <div key={index} className={`expected-row ${row.done ? 'done' : ''}`}>
                     <input type="checkbox" checked={row.done} disabled={!open || !working || !may('stock.use') || Boolean(row.move_id)} aria-label={row.name}
-                      onChange={() => send('POST', `/jobs/${id}/materials/check`, { index, done: !row.done }).then(() => toast(row.done ? t('Updated') : t('Material checked off'))).catch((e) => toast(e.message))} />
-                    <div><strong>{row.name}</strong>{!row.material_id && <span className="sub">{t('Not linked to stock')}</span>}</div>
+                      onChange={() => !row.done && !row.material_id ? setTaking({ index, name: row.name, qty: row.qty, unit: row.unit }) : send('POST', `/jobs/${id}/materials/check`, { index, done: !row.done }).then(() => toast(row.done ? t('Updated') : t('Material checked off'))).catch((e) => toast(e.message))} />
+                    <div><strong>{row.name}</strong>{!row.material_id && <span className="sub" style={{ display: 'block' }}>{t('Not in the stock list')}</span>}</div>
                     <span className="num">{quantity(row.qty)} {t(row.unit)}</span>
                     {row.done && <span className="spec-chip gp"><Check size={12} aria-hidden /> {t('Used')}</span>}
                   </div>
@@ -492,6 +493,7 @@ export function JobPage({ id }: { id: number }) {
       </div>
       {unpaid}
       {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: job.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/jobs/${id}/approve`, { approved: false, reason, updated_at: job.updated_at })} />}
+      {taking && <UseMaterialDialog job={job} planned={taking} onClose={() => setTaking(null)} />}
       {dialog === 'credit' && <CreditDialog job={job} onClose={() => setDialog(null)} />}
       {dialog === 'add' && <DesignDialog job={job} onClose={() => setDialog(null)} />}
       {dialog === 'refuse' && <ReasonDialog title={t('Do not allow the handover?')} submit={t('Do not allow')} note={t('Say what to change. {name} is told right away.', { name: job.handover_name })} onClose={() => setDialog(null)} onSubmit={(why) => send('POST', `/jobs/${id}/handover/refuse`, { reason: why })} />}

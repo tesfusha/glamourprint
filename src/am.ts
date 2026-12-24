@@ -226,7 +226,6 @@ export const am: Record<string, string> = {
   'New option': 'አዲስ አማራጭ',
   'Next month': 'ቀጣይ ወር',
   'No design needed': 'ዲዛይን አያስፈልግም',
-  'Not linked to stock': 'ከክምችት ጋር አልተያያዘም',
   'OK': 'እሺ',
   'Option added': 'አማራጩ ተጨምሯል',
   'Option group': 'የአማራጭ ምድብ',
@@ -994,4 +993,8 @@ export const am: Record<string, string> = {
   'View the paper': 'ወረቀቱን እይ',
   'Close the paper': 'ወረቀቱን ዝጋ',
   'Delivery': 'ማስረከቢያ',
+  'Not in the stock list': 'ስቶክ ዝርዝር ውስጥ የለም',
+  'This is not in the stock list. Choose the material that was given.': 'ይህ ስቶክ ዝርዝር ውስጥ የለም። የተሰጠውን ዕቃ ይምረጡ።',
+  '“{name}” is not in the stock list. Choose what was really given, so the stock goes down.': '“{name}” ስቶክ ዝርዝር ውስጥ የለም። ስቶኩ እንዲቀንስ በእውነት የተሰጠውን ይምረጡ።',
+  'Planned: {n}': 'የታቀደው፦ {n}',
 };

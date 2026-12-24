@@ -66,8 +66,9 @@ export function adminRoutes(route: Route) {
     }
     // Whatever leaves the store for a job is written down the same day, so the monthly count has little to find.
     if (user.role === 'stock') {
-      for (const job of all(db, "SELECT id, title, urgent, due_date, expected_materials FROM jobs WHERE stage IN ('printing', 'finishing') AND cancelled_at IS NULL AND approval = 'ok' ORDER BY urgent DESC, due_date, id LIMIT 200")) {
-        const left = parseExpected(job.expected_materials).filter((row) => row.material_id && !row.done);
+      for (const job of all(db, "SELECT id, title, urgent, due_date, expected_materials FROM jobs WHERE (stage IN ('printing', 'finishing', 'ready') OR (stage = 'delivered' AND delivered_at >= ?)) AND cancelled_at IS NULL AND approval = 'ok' ORDER BY urgent DESC, due_date, id LIMIT 200", addDays(today, -7))) {
+        // Also what is not in the stock list, and work that moved on before it was written down.
+        const left = parseExpected(job.expected_materials).filter((row) => !row.done);
         if (left.length) todo.push({ kind: 'give_material', urgent: job.urgent, link: `/jobs/${job.id}`, title: job.title, detail: left.map((row) => `${quantity(row.qty)} ${row.unit} ${row.name}`).join(', '), day: job.due_date });
       }
     }

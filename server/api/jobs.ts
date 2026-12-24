@@ -388,8 +388,17 @@ export function jobRoutes(route: Route) {
         const material = loadMaterial(db, row.material_id);
         row.move_id = stockMove(db, user, material, 'use', -qty, { job_id: id, note: `Checked off on ${job.number}` });
       }
+      let used = `Used ${row.qty} ${row.unit} ${row.name}`;
+      if (!row.material_id) {
+        // The plan names something the stock list does not have. What was really taken still has to leave the stock.
+        if (body.material_id == null) throw new HttpError(409, 'This is not in the stock list. Choose the material that was given.', { code: 'choose_material' });
+        const material = loadMaterial(db, rowId(body, 'material_id', 'material'));
+        const taken = num(body, 'taken', 'Quantity', 0.001, 1e9);
+        row.move_id = stockMove(db, user, material, 'use', -taken, { job_id: id, note: `For ${row.name} on ${job.number}` });
+        used = `Used ${taken} ${material.unit} ${material.name}, for ${row.name}`;
+      }
       row.done = true;
-      insert(db, 'job_events', { job_id: id, note: `Used ${row.qty} ${row.unit} ${row.name}`, user_id: user.id, created_at: now() });
+      insert(db, 'job_events', { job_id: id, note: used, user_id: user.id, created_at: now() });
     } else if (!done && row.done && !row.move_id) {
       row.done = false;
     }

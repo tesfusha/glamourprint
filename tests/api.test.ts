@@ -190,6 +190,22 @@ test('the logo is served only to people who signed in, and only as a picture', a
   if (stored) db.prepare("UPDATE settings SET value = ? WHERE key = 'logo'").run((stored as Row).value); else db.prepare("DELETE FROM settings WHERE key = 'logo'").run();
 });
 
+test('planned material that is not in the stock list still leaves the stock', async () => {
+  const id = await newJob();
+  await paid(id, 345000);
+  for (const stage of ['approval', 'printing']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage, client_approved: true, client_note: 'By phone' });
+  db.prepare('UPDATE jobs SET expected_materials = ? WHERE id = ?').run(JSON.stringify([{ material_id: null, name: 'Art paper 170 gsm, A4', unit: 'sheet', qty: 315, done: false }]), id);
+  const reminded = async () => (await ok('stock', 'GET', '/today')).todo.some((row: Row) => row.kind === 'give_material' && row.link === `/jobs/${id}`);
+  assert.equal(await reminded(), true);
+  for (const stage of ['finishing', 'ready']) await ok('production', 'POST', `/jobs/${id}/stage`, { stage });
+  assert.equal(await reminded(), true, 'work that moved on is not forgotten');
+  assert.equal((await call('stock', 'POST', `/jobs/${id}/materials/check`, { index: 0, done: true })).data.code, 'choose_material');
+  const given = db.prepare('SELECT id, quantity FROM materials WHERE active = 1 AND quantity > 5 LIMIT 1').get() as Row;
+  await ok('stock', 'POST', `/jobs/${id}/materials/check`, { index: 0, done: true, material_id: given.id, taken: 5 });
+  assert.equal((db.prepare('SELECT quantity FROM materials WHERE id = ?').get(given.id) as Row).quantity, given.quantity - 5);
+  assert.equal(await reminded(), false);
+});
+
 test('credit has a payment day, and finance is reminded until it is paid', async () => {
   const id = await newJob();
   await paid(id, 345000);
