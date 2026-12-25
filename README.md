@@ -16,6 +16,8 @@ Open http://localhost:4300. The first page creates the admin account. The Today 
 
 To look around with invented records first, run `npm run demo`. The demo has its own file, `data/demo.db`, and starts fresh every time. It never touches the real records.
 
+To put that demo online for staff to practise, use `render.yaml`: on Render choose New, then Blueprint, then this repository. The free plan restarts often, and each restart starts the samples afresh, so real records never belong there. A static host such as Netlify cannot run it, because the system needs its own server.
+
 ### Use it from other computers and phones
 
 ```powershell

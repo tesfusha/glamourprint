@@ -1,0 +1,18 @@
+# Free practice site on Render: https://dashboard.render.com -> New -> Blueprint -> choose this repository.
+# It runs the sample data only. Every restart or new version starts the samples afresh, so never
+# enter real records here.
+services:
+  - type: web
+    name: glamour-erp-demo
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci && npm run build
+    startCommand: node server/index.ts --demo
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
