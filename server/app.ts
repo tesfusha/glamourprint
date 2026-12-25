@@ -22,11 +22,14 @@ import { closingRoutes } from './api/closing.ts';
 import { countRoutes } from './api/counts.ts';
 import { addLiveClient, emitLive, liveRoom } from './live.ts';
 import { practiceRooms, practiceToken } from './practice.ts';
+import { sampleLine } from './telegram.ts';
+import { telegramRoutes } from './api/telegram.ts';
+import type { Account } from './telegram-client.ts';
 
 const isLocal = (req: Request) =>
   !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
 
-export interface AppOptions { demo?: boolean; setupCode?: string; /** Where uploaded designs are kept. */ files?: string; /** Set inside a practice room: who is signed in there. */ practice?: { user: number; person: PracticePerson } }
+export interface AppOptions { demo?: boolean; setupCode?: string; /** Where uploaded designs are kept. */ files?: string; /** Set inside a practice room: who is signed in there. */ practice?: { user: number; person: PracticePerson }; /** The company's Telegram account. The demo and practice have a sample instead. */ telegram?: Account }
 
 export function createApp(db: Db, options: AppOptions = {}): express.Express {
   // Browsers share cookies between ports, so the demo needs its own name to run beside the real system.
@@ -202,6 +205,7 @@ export function createApp(db: Db, options: AppOptions = {}): express.Express {
   teamRoutes(route);
   closingRoutes(route);
   countRoutes(route);
+  telegramRoutes(route, api, db, signedIn, options.demo || options.practice ? sampleLine(db) : options.telegram);
 
   api.use(() => { throw new HttpError(404, 'Page not found'); });
   api.use((error: any, _req: Request, res: Response, _next: unknown) => {

@@ -19,6 +19,8 @@ const PERMISSIONS = {
   'opportunities.edit': ['owner', 'manager', 'sales'],
   'proformas.view': ['owner', 'manager', 'sales', 'finance'],
   'proformas.edit': ['owner', 'manager', 'sales'],
+  // Reads and answers the customers' chats on Telegram.
+  telegram: ['owner', 'manager', 'sales'],
   // Sets the price of an opportunity, and approves a proforma that differs from the price list.
   'prices.set': ['owner', 'manager'],
   'jobs.view': ['owner', 'manager', 'sales', 'designer', 'production', 'stock', 'finance'],
@@ -149,6 +151,7 @@ export const NOTICES = {
   opportunity_lost: ['sales', 'opportunities.view', 'Opportunity lost: {title}'],
   opportunity_reopened: ['sales', 'opportunities.view', 'Opportunity open again: {title}'],
   service_changed: ['sales', 'proformas.view', 'Price list changed: {title}'],
+  telegram_waiting: ['sales', 'telegram', '{title} waits for an answer on Telegram'],
   proforma_new: ['sales', 'proformas.view', 'New proforma: {title}'],
   proforma_changed: ['sales', 'proformas.view', 'Proforma changed: {title}'],
   proforma_approval: ['sales', 'proformas.view', 'Prices need approval: {title}'],
@@ -407,6 +410,8 @@ export interface Settings {
   pickup_hours: string;
   /** Extra paper for a job: ask first, or take it at once and write why. */
   extra_material: 'ask' | 'take';
+  /** Minutes a customer may wait for an answer on Telegram before sales is reminded. 0 never reminds. */
+  telegram_wait: number;
   count_every: 'week' | 'month' | 'off';
   count_by: number | null; // a person, or every stock keeper
   /** The day of the count (0 is Sunday; for a monthly count, the first such day of the month) and its hours, in Addis Ababa time. */
@@ -434,6 +439,7 @@ export const DEFAULT_SETTINGS: Settings = {
   design_fee: 50000,
   pickup_hours: 'Mon–Sat, 8:30 AM – 6:00 PM',
   extra_material: 'ask',
+  telegram_wait: 30,
   count_every: 'month',
   count_by: null,
   count_day: 1,

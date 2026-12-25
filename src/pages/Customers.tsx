@@ -6,6 +6,7 @@ import { ApiError, downloadCsv, get, Link, may, navigate, params, send, toast, u
 import { ActionButton, Button, Choice, DateField, Empty, Field, FormDialog, Loading, OpportunityTag, Page, Panel, Picked, Picker, ProformaTag, SearchBox, Select, StageTag, Tabs, usePages, Few } from '../ui.tsx';
 import { ImportDialog } from './Import.tsx';
 import { NotesPanel } from './Notes.tsx';
+import { OpenChat } from './Telegram.tsx';
 
 const BLANK = { name: '', contact_person: '', phone: '', alt_phone: '', email: '', tin: '', address: '', source: '', notes: '' };
 
@@ -136,6 +137,7 @@ export function CustomerPage({ id }: { id: number }) {
   const edit = may('customers.edit');
   return (
     <Page title={customer.name} back={back} actions={edit && (customer.archived ? <ActionButton run={() => send('POST', `/customers/${id}/archive`, { archived: false })}>{t('Restore')}</ActionButton> : <>
+      {may('telegram') && <OpenChat customer={id} />}
       <Button icon={Pencil} onClick={() => setDialog('edit')}>{t('Edit')}</Button>
       <ActionButton run={async () => { await send('POST', `/customers/${id}/archive`, { archived: true }); toast(t('Customer archived')); }}>{t('Archive')}</ActionButton>
       <Button icon={Plus} onClick={() => navigate(`/jobs/new?customer=${id}`)}>{t('New job')}</Button>

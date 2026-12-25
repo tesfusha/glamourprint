@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Eye, EyeOff, Palette, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icons.ts';
+import { Check, Copy, Download, Eye, EyeOff, Palette, Pencil, Phone, Plus, Save, Send, Telegram, Trash2 } from '../icons.ts';
 import { addDays, amountInWords, billedQuantity, formatSpecs, depositNeeded, DESIGN_BY_LABEL, formatDate, formatTime, money, quantity, shownStatus, todayInAddis, type DesignBy, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
@@ -9,6 +9,7 @@ import { DocCustomer, DocDate, DocItems, PaperButtons, Sheet, Two } from './Docu
 import { blankPricing, ItemsPanel, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
 import { StaffSelect } from './Jobs.tsx';
 import { NotesPanel } from './Notes.tsx';
+import { SendOnTelegram } from './Telegram.tsx';
 
 export function ProformasPage() {
   const [q, setQ] = useState('');
@@ -114,7 +115,9 @@ export function ProformaPage({ id }: { id: number }) {
   const { data, error } = useApi(`/proformas/${id}`);
   // The paper stays closed until somebody wants to see it. On a phone it would fill the whole screen.
   const [viewing, setViewing] = useState(false);
-  const [dialog, setDialog] = useState<'accept' | 'send' | 'decline' | 'delete' | 'return' | 'contact' | null>(null);
+  const { query } = useLocation();
+  // The chat page opens this page with the dialog already up.
+  const [dialog, setDialog] = useState<'accept' | 'send' | 'telegram' | 'decline' | 'delete' | 'return' | 'contact' | null>(() => (query.get('telegram') && may('telegram') ? 'telegram' : null));
   const back = <Link to="/proformas">{t('Proformas')}</Link>;
   if (!data) return <Page title={t('Proforma')} back={back}><Loading error={error} /></Page>;
   const { proforma, items, customer, job, changes, opportunity } = data;
@@ -153,6 +156,7 @@ export function ProformaPage({ id }: { id: number }) {
         {proforma.status === 'declined' && proforma.decline_reason && <span>{t('Reason')}: {proforma.decline_reason}</span>}
         <span style={{ flex: 1 }} />
         {opportunity && may('opportunities.view') && <Link to={`/opportunities/${opportunity.id}`}>{t('From opportunity {number}', { number: opportunity.number })}</Link>}
+        {open && agreed && status !== 'expired' && may('telegram') && <Button icon={Telegram} onClick={() => setDialog('telegram')}>{t('Send on Telegram')}</Button>}
         {open && agreed && <MessageButtons phone={customer.phone} text={message} altText={{ label: 'አማርኛ', text: amMessage }} />}
       </div>
       {!agreed && <section className="panel approval no-print" aria-label={t('Price approval')}>
@@ -195,7 +199,8 @@ export function ProformaPage({ id }: { id: number }) {
       {dialog === 'send' && (
         <Dialog title={t('Send to customer')} onClose={() => setDialog(null)}>
           <div className="dialog-body">
-            <p>{t('Send the message below on WhatsApp or copy it for Telegram, then mark it as sent.')}</p>
+            {may('telegram') && <div><Button kind="primary" icon={Telegram} onClick={() => setDialog('telegram')}>{t('Send on Telegram')}</Button><p className="hint">{t('The PDF goes with it, and the proforma is marked as sent by itself')}</p></div>}
+            <p>{t('Or send the message below on WhatsApp, then mark it as sent.')}</p>
             <div className="notice prose">{message}</div>
             <div className="actions"><MessageButtons phone={customer.phone} text={message} altText={{ label: 'አማርኛ', text: amMessage }} /></div>
           </div>
@@ -205,6 +210,7 @@ export function ProformaPage({ id }: { id: number }) {
           </footer>
         </Dialog>
       )}
+      {dialog === 'telegram' && open && agreed && status !== 'expired' && <SendOnTelegram proforma={proforma} customer={customer} texts={{ en: message, am: amMessage }} onClose={() => setDialog(null)} />}
       {dialog === 'return' && <ReasonDialog title={t('Send the prices back?')} submit={t('Send back')} note={t('Say what to change. {name} is told right away.', { name: proforma.created_by_name })} onClose={() => setDialog(null)} onSubmit={(reason) => send('POST', `/proformas/${id}/approve`, { approved: false, reason, updated_at: proforma.updated_at })} />}
       {dialog === 'contact' && <ContactDialog id={proforma.customer_id} link={`/proformas/${id}`} onClose={() => setDialog(null)} />}
       {dialog === 'accept' && <AcceptDialog needed={data.opportunity?.needed_on} urgent={Boolean(data.opportunity?.urgent)} proforma={proforma} items={items} onClose={() => setDialog(null)} />}

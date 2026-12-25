@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { BarChart3, Bell, Boxes, CalendarCheck, Check, CircleDollarSign, Building2, ClipboardCheck, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Sparkles, Tags, UsersRound, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, type Icon } from './icons.ts';
+import { BarChart3, Bell, Boxes, CalendarCheck, Check, CircleDollarSign, Building2, ClipboardCheck, ChevronDown, ClipboardList, Clock, FileText, Handshake, History, House, Languages, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Receipt, Search, Settings2, ShoppingCart, Sparkles, Tags, UsersRound, Truck, UserCog, UserRound, Users, Wallet, DatabaseBackup, Telegram, type Icon } from './icons.ts';
 import { Avatar } from '@/components/base/avatar/avatar';
 import { Kbd } from '@/components/base/kbd/kbd';
 import { ROLES } from '../shared/domain.ts';
@@ -23,6 +23,7 @@ import { ReportsPage } from './pages/Reports.tsx';
 import { SettingsPage } from './pages/Settings.tsx';
 import { ClosingPage, DayPage } from './pages/Closing.tsx';
 import { CountPage, CountsPage } from './pages/Counts.tsx';
+import { TelegramPage } from './pages/Telegram.tsx';
 
 export function App() {
   const [state, setState] = useState<Session | null>(null);
@@ -114,6 +115,7 @@ interface Group { key: string; label: string; icon: Icon; items: Item[] }
 const TOP: Item[] = [{ to: '/', label: 'Today', icon: House }, { to: '/notifications', label: 'Notifications', icon: Bell }, { to: '/jobs', label: 'Jobs', icon: ClipboardList }];
 const GROUPS: Group[] = [
   { key: 'sales', label: 'Sales', icon: Handshake, items: [
+    { to: '/telegram', label: 'Telegram', icon: Telegram, show: () => may('telegram') },
     { to: '/opportunities', label: 'Opportunities', icon: Sparkles, show: () => may('opportunities.view') },
     { to: '/proformas', label: 'Proformas', icon: FileText, show: () => may('proformas.view') },
     { to: '/customers', label: 'Customers', icon: Users, show: () => may('customers.view') },
@@ -138,13 +140,14 @@ const GROUPS: Group[] = [
     { to: '/settings/prices', label: 'Price list', icon: Tags, show: () => may('admin') },
     { to: '/settings/staff', label: 'Staff', icon: UserCog, show: () => may('admin') },
     { to: '/settings/teams', label: 'Teams', icon: UsersRound, show: () => may('admin') },
+    { to: '/settings/telegram', label: 'Telegram', icon: Telegram, show: () => may('admin') },
     { to: '/settings/history', label: 'Activity', icon: History, show: () => may('admin') },
     { to: '/settings/backup', label: 'Backup', icon: DatabaseBackup, show: () => may('admin') },
     { to: '/settings/account', label: 'My account', icon: UserRound },
   ] },
 ];
 // The first five a person may open sit at the bottom of a phone; the bell is at the top.
-const PHONE_BAR = ['/', '/jobs', '/opportunities', '/proformas', '/customers', '/stock', '/purchases'];
+const PHONE_BAR = ['/', '/jobs', '/opportunities', '/telegram', '/proformas', '/customers', '/stock', '/purchases'];
 const visible = (item: Item) => item.show?.() ?? true;
 /** `also` covers pages that belong to an item but live at another address, such as one receipt. */
 function isCurrent({ to, also }: Item, path: string) {
@@ -156,6 +159,7 @@ function canStay(path: string) {
   if (section === 'opportunities') return may('opportunities.view');
   if (section === 'proformas') return may('proformas.view');
   if (section === 'customers') return may('customers.view');
+  if (section === 'telegram') return may('telegram');
   if (section === 'resources') return may('costs');
   if (section === 'purchases' || section === 'suppliers') return may('purchases.view');
   if (section === 'money') return may('money.all');
@@ -170,7 +174,7 @@ function canStay(path: string) {
 const Badge = ({ n }: { n: number }) => <span className="badge" aria-label={t('{n} new', { n })}>{n > 99 ? '99+' : n}</span>;
 
 /** Categories like Eco-Plus: one open at a time, collapsing cleanly on free-space click or when leaving the category. */
-function MainMenu({ path, rail, news, collapseKey }: { path: string; rail: boolean; news: number; collapseKey: number }) {
+function MainMenu({ path, rail, news, chats, collapseKey }: { path: string; rail: boolean; news: number; chats: number; collapseKey: number }) {
   const groups = GROUPS.map((group) => ({ ...group, items: group.items.filter(visible) })).filter((group) => group.items.length);
   const here = groups.find((group) => group.items.some((item) => isCurrent(item, path)))?.key;
   const [open, setOpen] = useState<string | null>(() => here ?? null);
@@ -178,7 +182,7 @@ function MainMenu({ path, rail, news, collapseKey }: { path: string; rail: boole
   useEffect(() => { setOpen(here ?? null); }, [here, path]);
   useEffect(() => { if (collapseKey > 0) setOpen(null); }, [collapseKey]);
   const link = (item: Item, label?: string) => (
-    <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined} title={rail && label === undefined ? t(item.label) : undefined} onClick={() => { if (!groups.some((group) => group.items.some((sub) => sub.to === item.to))) choose(null); if (rail) (document.activeElement as HTMLElement | null)?.blur(); }}><item.icon size={20} aria-hidden /> <span>{t(label ?? item.label)}</span>{item.to === '/notifications' && news > 0 && <Badge n={news} />}</Link>
+    <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined} title={rail && label === undefined ? t(item.label) : undefined} onClick={() => { if (!groups.some((group) => group.items.some((sub) => sub.to === item.to))) choose(null); if (rail) (document.activeElement as HTMLElement | null)?.blur(); }}><item.icon size={20} aria-hidden /> <span>{t(label ?? item.label)}</span>{item.to === '/notifications' && news > 0 && <Badge n={news} />}{item.to === '/telegram' && chats > 0 && <Badge n={chats} />}</Link>
   );
   return (
     <nav className="nav" aria-label={t('Main menu')}>
@@ -190,7 +194,7 @@ function MainMenu({ path, rail, news, collapseKey }: { path: string; rail: boole
         const expanded = open === group.key;
         return (
           <div key={group.key} className={`nav-group ${expanded ? 'open' : ''} ${here === group.key ? 'here' : ''}`}>
-            <button type="button" aria-expanded={rail ? undefined : expanded} aria-haspopup={rail ? 'true' : undefined} aria-label={t(group.label)} onClick={() => { if (!rail) choose(expanded ? null : group.key); }}><group.icon size={20} aria-hidden /> <span>{t(group.label)}</span><ChevronDown className="chevron" size={20} aria-hidden /></button>
+            <button type="button" aria-expanded={rail ? undefined : expanded} aria-haspopup={rail ? 'true' : undefined} aria-label={t(group.label)} onClick={() => { if (!rail) choose(expanded ? null : group.key); }}><group.icon size={20} aria-hidden /> <span>{t(group.label)}</span>{!expanded && chats > 0 && group.items.some((item) => item.to === '/telegram') && <Badge n={chats} />}<ChevronDown className="chevron" size={20} aria-hidden /></button>
             {rail ? (
               <div className="nav-items"><div className="nav-title">{t(group.label)}</div>{group.items.map((item) => link(item, item.label))}</div>
             ) : (
@@ -220,6 +224,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
   const user = state.user ?? session().user!;
   const demo = state.demo;
   const news = useNews(path, user.id);
+  const chats: number = useApi(may('telegram') ? '/telegram/new' : null, 30_000).data?.count ?? 0;
   const rail = small && wide;
   const collapseMenu = () => { setCollapseKey((n) => n + 1); setPickerOpen(false); };
   useEffect(() => { setOpen(false); setFinding(false); setPickerOpen(false); }, [path]);
@@ -287,7 +292,7 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
         <div className="brand"><Link to="/" aria-label={t('Today')}>{rail ? <img src="/icon.svg" alt="" /> : <Logo />}</Link>
           <button type="button" className="icon-button shrink" aria-label={rail ? t('Expand menu') : t('Shrink menu')} title={rail ? t('Expand menu') : t('Shrink menu')} onClick={shrink}>{rail ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}</button></div>
         <button type="button" className="find" aria-label={t('Find')} title={rail ? `${t('Find')} (Ctrl K)` : undefined} onClick={() => { setOpen(false); setFinding(true); }}><Search size={20} aria-hidden /> <span>{t('Find')}</span><Kbd>Ctrl K</Kbd></button>
-        <MainMenu path={path} rail={rail} news={news} collapseKey={collapseKey} />
+        <MainMenu path={path} rail={rail} news={news} chats={chats} collapseKey={collapseKey} />
         <div className="who">
           <div className="prefs"><ThemeToggle /><LanguageButton /></div>
           {demo && pickerOpen && !rail && (
@@ -330,8 +335,8 @@ function Shell({ state, onSession, done }: { state: Session; onSession: (next: S
           <button type="button" className="icon-button" aria-label={t('Open menu')} aria-expanded={open} onClick={() => setOpen(true)}><Menu size={20} /></button>
         </div></div>
         {demo && <div className="demo-bar">{t('Sample data. Everything here is invented and resets when the demo restarts.')}</div>}
-        <div key={`${user.id}:${path}`} className="view-enter"><Routes path={path} /></div>
-        <nav className="bottom-nav no-print" aria-label={t('Main menu')}>{bar.map((item) => <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined}><item.icon size={20} aria-hidden />{t(item.label)}</Link>)}</nav>
+        <div key={`${user.id}:${path.startsWith('/telegram') ? '/telegram' : path}`} className="view-enter"><Routes path={path} /></div>
+        <nav className="bottom-nav no-print" aria-label={t('Main menu')}>{bar.map((item) => <Link key={item.to} to={item.to} aria-current={isCurrent(item, path) ? 'page' : undefined}><span className="bar-icon"><item.icon size={20} aria-hidden />{item.to === '/telegram' && chats > 0 && <span className="badge" aria-label={t('{n} new', { n: chats })}>{chats > 99 ? '99+' : chats}</span>}</span>{t(item.label)}</Link>)}</nav>
       </main>
       {state.practice && practice() && <Guide key={guide} />}
       {finding && <Finder onClose={() => setFinding(false)} />}
@@ -352,6 +357,7 @@ function Routes({ path }: { path: string }) {
       if (!id) return <OpportunitiesPage />;
       if (id === 'new' || action === 'edit') return may('opportunities.edit') ? <OpportunityEditor key={number} id={number} /> : missing;
       return number ? <OpportunityPage key={number} id={number} /> : missing;
+    case 'telegram': return may('telegram') ? <TelegramPage id={number} /> : missing;
     case 'resources': return may('costs') ? <ResourcesPage /> : missing;
     case 'customers': if (!may('customers.view')) return missing; return !id ? <CustomersPage /> : number ? <CustomerPage key={number} id={number} /> : missing;
     case 'proformas':

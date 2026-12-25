@@ -4,6 +4,7 @@ import { can, clock, formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNI
 import { lang, t } from '../i18n.ts';
 import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
 import { ActionButton, Button, checkFields, Choice, Choices, Empty, Field, FileInput, FormDialog, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups, usePages, GroupBody } from '../ui.tsx';
+import { TelegramSettings } from './Telegram.tsx';
 
 /** Half hours of a working day. */
 const hours = () => Array.from({ length: 29 }, (_, index) => `${String(6 + Math.floor(index / 2)).padStart(2, '0')}:${index % 2 ? '30' : '00'}`).map((time) => [time, clock(time, lang())] as [string, string]);
@@ -11,7 +12,7 @@ const hours = () => Array.from({ length: 29 }, (_, index) => `${String(6 + Math.
 /** Each page has its own place in the menu. Everyone has an account page; the rest is for the owner. */
 export function SettingsPage({ tab }: { tab: string }) {
   const pages: Record<string, [string, () => React.ReactNode]> = {
-    ...(may('admin') ? { company: [t('Company'), Company], prices: [t('Price list'), Prices], staff: [t('Staff'), Staff], teams: [t('Teams'), Teams], history: [t('Activity'), Activity], backup: [t('Backup'), Backup] } : {}), account: [t('My account'), Account],
+    ...(may('admin') ? { company: [t('Company'), Company], prices: [t('Price list'), Prices], staff: [t('Staff'), Staff], teams: [t('Teams'), Teams], telegram: [t('Telegram'), TelegramSettings], history: [t('Activity'), Activity], backup: [t('Backup'), Backup] } : {}), account: [t('My account'), Account],
   };
   const [title, Content] = pages[tab] ?? Object.values(pages)[0];
   return <Page title={title}><Content /></Page>;
@@ -54,6 +55,7 @@ function Company() {
         <Choice label={t('Jobs that wait for the advance')} value={form.deposit_for} options={[['all', t('Every job')], ['gp', t('Only when designed by GP')]]} onChange={(value) => set({ deposit_for: value as Settings['deposit_for'] })} />
         <Field label={t('Default design fee (birr)')} hint={t('Used when designed by GP')}><MoneyInput value={form.design_fee || null} onChange={(value) => set({ design_fee: value ?? 0 })} /></Field>
         <Choice label={t('Reprints and extra material')} value={form.extra_material} options={[['ask', t('Ask first'), t('The manager or finance approves each one')], ['take', t('Take it and write why'), t('Work does not wait. The manager and finance are told.')]]} onChange={(value) => set({ extra_material: value as Settings['extra_material'] })} />
+        <Field label={t('Remind sales about Telegram after (minutes)')} hint={t('A customer who gets no answer for this long is on the Today page. After twice as long the sales manager is told too. Use 0 for no reminder.')}><NumberInput value={form.telegram_wait} onChange={(value) => set({ telegram_wait: value ?? 0 })} /></Field>
         <Choice label={t('Count the whole stock')} value={form.count_every} options={[['week', t('Every week')], ['month', t('Every month')], ['off', t('No reminder')]]} onChange={(value) => set({ count_every: value as Settings['count_every'] })} />
         {form.count_every !== 'off' && <><Field label={t('Counting day')} hint={form.count_every === 'month' ? t('The first one of each month') : undefined}><Select value={String(form.count_day)} options={[1, 2, 3, 4, 5, 6, 0].map((day) => [String(day), weekday(day, lang())] as [string, string])} onChange={(value) => set({ count_day: Number(value) })} /></Field>
           <Field label={t('Count from')}><Select value={form.count_from} options={hours()} onChange={(value) => set({ count_from: value })} /></Field>

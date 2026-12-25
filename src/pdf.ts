@@ -67,9 +67,9 @@ function pageEnds(blocks: { top: number; bottom: number }[], total: number, room
   return [...ends, total];
 }
 
-export async function downloadPaper(name: string): Promise<void> {
+export async function paperFile(name: string): Promise<Blob> {
   const paper = document.querySelector<HTMLElement>('.sheet');
-  if (!paper) return;
+  if (!paper) throw new Error('No paper');
   const { default: draw } = await import('html2canvas-pro');
   // A copy outside the window, at its real size: the one on the page may be hidden or made smaller.
   const holder = document.createElement('div');
@@ -99,14 +99,19 @@ export async function downloadPaper(name: string): Promise<void> {
       pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), width: page.width, height: page.height });
       from = end;
     }
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(pdfOf(pages, name));
-    link.download = `${name.replace(/[\\/:*?"<>|]/g, ' ')}.pdf`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    return pdfOf(pages, name);
   } finally {
     holder.remove();
   }
+}
+
+export const paperName = (name: string) => `${name.replace(/[\\/:*?"<>|]/g, ' ')}.pdf`;
+export async function downloadPaper(name: string): Promise<void> {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(await paperFile(name));
+  link.download = paperName(name);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }

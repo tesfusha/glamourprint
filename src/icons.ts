@@ -9,7 +9,7 @@ export {
   RiTranslate2 as Languages, RiListUnordered as List, RiLockLine as Lock, RiLogoutBoxRLine as LogOut, RiMenuLine as Menu, RiWhatsappLine as MessageCircle,
   RiSubtractLine as Minus, RiMore2Line as MoreVertical, RiBox3Line as Package, RiInboxArchiveLine as PackageCheck, RiPaletteLine as Palette, RiSidebarFoldLine as PanelLeftClose,
   RiSidebarUnfoldLine as PanelLeftOpen, RiPencilLine as Pencil, RiPhoneLine as Phone, RiAddLine as Plus, RiPrinterLine as Printer,
-  RiReceiptLine as Receipt, RiSaveLine as Save, RiSearchLine as Search, RiSendPlaneLine as Send, RiSettings3Line as Settings2, RiShareLine as Share2,
+  RiReceiptLine as Receipt, RiSaveLine as Save, RiSearchLine as Search, RiSendPlaneLine as Send, RiTelegramLine as Telegram, RiAttachment2 as Paperclip, RiFileLine as FileIcon, RiLinkM as LinkIcon, RiSettings3Line as Settings2, RiShareLine as Share2,
   RiShoppingCart2Line as ShoppingCart, RiLightbulbLine as Sparkles, RiPriceTag3Line as Tags, RiDeleteBinLine as Trash2, RiAlertLine as TriangleAlert,
   RiTruckLine as Truck, RiUpload2Line as Upload, RiUserSettingsLine as UserCog, RiUserLine as UserRound, RiGroupLine as Users, RiTeamLine as UsersRound,
   RiWallet3Line as Wallet, RiCloseLine as X, RiSunLine as Sun, RiMoonLine as Moon,

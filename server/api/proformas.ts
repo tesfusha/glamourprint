@@ -194,6 +194,32 @@ const NOT_APPROVED = 'The prices on this proforma are not approved yet';
 const askApproval = (db: Db, user: User, id: number, title: string, number: string) =>
   notify(db, user, 'proforma_approval', { title, link: `/proformas/${id}`, detail: number, ask: 'prices.set' });
 
+/** Sent, declined or a draft again. A proforma sent on Telegram comes here too. */
+export function setStatus(db: Db, user: User, id: number, body: Row) {
+  const row = load(db, id);
+  const status = choice(body, 'status', 'status', ['draft', 'sent', 'declined'] as const);
+  if (row.status === 'accepted') bad('This proforma is already closed. Duplicate it to make a new version.');
+  if (status === 'sent' && row.total <= 0) bad('Add prices before sending this proforma');
+  if (status === 'sent' && row.approval !== 'ok') bad(NOT_APPROVED);
+  const at = now();
+  update(db, 'proformas', id, {
+    status, updated_at: at, decided_at: status === 'declined' ? at : null,
+    ...(status === 'sent' ? { sent_at: at, sent_by: user.id } : status === 'draft' ? { sent_at: null, sent_by: null } : {}),
+    decline_reason: status === 'declined' ? text(body, 'reason', 'Reason', { required: true, max: 300 }) : '',
+  });
+  log(db, user.id, `Marked proforma ${row.number} as ${status}`, `/proformas/${id}`);
+  const page = `/proformas/${id}`;
+  if (status !== row.status) {
+    contactAnswered(db, page);
+    // Two days is enough time to read an offer, and an offer that ends sooner is asked about on its last day.
+    const ask = [addDays(todayInAddis(), 2), row.valid_until as string].sort()[0];
+    if (status === 'sent') recordContact(db, user, row.customer_id, `Sent proforma ${row.number}, ${money(row.total)} birr`, page, { kind: 'Message', follow_up_on: ask });
+    if (status === 'declined') recordContact(db, user, row.customer_id, `Declined proforma ${row.number}${body.reason ? `: ${text(body, 'reason', 'Reason', { max: 300 })}` : ''}`, page);
+  }
+  if (status !== 'draft') notify(db, user, status === 'sent' ? 'proforma_sent' : 'proforma_declined', { title: row.subject, link: `/proformas/${id}`, detail: status === 'declined' ? text(body, 'reason', 'Reason', { max: 300 }) : row.number, to: [row.created_by] });
+  return { id };
+}
+
 export function proformaRoutes(route: Route) {
   route('get', '/proformas', 'proformas.view', ({ db, query }) => {
     const today = todayInAddis();
@@ -257,30 +283,7 @@ export function proformaRoutes(route: Route) {
     return { id };
   });
 
-  route('post', '/proformas/:id/status', 'proformas.edit', ({ db, user, body, id }) => {
-    const row = load(db, id);
-    const status = choice(body, 'status', 'status', ['draft', 'sent', 'declined'] as const);
-    if (row.status === 'accepted') bad('This proforma is already closed. Duplicate it to make a new version.');
-    if (status === 'sent' && row.total <= 0) bad('Add prices before sending this proforma');
-    if (status === 'sent' && row.approval !== 'ok') bad(NOT_APPROVED);
-    const at = now();
-    update(db, 'proformas', id, {
-      status, updated_at: at, decided_at: status === 'declined' ? at : null,
-      ...(status === 'sent' ? { sent_at: at, sent_by: user.id } : status === 'draft' ? { sent_at: null, sent_by: null } : {}),
-      decline_reason: status === 'declined' ? text(body, 'reason', 'Reason', { required: true, max: 300 }) : '',
-    });
-    log(db, user.id, `Marked proforma ${row.number} as ${status}`, `/proformas/${id}`);
-    const page = `/proformas/${id}`;
-    if (status !== row.status) {
-      contactAnswered(db, page);
-      // Two days is enough time to read an offer, and an offer that ends sooner is asked about on its last day.
-      const ask = [addDays(todayInAddis(), 2), row.valid_until as string].sort()[0];
-      if (status === 'sent') recordContact(db, user, row.customer_id, `Sent proforma ${row.number}, ${money(row.total)} birr`, page, { kind: 'Message', follow_up_on: ask });
-      if (status === 'declined') recordContact(db, user, row.customer_id, `Declined proforma ${row.number}${body.reason ? `: ${text(body, 'reason', 'Reason', { max: 300 })}` : ''}`, page);
-    }
-    if (status !== 'draft') notify(db, user, status === 'sent' ? 'proforma_sent' : 'proforma_declined', { title: row.subject, link: `/proformas/${id}`, detail: status === 'declined' ? text(body, 'reason', 'Reason', { max: 300 }) : row.number, to: [row.created_by] });
-    return { id };
-  });
+  route('post', '/proformas/:id/status', 'proformas.edit', ({ db, user, body, id }) => setStatus(db, user, id, body));
 
   route('post', '/proformas/:id/duplicate', 'proformas.edit', ({ db, user, id }) => {
     const row = load(db, id);

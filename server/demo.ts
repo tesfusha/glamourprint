@@ -14,6 +14,7 @@ import { purchaseRoutes } from './api/purchases.ts';
 import { teamRoutes } from './api/team.ts';
 import { closingRoutes } from './api/closing.ts';
 import { countRoutes } from './api/counts.ts';
+import { receive } from './telegram.ts';
 import { randomBytes } from 'node:crypto';
 
 const birr = (value: number) => Math.round(value * 100);
@@ -323,6 +324,31 @@ export function seedDemo(db: Db) {
       });
       run(db, 'UPDATE services SET recipe = ? WHERE name = ?', JSON.stringify(recipe), service);
     }
+
+    // Telegram chats, as a sales desk sees them on an ordinary morning.
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    let message = 0;
+    /** Lines from oldest to newest: minutes ago, who wrote (1 is us), the text, and a file. */
+    const chat = (name: string, last: string, lines: [number, 0 | 1, string, string?][], owner_id: number | null = null) => {
+      for (const [minutes, out, words, file] of lines) {
+        const id = receive(db, {
+          peer: `user/2519000000${last}`, kind: 'user', name, phone: `0900 00 00 ${last}`, tg_id: ++message, outgoing: Boolean(out), text: words, sent_at: ago(minutes), old: true,
+          file: file ? { name: file, size: 184_000, mime: file.endsWith('.pdf') ? 'application/pdf' : 'image/png' } : null,
+        })!;
+        if (out) run(db, 'UPDATE tg_messages SET user_id = ? WHERE tg_id = ?', desk.id, message);
+        run(db, 'UPDATE tg_chats SET owner_id = ?, unread = CASE WHEN ? = 1 THEN 0 ELSE unread + 1 END WHERE id = ?', owner_id, out, id);
+      }
+    };
+    chat('Henok Assefa', '16', [
+      [2900, 0, 'ሰላም፣ ለንግድ ትርኢቱ የባነር ዋጋ ፈልጌ ነበር።'], [2880, 1, 'ሰላም አቶ ሄኖክ፣ ዛሬ ፕሮፎርማውን እናዘጋጃለን።'], [95, 0, 'እሺ፣ ፕሮፎርማው ደረሰ? ዛሬ መወሰን አለብን።'], [92, 0, 'ከ10 በላይ ካዘዝን ቅናሽ አለ?'],
+    ], desk.id);
+    chat('Tigist Alemu', '11', [
+      [1500, 0, 'ለበዓሉ ኩባያዎቹ ሎጎው ይሄ ነው።', 'coffee-logo.png'], [1490, 1, 'አመሰግናለሁ፣ ደርሶኛል። ዲዛይኑን ነገ እንልክልዎታለን።'], [48, 0, 'ወደ እርሻው ማድረስ ዋጋው ውስጥ አለ?'],
+    ], desk.id);
+    chat('Dr. Kaleb Tesfaye', '12', [[14, 0, 'እንደምን አደሩ። የካርዱ ስልክ ቁጥር ተቀይሯል፣ አዲሱን ልላክ?']]);
+    chat('Rahel Bekele', '13', [[300, 0, 'የካሌንደሩን ናሙና አየነው፣ በጣም ቆንጆ ነው!'], [290, 1, 'በጣም ደስ ይለናል! ማተም እንጀምራለን።'], [285, 1, 'እስከ አርብ ይደርሳል።']], desk.id);
+    chat('Nahom Girma', '14', [[1700, 1, 'ሰላም አቶ ናሆም፣ ባነሮቹ ተዘጋጅተዋል። መቼ ይወስዳሉ?'], [1690, 0, 'ነገ ጠዋት እመጣለሁ።'], [1685, 1, 'እሺ፣ እንጠብቅዎታለን።']], desk.id);
+    chat('Selamawit', '88', [[33, 0, 'ሰላም! የሰርግ ጥሪ ካርድ ታትማላችሁ? 200 ፍሬ ስንት ይሆናል?'], [32, 0, 'እንደዚህ አይነት ዲዛይን ነው የምፈልገው', 'invitation.png']]);
 
     // Only the sample is trimmed; the lock goes straight back on.
     db.exec('DROP TRIGGER activity_no_change; DROP TRIGGER activity_no_delete');

@@ -7,6 +7,8 @@ import { createApp } from './app.ts';
 import { hasUsers } from './auth.ts';
 import { openDb, type Db } from './db.ts';
 import { seedDemo } from './demo.ts';
+import { remind } from './telegram.ts';
+import { telegramAccount } from './telegram-client.ts';
 import { todayInAddis } from '../shared/domain.ts';
 
 const flag = (name: string) => process.argv.includes(`--${name}`);
@@ -45,7 +47,11 @@ if (!demo) {
 }
 
 const setupCode = randomBytes(4).toString('hex');
-const app = createApp(db, { demo, setupCode, files });
+// The demo has no passwords, so it never touches a real Telegram account.
+const telegram = demo ? undefined : telegramAccount(db, join(dataDir, 'telegram.key'));
+const app = createApp(db, { demo, setupCode, files, telegram });
+telegram?.start();
+setInterval(() => { try { remind(db); } catch (error) { console.error('Telegram reminder failed:', error); } }, 60_000).unref();
 if (dev) {
   const { createServer } = await import('vite');
   const vite = await createServer({ root, server: { middlewareMode: true }, appType: 'spa' });

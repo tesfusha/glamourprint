@@ -27,6 +27,9 @@ export function strings() {
   const catalog = loadCatalog();
   for (const product of catalog.products) for (const group of optionsOf(product, catalog).options) for (const name of [group.name, ...group.choices]) if (!/^[\d×. ]+( (mm|ml|oz|GB))?$/.test(name) && !/^(PDF|JPG|TIFF|A\d \(.*|SRA3 .*)$/.test(name)) add(name);
   [domain.ASK_LATER, domain.NOTHING].forEach(add);
+  // What went wrong on Telegram, and what its messages say in a corner of the screen.
+  for (const match of readFileSync('server/telegram-client.ts', 'utf8').matchAll(/return '([A-Z][^']+ [^']+)';/g)) add(match[1]);
+  for (const match of readFileSync('server/telegram.ts', 'utf8').matchAll(/toast: '([^']+)'/g)) add(match[1]);
   // Server messages, and the names slotted into them.
   for (const file of ['server/http.ts', 'server/auth.ts', 'server/app.ts', 'server/practice.ts', ...readdirSync('server/api').map((f) => `server/api/${f}`)]) {
     const source = readFileSync(file, 'utf8');

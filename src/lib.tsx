@@ -108,7 +108,8 @@ export function connectLive(): () => void {
       try {
         const payload = JSON.parse(event.data) as { type?: string; link?: string; toast?: string; vars?: Record<string, unknown> };
         window.dispatchEvent(new Event('data-changed'));
-        if (payload.type === 'notice' && payload.toast) {
+        // Nobody needs to be told about the page they are looking at.
+        if (payload.type === 'notice' && payload.toast && (payload.link !== location.pathname || document.hidden)) {
           const vars = Object.fromEntries(Object.entries(payload.vars ?? {}).map(([k, v]) => [k, typeof v === 'string' ? t(v) : v]));
           toast(t(payload.toast, vars as Row), { link: payload.link || undefined, kind: 'notice' });
         }

@@ -358,6 +358,22 @@ export const MIGRATIONS = [
     user_id INTEGER NOT NULL REFERENCES users(id), topic TEXT NOT NULL, topic_id INTEGER NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, topic, topic_id)
   );`,
+  // The customers' chats on Telegram. Files stay on Telegram; the account's own key lies outside the database.
+  `CREATE TABLE tg_account (id INTEGER PRIMARY KEY CHECK (id = 1), phone TEXT NOT NULL, secret TEXT NOT NULL, connected_at TEXT NOT NULL);
+  CREATE TABLE tg_chats (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, peer TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('user','group')),
+    name TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', customer_id INTEGER REFERENCES customers(id), owner_id INTEGER REFERENCES users(id),
+    last_text TEXT NOT NULL DEFAULT '', last_out INTEGER NOT NULL DEFAULT 0, last_at TEXT, unread INTEGER NOT NULL DEFAULT 0,
+    waiting_since TEXT, reminded INTEGER NOT NULL DEFAULT 0, closed_at TEXT, started_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE INDEX tg_chats_customer ON tg_chats(customer_id);
+  CREATE TABLE tg_messages (
+    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES tg_chats(id), tg_id INTEGER, outgoing INTEGER NOT NULL, user_id INTEGER REFERENCES users(id),
+    sender TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', file_name TEXT, file_size INTEGER, file_mime TEXT, proforma_id INTEGER REFERENCES proformas(id) ON DELETE SET NULL,
+    state TEXT NOT NULL DEFAULT 'sent' CHECK (state IN ('sending','sent','failed')), problem TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL,
+    UNIQUE (chat_id, tg_id)
+  );
+  CREATE INDEX tg_messages_chat ON tg_messages(chat_id, sent_at);`,
 ];
 const PAPERS_VERSION = 11;
 const TEMPLATES_VERSION = 3;

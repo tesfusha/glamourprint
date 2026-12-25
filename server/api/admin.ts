@@ -79,6 +79,13 @@ export function adminRoutes(route: Route) {
     if (can(user.role, 'jobs.edit')) todo.push(...all(db, `SELECT 'ask_client' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.stage = 'approval' AND j.cancelled_at IS NULL AND j.created_by = ? ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`, user.id));
     // The work waits on the shelf until sales has called.
     if (user.role === 'sales') todo.push(...all(db, `SELECT 'tell_ready' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || c.phone || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.stage = 'ready' AND j.cancelled_at IS NULL AND j.handover_at IS NULL ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`));
+    // A customer waits on Telegram. Whoever answers this customer sees it first, and the manager when it takes twice as long.
+    const wait = getSettings(db).telegram_wait;
+    if (wait && (user.role === 'sales' || user.role === 'manager')) {
+      const late = new Date(Date.now() - wait * (user.role === 'manager' ? 2 : 1) * 60_000).toISOString();
+      todo.push(...all(db, `SELECT 'answer_telegram' AS kind, 1 AS urgent, '/telegram/' || g.id AS link, COALESCE(c.name, g.name) AS title, g.last_text AS detail FROM tg_chats g LEFT JOIN customers c ON c.id = g.customer_id
+        WHERE g.kind = 'user' AND g.waiting_since <= ? AND (? = 'manager' OR g.owner_id IS NULL OR g.owner_id = ?) ORDER BY g.waiting_since LIMIT 60`, late, user.role, user.id));
+    }
     if (can(user.role, 'purchases.edit')) todo.push(...all(db, `SELECT 'fix_purchase' AS kind, '/purchases/' || p.id AS link, s.name || ', ' || p.number AS title, p.approval_note AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'rejected' AND p.cancelled_at IS NULL AND p.created_by = ? ORDER BY p.id LIMIT 60`, user.id));
     // A colleague who writes "urgent" beside a name lifts that work to the top, or puts it here until it is opened.
     const calls = all(db, `SELECT n.link, n.vars, n.detail, n.read_at, u.name AS actor FROM notifications n LEFT JOIN users u ON u.id = n.actor_id WHERE n.user_id = ? AND n.urgent = 1 AND n.notice = 'mention' ORDER BY n.id DESC LIMIT 200`, user.id);
@@ -162,6 +169,7 @@ export function adminRoutes(route: Route) {
       rows.push(...all(db, `SELECT 'Opportunity' AS kind, '/opportunities/' || o.id AS link, o.number || ' · ' || o.title AS title, c.name AS detail FROM opportunities o JOIN customers c ON c.id = o.customer_id
         WHERE o.number LIKE ? ESCAPE '\\' OR o.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' ORDER BY o.id DESC LIMIT 6`, like(q), like(q), like(q)));
     }
+    if (can(user.role, 'telegram')) rows.push(...all(db, `SELECT 'Telegram chat' AS kind, '/telegram/' || id AS link, name AS title, last_text AS detail FROM tg_chats WHERE name LIKE ? ESCAPE '\\\\' OR username LIKE ? ESCAPE '\\\\' ORDER BY last_at DESC LIMIT 6`, like(q), like(q)));
     if (can(user.role, 'stock.view')) rows.push(...search(all(db, "SELECT 'Material' AS kind, '/stock/' || id AS link, name AS title, location AS detail, category FROM materials WHERE active = 1 ORDER BY name"), q, (row) => `${row.title} ${row.category}`).slice(0, 6));
     if (can(user.role, 'purchases.view')) {
       rows.push(...all(db, `SELECT 'Supplier' AS kind, '/suppliers/' || id AS link, name AS title, phone AS detail FROM suppliers
@@ -185,6 +193,7 @@ export function adminRoutes(route: Route) {
       phone: text(body, 'phone', 'Phone', { max: 80 }), email: text(body, 'email', 'Email'), address: text(body, 'address', 'Address', { max: 300 }), website: text(body, 'website', 'Website'),
       logo, vat_rate: num(body, 'vat_rate', 'VAT rate', 0, 100), valid_days: Math.round(num(body, 'valid_days', 'Days valid', 1, 365)), deposit_percent: num(body, 'deposit_percent', 'Advance payment', 0, 100),
       deposit_for: body.deposit_for === 'gp' ? 'gp' : 'all',
+      telegram_wait: body.telegram_wait == null ? 30 : Math.round(num(body, 'telegram_wait', 'Minutes', 0, 1440)),
       extra_material: body.extra_material === 'take' ? 'take' : 'ask', count_every: body.count_every === 'week' || body.count_every === 'off' ? body.count_every : 'month',
       count_by: body.count_by == null ? null : (found(one(db, 'SELECT id, role FROM users WHERE id = ? AND active = 1', rowId(body, 'count_by', 'staff member')), 'This staff member').id as number),
       count_day: body.count_day == null ? 1 : Math.round(num(body, 'count_day', 'day', 0, 6)), count_from: readTime(body, 'count_from', '09:00'), count_to: readTime(body, 'count_to', '11:00'),

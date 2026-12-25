@@ -38,6 +38,13 @@ const START: Lesson = { key: 'start', title: 'Find your way around', steps: [
 
 export const LESSONS: Record<PracticePerson, Lesson[]> = {
   meron: [START,
+    { key: 'telegram', title: 'Answer a customer on Telegram', steps: [
+      { menu: '/telegram', say: 'Customers who write to the company on Telegram are all here. Open it.' },
+      { css: '.tg-row', click: true, say: 'The red time says how long the customer waits. Press the chat to read it.' },
+      { css: '.tg-ready button', click: true, say: 'Press this greeting. It is a text that is ready, and you can always write your own words instead.' },
+      { css: '.tg-write .go', click: true, saved: /^POST \/telegram\/\d+\/messages$/, say: 'Read it, change the words if you like, and press the arrow to send it.' },
+      { css: '.tg-messages', say: 'Your answer is on the right, and the customer’s words are on the left. This customer is invented and answers by itself.' },
+    ] },
     { key: 'request', title: 'A customer asks for printing', steps: [
       { menu: '/opportunities', say: 'What a customer asks for starts as an opportunity. Open the opportunities.' },
       { press: 'New opportunity', say: 'Press here to write down a new request.' },

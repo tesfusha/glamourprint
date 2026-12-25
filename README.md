@@ -117,6 +117,18 @@ The bell shows what is new. **For you** has mentions, approvals and work assigne
 
 They appear inside the app. Nothing is sent by email, SMS or Telegram.
 
+## Telegram
+
+Sales, the sales manager and the admin read and answer the customers' Telegram chats under Sales, Telegram.
+
+- A proforma goes out as a PDF with “Send on Telegram”, and is then marked as sent. It only goes to the customer it was made for, and only after the price is approved.
+- When a customer gets no answer for 30 minutes, sales is reminded. After an hour the sales manager is told too. Nobody is reminded at night or on Sunday. The admin changes the minutes in Settings, Company.
+- The demo and the practice have sample chats and an invented customer who answers. They never connect to Telegram.
+- To connect the real account, the admin gets an API ID and hash from my.telegram.org, then opens Settings, Telegram. Use the company's own number: everybody in sales reads its chats. Broadcast channels, bots and Telegram's own messages (which carry sign-in codes) are left out.
+- The server has to run all the time to hear new messages. A server that sleeps does not work for this.
+- Texts are kept in the database, files stay on Telegram. The key that opens the account's session is `data/telegram.key`. It is not in the backup, so after moving to another computer without it the account has to be connected again.
+- Telegram blocks accounts that write to many strangers, so at most 20 new conversations a day can be started.
+
 ## Who can do what
 
 | | Admin | Sales manager | Sales & front desk | Designer | Printing & production | Stock keeper | Finance |
