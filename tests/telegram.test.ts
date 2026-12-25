@@ -96,6 +96,15 @@ test('an answer goes out, ends the waiting, and a failure is kept with its reaso
   const lost = (await ok('sales', 'GET', `/telegram/${id}`)).messages.at(-1);
   assert.equal(lost.state, 'failed');
   assert.ok(chat(id).waiting_since, 'the customer still waits');
+  const failedList = await ok('sales', 'GET', '/telegram?show=failed');
+  assert.equal(failedList.failed, 1);
+  assert.ok(failedList.rows.some((row: Row) => row.id === id && row.failed === 1));
+  const unlinkedList = await ok('sales', 'GET', '/telegram?show=unlinked');
+  assert.ok(unlinkedList.unlinked >= 1 && unlinkedList.rows.every((row: Row) => row.customer_id == null));
+  const todaySales = await ok('sales', 'GET', '/today');
+  assert.ok(todaySales.telegram && todaySales.telegram.failed === 1 && todaySales.telegram.waiting >= 1);
+  const todayProd = await ok('production', 'GET', '/today');
+  assert.equal(todayProd.telegram, undefined);
   await ok('sales', 'POST', `/telegram/messages/${lost.id}/retry`, {});
   const { messages } = await ok('sales', 'GET', `/telegram/${id}`);
   assert.deepEqual(messages.filter((row: Row) => row.text === 'Again').map((row: Row) => row.state), ['sent']);

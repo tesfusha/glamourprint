@@ -28,12 +28,23 @@ export function telegramRoutes(route: Route, api: Router, db: Db, signedIn: (req
   route('get', '/telegram', 'telegram', ({ query }) => {
     const q = String(query.q ?? '').trim();
     const digits = q.replace(/\D/g, '').replace(/^0+/, '');
+    const filter = query.show === 'waiting'
+      ? "AND g.waiting_since IS NOT NULL AND g.kind = 'user'"
+      : query.show === 'unlinked'
+        ? "AND g.customer_id IS NULL AND g.kind = 'user'"
+        : query.show === 'failed'
+          ? "AND EXISTS (SELECT 1 FROM tg_messages m WHERE m.chat_id = g.id AND m.state = 'failed')"
+          : '';
     return {
       status: line?.status() ?? OFF,
-      rows: all(db, `SELECT g.*, c.name AS customer_name, u.name AS owner_name FROM tg_chats g LEFT JOIN customers c ON c.id = g.customer_id LEFT JOIN users u ON u.id = g.owner_id
+      rows: all(db, `SELECT g.*, c.name AS customer_name, u.name AS owner_name,
+        (SELECT COUNT(*) FROM tg_messages m WHERE m.chat_id = g.id AND m.state = 'failed') AS failed
+        FROM tg_chats g LEFT JOIN customers c ON c.id = g.customer_id LEFT JOIN users u ON u.id = g.owner_id
         WHERE (g.name LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR g.username LIKE ? ESCAPE '\\' OR (length(?) >= 3 AND g.phone LIKE ?) OR (? <> '' AND EXISTS (SELECT 1 FROM tg_messages m WHERE m.chat_id = g.id AND m.text LIKE ? ESCAPE '\\')))
-        ${query.show === 'waiting' ? "AND g.waiting_since IS NOT NULL AND g.kind = 'user'" : ''} ORDER BY g.last_at DESC, g.id DESC LIMIT 200`, like(q), like(q), like(q), digits, `%${digits}%`, q, like(q)).map(({ peer: _, key: __, ...chat }) => chat),
+        ${filter} ORDER BY g.last_at DESC, g.id DESC LIMIT 200`, like(q), like(q), like(q), digits, `%${digits}%`, q, like(q)).map(({ peer: _, key: __, ...chat }) => chat),
       waiting: one(db, "SELECT COUNT(*) AS n FROM tg_chats WHERE waiting_since IS NOT NULL AND kind = 'user'")!.n,
+      unlinked: one(db, "SELECT COUNT(*) AS n FROM tg_chats WHERE customer_id IS NULL AND kind = 'user'")!.n,
+      failed: one(db, "SELECT COUNT(DISTINCT chat_id) AS n FROM tg_messages WHERE state = 'failed'")!.n,
     };
   });
   // Small enough to ask for often: the number in the menu.

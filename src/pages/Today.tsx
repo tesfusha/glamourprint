@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, CheckCircle2, Circle, Phone } from '../icons.ts';
+import { Bell, CheckCircle2, Circle, Phone, Telegram } from '../icons.ts';
 import { daysBetween, ethiopianDate, formatDate, money, OPEN_STAGES, quantity, ROLES, STAGE_LABEL, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, send, session, toast, useApi, type Row } from '../lib.tsx';
@@ -34,6 +34,37 @@ function NewsFeed() {
         </>
       ) : (
         <Empty>{t('No updates yet.')}</Empty>
+      )}
+    </Panel>
+  );
+}
+
+function TelegramCard({ data }: { data: Row }) {
+  const rows: Row[] = data.rows ?? [];
+  const unread = Number(data.unread ?? 0);
+  const waiting = Number(data.waiting ?? 0);
+  const unlinked = Number(data.unlinked ?? 0);
+  const failed = Number(data.failed ?? 0);
+  return (
+    <Panel
+      className="tg-card"
+      title={<span className="feed-title"><Telegram size={18} aria-hidden /> {t('Telegram')}{unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}</span>}
+      side={<Link to="/telegram" className="small">{t('Open Telegram')}</Link>}
+    >
+      <div className="tg-summary-chips">
+        <Link to="/telegram?show=waiting" className={`tg-chip${waiting > 0 ? ' active' : ''}`}><span>{t('Waiting for an answer')}</span><strong className="num">{waiting}</strong></Link>
+        <Link to="/telegram?show=unlinked" className={`tg-chip${unlinked > 0 ? ' warn' : ''}`}><span>{t('Unlinked')}</span><strong className="num">{unlinked}</strong></Link>
+        {failed > 0 && <Link to="/telegram?show=failed" className="tg-chip bad"><span>{t('Failed')}</span><strong className="num">{failed}</strong></Link>}
+      </div>
+      {rows.length ? (
+        <ul className="rows">{rows.map((chat) => (
+          <li key={chat.id}>
+            <div><Link to={`/telegram/${chat.id}`}>{chat.customer_name ?? chat.name}</Link><span className="sub">{chat.last_text}</span></div>
+            <div className="side">{chat.unread > 0 ? <span className="badge" aria-label={t('{n} new', { n: chat.unread })}>{chat.unread}</span> : <Tag color="yellow">{t('Waiting for an answer')}</Tag>}</div>
+          </li>
+        ))}</ul>
+      ) : (
+        <Empty>{t('Every message has an answer')}</Empty>
       )}
     </Panel>
   );
@@ -309,6 +340,7 @@ export function Today() {
       )}
       {/* Panels fill whichever side has room, so neither side ends in an empty space. */}
       <div className="filled">
+          {data.telegram && <TelegramCard data={data.telegram} />}
           {(production || data.mine.length > 0) && <Panel title={t('Your jobs')}>{data.mine.length ? <JobRows rows={data.mine} /> : <Empty>{t('No jobs are assigned to you right now')}</Empty>}</Panel>}
           <Panel title={t('Late or due by tomorrow')}>{data.due.length ? <JobRows rows={data.due} /> : <Empty>{t('Nothing is due before the day after tomorrow')}</Empty>}</Panel>
           {may('stock.view') && <Panel title={t('Low stock')} side={may('purchases.edit') && data.low.length > 0 ? <Link to="/purchases/new?low=1" className="small">{t('Order low stock')}</Link> : <Link to="/stock" className="small">{t('All stock')}</Link>}>{data.low.length ? (
