@@ -1356,4 +1356,11 @@ export const am: Record<string, string> = {
   'Your answer is on the right, and the customer’s words are on the left. This customer is invented and answers by itself.': 'የእርስዎ መልስ በቀኝ፣ የደንበኛው ደግሞ በግራ ነው። ይህ ደንበኛ ለሙከራ የተፈጠረ ስለሆነ በራሱ ይመልሳል።',
   'This proforma has expired. Change its last valid day first.': 'የዚህ ፕሮፎርማ ጊዜ አልፏል። መጀመሪያ የሚያበቃበትን ቀን ይቀይሩ።',
   'Language of the message': 'የመልእክቱ ቋንቋ',
+  'Unlinked': 'ያልተገናኙ',
+  'Failed': 'ያልተላኩ',
+  'Link a customer to send proformas.': 'ፕሮፎርማ ለመላክ ከደንበኛ ጋር ያገናኙት።',
+  'Open Telegram': 'ቴሌግራምን ክፈት',
+  'Every message has an answer': 'ሁሉም መልእክቶች ተመልሰዋል',
+  'No unlinked chats': 'ያልተገናኘ ቻት የለም',
+  'No failed messages': 'ያልተላከ መልእክት የለም',
 };

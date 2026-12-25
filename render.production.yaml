@@ -1,0 +1,27 @@
+# Production setup on Render with persistent storage for real data and Telegram.
+# Unlike render.yaml (free practice demo), this runs normal mode without --demo
+# and mounts a persistent disk so the SQLite database, uploaded designs, backups,
+# and telegram.key survive restarts and deploys.
+#
+# Before deploying, switch the GitHub repository to private.
+services:
+  - type: web
+    name: glamour-erp
+    runtime: node
+    plan: starter
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci && npm run build
+    startCommand: node server/index.ts
+    healthCheckPath: /
+    disk:
+      name: glamour-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /var/data

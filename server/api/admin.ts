@@ -101,6 +101,15 @@ export function adminRoutes(route: Route) {
     const weight = (row: Row) => (row.urgent ? 0 : row.day && row.kind !== 'close_day' && row.day <= today ? 1 : 2);
     todo.sort((x, y) => weight(x) - weight(y));
     result.todo = todo;
+    if (can(user.role, 'telegram')) {
+      result.telegram = {
+        unread: one(db, 'SELECT COUNT(*) AS n FROM tg_chats WHERE unread > 0')!.n,
+        waiting: one(db, "SELECT COUNT(*) AS n FROM tg_chats WHERE waiting_since IS NOT NULL AND kind = 'user'")!.n,
+        unlinked: one(db, "SELECT COUNT(*) AS n FROM tg_chats WHERE customer_id IS NULL AND kind = 'user'")!.n,
+        failed: one(db, "SELECT COUNT(DISTINCT chat_id) AS n FROM tg_messages WHERE state = 'failed'")!.n,
+        rows: all(db, "SELECT g.id, g.name, c.name AS customer_name, g.last_text, g.last_at, g.unread, g.waiting_since FROM tg_chats g LEFT JOIN customers c ON c.id = g.customer_id WHERE g.unread > 0 OR (g.waiting_since IS NOT NULL AND g.kind = 'user') ORDER BY g.waiting_since IS NULL, g.last_at DESC LIMIT 5"),
+      };
+    }
     if (can(user.role, 'proformas.view')) {
       result.waiting = all(db, `SELECT p.id, p.number, p.subject, p.valid_until, p.total, p.status, c.name AS customer_name, c.phone AS customer_phone FROM proformas p JOIN customers c ON c.id = p.customer_id
         WHERE p.status = 'sent' ORDER BY p.valid_until LIMIT 8`);

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, CheckCheck, ChevronLeft, CircleAlert, Clock, Download, FileIcon, FileText, LinkIcon, Paperclip, Plus, Send, Telegram } from '../icons.ts';
 import { DESIGN_FILE_MB, formatDate, money } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
-import { apiAddress, Link, may, navigate, params, send, settings, toast, upload, useApi, useDebounced, type Row } from '../lib.tsx';
+import { apiAddress, Link, may, navigate, params, send, settings, toast, upload, useApi, useDebounced, useLocation, type Row } from '../lib.tsx';
 import { ActionButton, Button, Dialog, Field, FormDialog, Loading, Page, Panel, PasswordInput, Picker, SearchBox, Tabs, Tag } from '../ui.tsx';
 import { paperFile, paperName } from '../pdf.ts';
 
@@ -25,9 +25,14 @@ function waited(chat: Row): string {
 const typed = new Map<number, string>();
 
 export function TelegramPage({ id }: { id: number }) {
+  const { query } = useLocation();
   const [q, setQ] = useState('');
-  const [show, setShow] = useState('');
+  const [show, setShow] = useState(() => query.get('show') ?? '');
   const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    const requested = query.get('show');
+    if (requested !== null) setShow(requested);
+  }, [query.get('show')]);
   const { data, error } = useApi(`/telegram${params({ q: useDebounced(q), show })}`, 20_000);
   const box = useRef<HTMLDivElement>(null);
   // The chat fills the window exactly, whatever stands above it, so only the messages scroll.
@@ -38,9 +43,16 @@ export function TelegramPage({ id }: { id: number }) {
     return () => window.removeEventListener('resize', fit);
   });
   if (!data) return <Page title={t('Telegram')}><Loading error={error} /></Page>;
-  const { status, rows, waiting } = data;
+  const { status, rows, waiting, unlinked = 0, failed = 0 } = data;
   const on = status.state === 'on' || status.state === 'sample';
   if (!on && !rows.length && !q && !show) return <Page title={t('Telegram')}><Connect status={status} /></Page>;
+  const tabOptions: [string, React.ReactNode][] = [
+    ['', t('All')],
+    ['waiting', <>{t('Waiting for an answer')} <span className="num">{waiting || ''}</span></>],
+    ['unlinked', <>{t('Unlinked')} <span className="num">{unlinked || ''}</span></>],
+  ];
+  if (failed > 0 || show === 'failed') tabOptions.push(['failed', <>{t('Failed')} <span className="num">{failed || ''}</span></>]);
+  const emptyText = q ? t('No chat matches') : show === 'waiting' ? t('Everybody has an answer') : show === 'unlinked' ? t('No unlinked chats') : show === 'failed' ? t('No failed messages') : t('No chats yet');
   return (
     <Page title={t('Telegram')} actions={on ? <Button kind="primary" icon={Plus} onClick={() => setStarting(true)}>{t('Write to a customer')}</Button> : undefined}>
       {status.state === 'sample' && <p className="lead">{t('Sample chats with invented customers. Nothing is sent to the real Telegram.')}</p>}
@@ -48,7 +60,7 @@ export function TelegramPage({ id }: { id: number }) {
       <div ref={box} className={id ? 'tg open' : 'tg'}>
         <section className="tg-list" aria-label={t('Chats')}>
           <div className="tg-tools"><SearchBox value={q} onChange={setQ} placeholder={t('Name, phone or a word')} />
-            <Tabs label={t('Show')} value={show} onChange={setShow} options={[['', t('All')], ['waiting', <>{t('Waiting for an answer')} <span className="num">{waiting || ''}</span></>]]} /></div>
+            <Tabs label={t('Show')} value={show} onChange={setShow} options={tabOptions} /></div>
           <nav className="tg-rows" aria-label={t('Chats')}>
             {rows.map((chat: Row) => {
               const late = waited(chat);
@@ -56,11 +68,11 @@ export function TelegramPage({ id }: { id: number }) {
                 <Link key={chat.id} to={`/telegram/${chat.id}`} className="tg-row" aria-current={chat.id === id ? 'true' : undefined}>
                   <Face name={chat.name} id={chat.id} /><strong>{nameOf(chat)}</strong><time>{when(chat.last_at)}</time>
                   <span className="last">{chat.last_out ? `${t('You')}: ` : ''}{chat.last_text}</span>
-                  {late ? <span className="late" title={t('Waiting for an answer')}>{late}</span> : chat.unread ? <span className="badge" aria-label={t('{n} new', { n: chat.unread })}>{chat.unread}</span> : <span />}
+                  {chat.failed > 0 ? <span className="late" title={t('Not sent')}>{t('Not sent')}</span> : late ? <span className="late" title={t('Waiting for an answer')}>{late}</span> : chat.unread ? <span className="badge" aria-label={t('{n} new', { n: chat.unread })}>{chat.unread}</span> : <span />}
                 </Link>
               );
             })}
-            {!rows.length && <p className="empty">{q ? t('No chat matches') : show ? t('Everybody has an answer') : t('No chats yet')}</p>}
+            {!rows.length && <p className="empty">{emptyText}</p>}
           </nav>
         </section>
         {id ? <Chat key={id} id={id} /> : <section className="tg-chat"><div className="tg-none">{t('Choose a chat to read and answer')}</div></section>}
@@ -75,6 +87,7 @@ function Chat({ id }: { id: number }) {
   const [text, setText] = useState(() => typed.get(id) ?? '');
   const [busy, setBusy] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [readyLang, setReadyLang] = useState<'am' | 'en'>('am');
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -117,31 +130,44 @@ function Chat({ id }: { id: number }) {
     try { await upload(`/telegram/${id}/file${params({ name: file.name, text: words.slice(0, 1000) })}`, file); setText(''); } catch (problem) { toast((problem as Error).message); }
     setBusy(false);
   }
-  const ready: [string, string][] = [
+  const ready: [string, string][] = readyLang === 'am' ? [
     [t('Greeting'), `ሰላም ${person}፣ ${settings().company_name} ነው። ምን እንርዳዎት?`],
     [t('Did you see the proforma?'), `ሰላም ${person}፣ የላክንልዎትን ፕሮፎርማ አይተውታል? ጥያቄ ካለ እዚሁ ይጻፉልን።`],
     [t('Your order is ready'), `ሰላም ${person}፣ ትዕዛዝዎ ተዘጋጅቷል። ${settings().pickup_hours} መውሰድ ይችላሉ።`],
     [t('Thank you'), `እናመሰግናለን ${person}!`],
+  ] : [
+    [t('Greeting'), `Hello ${person}, this is ${settings().company_name}. How can we help you?`],
+    [t('Did you see the proforma?'), `Hello ${person}, did you get a chance to review the proforma we sent? Let us know if you have any questions.`],
+    [t('Your order is ready'), `Hello ${person}, your order is ready for pickup. ${settings().pickup_hours}`],
+    [t('Thank you'), `Thank you ${person}!`],
   ];
+  const opportunityUrl = (msgId?: number) => `/opportunities/new${params({ tg: String(id), customer: customer ? String(customer.id) : '', msg: msgId ? String(msgId) : '' })}`;
   let day = '';
   return (
-    <section className="tg-chat" aria-label={nameOf({ ...chat, customer_name: customer?.name })}>
+    <section className="tg-chat view-enter" aria-label={nameOf({ ...chat, customer_name: customer?.name })}>
       <header className="tg-head"><button type="button" className="icon-button back-to-list" aria-label={t('Chats')} onClick={() => navigate('/telegram')}><ChevronLeft size={22} /></button>
         <Face name={chat.name} id={chat.id} /><div><strong>{chat.name}</strong><span className="sub">{customer ? customer.name : chat.kind === 'group' ? t('Group') : chat.phone ? `+${chat.phone}` : chat.username ? `@${chat.username}` : t('Not a customer yet')}</span></div>
-        {customer ? <Button onClick={() => navigate(`/customers/${customer.id}`)}>{t('Customer')}</Button> : chat.kind === 'user' && <Button icon={LinkIcon} onClick={() => setLinking(true)}>{t('Who is this?')}</Button>}</header>
+        {may('opportunities.edit') && <button type="button" className="icon-button" aria-label={t('New opportunity')} title={t('New opportunity')} onClick={() => navigate(opportunityUrl())}><Plus size={20} /></button>}
+        {customer && <Button onClick={() => navigate(`/customers/${customer.id}`)}>{t('Customer')}</Button>}</header>
+      {!customer && chat.kind === 'user' && <div className="tg-info tg-unlinked"><CircleAlert size={16} aria-hidden /><span>{t('Link a customer to send proformas.')}</span><span style={{ flex: 1 }} /><Button icon={LinkIcon} onClick={() => setLinking(true)}>{t('Who is this?')}</Button></div>}
       {late && <div className="tg-info waits"><Clock size={16} aria-hidden /><span>{t('Waiting for an answer for {time}', { time: late })}</span><span style={{ flex: 1 }} /><ActionButton run={() => send('POST', `/telegram/${id}/close`)}>{t('No answer needed')}</ActionButton></div>}
-      {proformas.length > 0 && on && <div className="tg-info">{proformas.slice(0, 2).map((row: Row) => <Button key={row.id} icon={FileText} onClick={() => navigate(`/proformas/${row.id}?telegram=1`)}>{row.status === 'sent' ? t('Send again') : t('Send the proforma')}: {row.number} · {money(row.total)}</Button>)}</div>}
+      {proformas.length > 0 && on && <div className="tg-info tg-proformas">{proformas.slice(0, 3).map((row: Row) => <Button key={row.id} icon={FileText} onClick={() => navigate(`/proformas/${row.id}?telegram=1`)}>{row.status === 'sent' ? t('Send again') : t('Send the proforma')}: {row.number} · {money(row.total)}</Button>)}</div>}
       <div className="tg-messages" ref={list} role="log" onScroll={() => { const { scrollTop, scrollHeight, clientHeight } = list.current!; low.current = scrollHeight - scrollTop - clientHeight < 80; }}>
         {messages.map((message) => {
           const next = dayOf(message.sent_at);
           const head = next !== day ? <span className="tg-day">{next === today() ? t('Today') : formatDate(next, lang())}</span> : null;
           day = next;
-          return [head && <div key={`d${message.id}`} style={{ display: 'contents' }}>{head}</div>, <Bubble key={message.id} message={message} on={on} />];
+          return [head && <div key={`d${message.id}`} style={{ display: 'contents' }}>{head}</div>, <Bubble key={message.id} message={message} on={on} makeUrl={!message.outgoing && message.text && may('opportunities.edit') ? opportunityUrl(message.id) : undefined} />];
         })}
         {!messages.length && <p className="tg-day">{t('No messages yet. Write the first one.')}</p>}
       </div>
       {on ? <>
-        {!text && <div className="tg-ready" role="group" aria-label={t('Ready texts')}>{ready.map(([label, words]) => <button key={label} type="button" onClick={() => { setText(words); field.current?.focus(); }}>{label}</button>)}</div>}
+        {!text && (
+          <div className="tg-ready" role="group" aria-label={t('Ready texts')}>
+            <button type="button" className="tg-lang" aria-label={t('Language of the message')} onClick={() => setReadyLang((prev) => (prev === 'am' ? 'en' : 'am'))}>{readyLang === 'am' ? 'አማ' : 'EN'}</button>
+            {ready.map(([label, words]) => <button key={label} type="button" onClick={() => { setText(words); field.current?.focus(); }}>{label}</button>)}
+          </div>
+        )}
         <form className="tg-write" onSubmit={(event) => { event.preventDefault(); write(); }}>
           <input ref={picker} type="file" hidden onChange={(event) => { attach(event.target.files?.[0]); event.target.value = ''; }} />
           <button type="button" className="icon-button" aria-label={t('Send a file')} title={t('Send a file')} disabled={busy} onClick={() => picker.current?.click()}><Paperclip size={20} /></button>
@@ -154,7 +180,7 @@ function Chat({ id }: { id: number }) {
   );
 }
 
-function Bubble({ message, on }: { message: Row; on: boolean }) {
+function Bubble({ message, on, makeUrl }: { message: Row; on: boolean; makeUrl?: string }) {
   const [failed, setFailed] = useState(false);
   const open = message.tg_id && on ? apiAddress(`/telegram/messages/${message.id}/file`) : undefined;
   const picture = open && !failed && (/^image\/(png|jpeg|webp|gif)$/.test(message.file_mime ?? '') || /\.(png|jpe?g)$/i.test(message.file_name ?? ''));
@@ -165,6 +191,7 @@ function Bubble({ message, on }: { message: Row; on: boolean }) {
         : open ? <a className="tg-file" href={open} target="_blank" rel="noreferrer"><FileIcon size={20} aria-hidden />{message.file_name}<Download size={16} aria-hidden /></a> : <span className="tg-file"><FileIcon size={20} aria-hidden />{message.file_name}</span>)}
       {message.text && <p>{message.text}</p>}
       <footer>
+        {makeUrl && <Link className="tg-msg-link" to={makeUrl}>{t('New opportunity')}</Link>}
         {message.proforma_id && <Link to={`/proformas/${message.proforma_id}`}>{t('Proforma')}</Link>}
         {message.state === 'failed' && <><CircleAlert aria-hidden /><span className="bad-text">{t('Not sent')}{message.problem ? `: ${t(message.problem)}` : ''}</span>{!message.file_name && on && <ActionButton kind="quiet" run={() => send('POST', `/telegram/messages/${message.id}/retry`)}>{t('Try again')}</ActionButton>}</>}
         {message.user_name && <span>{message.user_name}</span>}<time>{time(message.sent_at)}</time>

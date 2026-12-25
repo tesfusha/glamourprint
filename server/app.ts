@@ -79,7 +79,7 @@ export function createApp(db: Db, options: AppOptions = {}): express.Express {
       settings: user ? { company_name, logo, ...rest } : { company_name, logo },
       needs_code: !isLocal(req),
       practice: options.practice?.person ?? null,
-      demo: options.demo ? all(db, "SELECT id, name, role FROM users ORDER BY instr('owner manager sales production stock finance', role), id") : null,
+      demo: options.demo ? all(db, "SELECT id, name, role FROM users ORDER BY instr('owner manager sales designer production stock finance', role), id") : null,
     };
   };
 

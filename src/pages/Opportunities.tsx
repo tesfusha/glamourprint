@@ -101,6 +101,28 @@ export function OpportunityEditor({ id }: { id: number }) {
   };
   usePresetCustomer(id ? 0 : Number(query.get('customer')), (preset) => { unsaved.expect(); setCustomer(preset); });
   useEffect(() => {
+    const tgId = !id ? Number(query.get('tg')) : 0;
+    if (!tgId) return;
+    const msgId = Number(query.get('msg'));
+    const hasPresetCustomer = Boolean(Number(query.get('customer')));
+    get(`/telegram/${tgId}`).then(({ chat, customer: linked, messages }) => {
+      const incoming = (messages as Row[]).filter((row) => !row.outgoing && row.text?.trim());
+      const picked = msgId ? incoming.filter((row) => row.id === msgId) : incoming.slice(-3);
+      const body = picked.map((row) => String(row.text).trim()).join('\n\n').slice(0, 4000);
+      if (!hasPresetCustomer) {
+        if (linked) setCustomer({ id: linked.id, name: linked.name, phone: linked.phone });
+        else if (chat.kind === 'user') setCustomer({ id: 0, name: '', fresh: { name: chat.name, contact_person: chat.name, phone: chat.phone ? `+${chat.phone}` : '', alt_phone: '', email: '', tin: '', address: '', source: 'Telegram', notes: '' } });
+      }
+      if (body) {
+        setDetailsAuto(false);
+        setForm((old) => ({ ...old, source: old.source || 'Telegram', details: old.details || body }));
+      } else {
+        setForm((old) => ({ ...old, source: old.source || 'Telegram' }));
+      }
+      unsaved.expect();
+    }, () => {});
+  }, [id]);
+  useEffect(() => {
     if (!id) return;
     get(`/opportunities/${id}`).then(({ opportunity: row, items }) => {
       setCustomer({ id: row.customer_id, name: row.customer_name, phone: row.customer_phone });
