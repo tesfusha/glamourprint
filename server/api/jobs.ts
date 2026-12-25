@@ -118,6 +118,7 @@ export function jobRoutes(route: Route) {
   route('get', '/jobs', 'jobs.view', ({ db, user, query }) => {
     const shows: Record<string, string> = {
       open: "j.cancelled_at IS NULL AND j.stage <> 'delivered'", delivered: "j.cancelled_at IS NULL AND j.stage = 'delivered'", cancelled: 'j.cancelled_at IS NOT NULL',
+      ...(can(user.role, 'money.view') ? { unpaid: "j.cancelled_at IS NULL AND j.stage IN ('ready', 'delivered') AND m.balance > 0" } : {}),
     };
     const where = `WHERE ${shows[query.show] ?? shows.open} AND (j.number LIKE ? ESCAPE '\\' OR j.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')
       ${query.mine ? 'AND j.assigned_to = ?' : ''}`;
@@ -126,7 +127,7 @@ export function jobRoutes(route: Route) {
     const settings = getSettings(db);
     return {
       rows: all(db, `${JOB_LIST} ${where} ORDER BY ${order} LIMIT 400`, ...args).map((row) => hideMoney({ ...row, ...depositState(settings, row) }, user)),
-      count: one(db, `SELECT COUNT(*) AS n FROM jobs j JOIN customers c ON c.id = j.customer_id ${where}`, ...args)!.n,
+      count: one(db, `SELECT COUNT(*) AS n FROM jobs j JOIN customers c ON c.id = j.customer_id JOIN job_money m ON m.job_id = j.id ${where}`, ...args)!.n,
     };
   });
 
@@ -152,7 +153,7 @@ export function jobRoutes(route: Route) {
       taken,
       designs: designsOf(db, id),
       expected_materials: parseExpected(job.expected_materials),
-      shortages: jobShortages(db, user, job),
+      shortages: can(user.role, 'stock.view') ? jobShortages(db, user, job) : [],
       watching,
       watchers,
       requests: all(db, `SELECT r.*, a.name, a.unit, u.name AS user_name, d.name AS decided_by_name FROM material_requests r JOIN materials a ON a.id = r.material_id LEFT JOIN users u ON u.id = r.created_by LEFT JOIN users d ON d.id = r.decided_by WHERE r.job_id = ? ORDER BY r.id DESC`, id),
@@ -222,7 +223,7 @@ export function jobRoutes(route: Route) {
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
     if (body.from && body.from !== job.stage) throw new HttpError(409, 'This job has already moved to {stage}', { vars: { stage: STAGE_LABEL[job.stage as Stage] } });
     if (to === job.stage) return { id };
-    if (!mayMoveTo(user.role, job.stage, to)) bad('Production says when the work is printed and finished');
+    if (!mayMoveTo(user.role, job.stage, to)) bad(user.role === 'designer' ? 'A designer only finishes the design' : 'Production says when the work is printed and finished');
     if (job.stage === 'delivered' && !can(user.role, 'jobs.edit')) bad('Only the admin, sales manager or front desk can reopen a delivered job');
     const at = now();
     let client: Row = {};
@@ -340,7 +341,7 @@ export function jobRoutes(route: Route) {
     return { id };
   });
 
-  route('post', '/jobs/:id/send-design', 'jobs.move', ({ db, user, body, id }) => {
+  route('post', '/jobs/:id/send-design', 'jobs.assign', ({ db, user, body, id }) => {
     const job = loadJob(db, id);
     if (job.cancelled_at) bad('This job is cancelled. Restore it first.');
     refuseUnapproved(job);
@@ -443,7 +444,7 @@ export function jobRoutes(route: Route) {
     return { id };
   });
 
-  route('post', '/jobs/:id/assign', 'jobs.move', ({ db, user, body, id }) => {
+  route('post', '/jobs/:id/assign', 'jobs.assign', ({ db, user, body, id }) => {
     const job = loadJob(db, id);
     const staff = body.assigned_to == null ? null : found(one(db, 'SELECT id, name FROM users WHERE id = ? AND active = 1', rowId(body, 'assigned_to', 'staff member')), 'This staff member');
     if (staff?.id === job.assigned_to) return { id };

@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Bell, CheckCircle2, Circle, Phone } from '../icons.ts';
 import { daysBetween, ethiopianDate, formatDate, money, OPEN_STAGES, quantity, ROLES, STAGE_LABEL, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, send, session, toast, useApi, type Row } from '../lib.tsx';
-import { ActionButton, ColourBar, Empty, Loading, Page, Pager, Panel, ProformaTag, PurchaseTag, Tag, Urgent } from '../ui.tsx';
+import { ActionButton, ColourBar, Empty, Loading, Page, Panel, ProformaTag, PurchaseTag, Tag, Urgent, Few, useFew } from '../ui.tsx';
 import { NoticeRow } from './Notifications.tsx';
 import { PracticeButton } from '../practice.tsx';
 
@@ -15,16 +15,11 @@ function greetingFor(name: string): string {
   return t('Welcome back, {name}', { name });
 }
 
-const FEED_SIZE = 3;
-function NewsFeed({ userId }: { userId: number }) {
+function NewsFeed() {
   const { data } = useApi('/notifications?show=me');
-  const [page, setPage] = useState(1);
-  useEffect(() => { setPage(1); }, [userId]);
   const rows: Row[] = data?.rows ?? [];
+  const { shown, more } = useFew(rows);
   const unread = Number(data?.direct ?? 0);
-  const totalPages = Math.max(1, Math.ceil(rows.length / FEED_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const shown = rows.slice((safePage - 1) * FEED_SIZE, safePage * FEED_SIZE);
   if (!data) return null;
   return (
     <Panel
@@ -35,7 +30,7 @@ function NewsFeed({ userId }: { userId: number }) {
       {shown.length ? (
         <>
           <ul className="rows feed-list">{shown.map((row) => <NoticeRow key={row.id} row={row} />)}</ul>
-          <Pager page={safePage} pages={totalPages} onPage={setPage} />
+          {more}
         </>
       ) : (
         <Empty>{t('No updates yet.')}</Empty>
@@ -52,16 +47,16 @@ export function Due({ day, done }: { day: string; done?: boolean }) {
 }
 function JobRows({ rows }: { rows: Row[] }) {
   return (
-    <ul className="rows">{rows.map((job) => (
+    <Few rows={rows as Row[]}>{(shown) => <ul className="rows">{shown.map((job) => (
       <li key={job.id}><div><Link to={`/jobs/${job.id}`}>{job.title}</Link> {job.urgent ? <Urgent /> : null}<span className="sub">{job.customer_name} · {job.number}</span></div>
         <div className="side"><Due day={job.due_date} /><span className="sub"><ColourBar stage={job.stage} /></span></div></li>
-    ))}</ul>
+    ))}</ul>}</Few>
   );
 }
 
 // What the person has to do, and the word on the button-like tag beside it.
 const TODO: Record<string, string> = {
-  mention: 'Read and answer', handover: 'Answer about the handover', collect_credit: 'Ask for the payment', credit_late: 'Credit not paid in time', fix_design: 'Change the design', ask_client: 'Show the design to the customer', price: 'Set the price', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved', approve_job: 'Approve the prices', fix_job: 'Prices sent back', confirm_payment: 'Confirm the payment', approve_extra: 'Approve extra material', close_day: 'Close the day', check_count: 'Check the count', count_stock: 'Count the stock', count_late: 'The stock count is late', give_material: 'Write down what you gave',
+  mention: 'Read and answer', handover: 'Answer about the handover', collect_credit: 'Ask for the payment', credit_late: 'Credit not paid in time', fix_design: 'Change the design', ask_client: 'Show the design to the customer', price: 'Set the price', send_price: 'Send the saved price', tell_ready: 'Tell the customer it is ready', approve_proforma: 'Approve the prices', approve_purchase: 'Approve the purchase', quote: 'Send the proforma', fix_proforma: 'Prices sent back', fix_purchase: 'Purchase not approved', approve_job: 'Approve the prices', fix_job: 'Prices sent back', confirm_payment: 'Confirm the payment', approve_extra: 'Approve extra material', close_day: 'Close the day', check_count: 'Check the count', count_stock: 'Count the stock', count_late: 'The stock count is late', give_material: 'Write down what you gave',
 };
 const shortDay = (day: string) => new Intl.DateTimeFormat(lang() === 'am' ? 'am-ET-u-ca-gregory' : 'en-GB', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 const compactBirr = (santim: number) => {
@@ -255,19 +250,16 @@ function PipelineChart({ funnel }: { funnel: Row }) {
   );
 }
 
-const WAITING_SIZE = 5;
 /** What only this person can move on, urgent first, a few at a time. */
 function Waiting({ rows }: { rows: Row[] }) {
-  const [page, setPage] = useState(1);
-  const pages = Math.ceil(rows.length / WAITING_SIZE);
-  const at = Math.min(page, pages);
+  const { shown, more } = useFew(rows);
   const name = (row: Row) => (row.kind === 'count_stock' ? t('Stock count') : row.kind === 'close_day' ? formatDate(row.day, lang()) : row.title);
   return (
     <Panel className="todo" title={<span className="feed-title">{t('Waiting for you')}<span className="muted num">{rows.length}</span></span>}>
-      <ul className="rows">{rows.slice((at - 1) * WAITING_SIZE, at * WAITING_SIZE).map((row) => (
+      <ul className="rows">{shown.map((row) => (
         <li key={row.kind + row.link}><div><Link to={row.link}>{name(row)}</Link> {row.urgent ? <Urgent /> : null}<span className="sub">{row.detail}</span></div>
           <div className="side"><Tag color="yellow">{t(TODO[row.kind])}</Tag>{row.day && row.kind !== 'close_day' && <span className="sub"><Due day={row.day} /></span>}</div></li>))}</ul>
-      <Pager page={at} pages={pages} onPage={setPage} />
+      {more}
     </Panel>
   );
 }
@@ -284,7 +276,7 @@ export function Today() {
     [data.setup.stock, t('Enter the materials in stock'), '/stock'],
     [data.setup.staff, t('Add your staff'), '/settings/staff'],
   ] : [];
-  const production = user!.role === 'production';
+  const production = user!.role === 'production' || user!.role === 'designer';
   const todayStr = new Intl.DateTimeFormat(lang() === 'am' ? 'am-ET' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Africa/Addis_Ababa' }).format(new Date());
   const ecDate = ethiopianDate(todayInAddis(), lang());
   return (
@@ -298,7 +290,7 @@ export function Today() {
       </section>
       {/* What only this person can move on comes before the news and the charts. */}
       {data.todo.length > 0 && <Waiting rows={data.todo} />}
-      <NewsFeed userId={user!.id} />
+      <NewsFeed key={user!.id} />
       <nav className="strip" aria-label={t('Work in progress')}>
         {OPEN_STAGES.map((stage) => {
           const { jobs = 0, late = 0 } = data.stages[stage] ?? {};
@@ -319,16 +311,16 @@ export function Today() {
       <div className="filled">
           {(production || data.mine.length > 0) && <Panel title={t('Your jobs')}>{data.mine.length ? <JobRows rows={data.mine} /> : <Empty>{t('No jobs are assigned to you right now')}</Empty>}</Panel>}
           <Panel title={t('Late or due by tomorrow')}>{data.due.length ? <JobRows rows={data.due} /> : <Empty>{t('Nothing is due before the day after tomorrow')}</Empty>}</Panel>
-          <Panel title={t('Low stock')} side={may('purchases.edit') && data.low.length > 0 ? <Link to="/purchases/new?low=1" className="small">{t('Order low stock')}</Link> : <Link to="/stock" className="small">{t('All stock')}</Link>}>{data.low.length ? (
-            <ul className="rows">{data.low.map((row: Row) => <li key={row.id}><Link to={`/stock/${row.id}`}>{row.name}</Link><div className="side num">{quantity(row.quantity)} {t(row.unit)}<span className="sub">{row.on_order > 0 ? t('{n} on order', { n: quantity(row.on_order) }) : t('Reorder at {n}', { n: quantity(row.reorder_level) })}</span></div></li>)}</ul>
-          ) : <Empty>{t('Every material is above its reorder level')}</Empty>}</Panel>
-          {data.arriving.length > 0 && <Panel title={t('On its way from suppliers')} side={may('purchases.view') && <Link to="/purchases" className="small">{t('All purchases')}</Link>}><ul className="rows">{data.arriving.map((row: Row) => <li key={row.id}><div>{may('purchases.view') ? <Link to={`/purchases/${row.id}`}>{row.supplier_name}</Link> : row.supplier_name}<span className="sub">{row.number}</span></div><div className="side">{row.expected_on ? <Due day={row.expected_on} /> : <PurchaseTag status={row.status} />}{row.expected_on && row.status === 'part' && <span className="sub">{t('Partly received')}</span>}</div></li>)}</ul></Panel>}
+          {may('stock.view') && <Panel title={t('Low stock')} side={may('purchases.edit') && data.low.length > 0 ? <Link to="/purchases/new?low=1" className="small">{t('Order low stock')}</Link> : <Link to="/stock" className="small">{t('All stock')}</Link>}>{data.low.length ? (
+            <Few rows={data.low as Row[]}>{(shown) => <ul className="rows">{shown.map((row) => <li key={row.id}><Link to={`/stock/${row.id}`}>{row.name}</Link><div className="side num">{quantity(row.quantity)} {t(row.unit)}<span className="sub">{row.on_order > 0 ? t('{n} on order', { n: quantity(row.on_order) }) : t('Reorder at {n}', { n: quantity(row.reorder_level) })}</span></div></li>)}</ul>}</Few>
+          ) : <Empty>{t('Every material is above its reorder level')}</Empty>}</Panel>}
+          {data.arriving.length > 0 && <Panel title={t('On its way from suppliers')} side={may('purchases.view') && <Link to="/purchases" className="small">{t('All purchases')}</Link>}><Few rows={data.arriving as Row[]}>{(shown) => <ul className="rows">{shown.map((row) => <li key={row.id}><div>{may('purchases.view') ? <Link to={`/purchases/${row.id}`}>{row.supplier_name}</Link> : row.supplier_name}<span className="sub">{row.number}</span></div><div className="side">{row.expected_on ? <Due day={row.expected_on} /> : <PurchaseTag status={row.status} />}{row.expected_on && row.status === 'part' && <span className="sub">{t('Partly received')}</span>}</div></li>)}</ul>}</Few></Panel>}
           {data.followups && <Panel title={t('Customers to contact')}>{data.followups.length ? (
-            <ul className="rows">{data.followups.map((row: Row) => <li key={row.id}><div><Link to={`/customers/${row.customer_id}`}>{row.customer_name}</Link><span className="sub">{row.note}</span><a className="sub" href={`tel:${row.customer_phone}`}><Phone size={16} aria-hidden /> {row.customer_phone}</a></div>
-              {may('customers.edit') && <ActionButton run={async () => { await send('POST', `/contacts/${row.id}/done`); toast(t('Marked as done')); }}>{t('Done')}</ActionButton>}</li>)}</ul>
+            <Few rows={data.followups as Row[]}>{(shown) => <ul className="rows">{shown.map((row) => <li key={row.id}><div><Link to={`/customers/${row.customer_id}`}>{row.customer_name}</Link><span className="sub">{row.note}</span><a className="sub" href={`tel:${row.customer_phone}`}><Phone size={16} aria-hidden /> {row.customer_phone}</a></div>
+              {may('customers.edit') && <ActionButton run={async () => { await send('POST', `/contacts/${row.id}/done`); toast(t('Marked as done')); }}>{t('Done')}</ActionButton>}</li>)}</ul>}</Few>
           ) : <Empty>{t('No calls or messages are due today')}</Empty>}</Panel>}
           {data.waiting && <Panel title={t('Proformas waiting for an answer')}>{data.waiting.length ? (
-            <ul className="rows">{data.waiting.map((row: Row) => <li key={row.id}><div><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.customer_name} · {row.number}</span></div><div className="side num">{money(row.total)}<span className="sub"><ProformaTag proforma={row} /></span></div></li>)}</ul>
+            <Few rows={data.waiting as Row[]}>{(shown) => <ul className="rows">{shown.map((row) => <li key={row.id}><div><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.customer_name} · {row.number}</span></div><div className="side num">{money(row.total)}<span className="sub"><ProformaTag proforma={row} /></span></div></li>)}</ul>}</Few>
           ) : <Empty>{t('Every proforma you sent has an answer')}</Empty>}</Panel>}
       </div>
       <div className="charts-grid">

@@ -3,7 +3,7 @@ import { Check, Copy, Download, Eye, EyeOff, Palette, Pencil, Phone, Plus, Save,
 import { addDays, amountInWords, billedQuantity, formatSpecs, depositNeeded, DESIGN_BY_LABEL, formatDate, formatTime, money, quantity, shownStatus, todayInAddis, type DesignBy, type LineItem } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, settings, toast, useApi, useDebounced, useLocation, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Dialog, Empty, Field, Flow, FormDialog, Loading, MessageButtons, Page, Panel, ProformaTag, ReasonDialog, SearchBox, ShareLinkButton, Tabs } from '../ui.tsx';
+import { ActionButton, ActionMenu, Button, checkFields, Choice, DateField, Dialog, Empty, Field, Flow, FormDialog, Loading, MessageButtons, Page, Panel, ProformaTag, ReasonDialog, SearchBox, ShareLinkButton, Tabs, usePages } from '../ui.tsx';
 import { ContactDialog, useCustomer, usePresetCustomer } from './Customers.tsx';
 import { DocCustomer, DocDate, DocItems, PaperButtons, Sheet, Two } from './Document.tsx';
 import { blankPricing, ItemsPanel, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
@@ -14,6 +14,7 @@ export function ProformasPage() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const { data, error } = useApi(`/proformas${params({ q: useDebounced(q), status })}`);
+  const list = usePages<Row>(data?.rows ?? [], `${q}${status}`);
   const count = (key: string) => <> <span className="num">{data?.counts[key] || ''}</span></>;
   // One way in for sales: a proforma comes from an opportunity. Whoever sets prices may write one directly.
   // A proforma always comes out of an opportunity, so nobody starts one from nothing.
@@ -25,9 +26,9 @@ export function ProformasPage() {
         <Tabs label={t('Status')} value={status} onChange={setStatus} options={[['', t('All')], ['draft', <>{t('Draft')}{count('draft')}</>], ['sent', <>{t('Sent')}{count('sent')}</>], ['expired', <>{t('Expired')}{count('expired')}</>], ['approval', <>{t('Needs approval')}{count('approval')}</>], ['accepted', t('Accepted')], ['declined', t('Declined')]]} /></div>
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? (
         <table className="table stackable"><thead><tr><th>{t('Proforma')}</th><th>{t('Status')}</th><th>{t('Customer')}</th><th>{t('Date')}</th><th className="num">{t('Total')}</th></tr></thead>
-          <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.number}</span></td><td><ProformaTag proforma={row} /></td><td>{row.customer_name}</td><td className="hide-small">{formatDate(row.issue_date, lang())}</td><td className="num" style={{ gridColumn: 2 }}>{money(row.total)}</td></tr>)}</tbody></table>
+          <tbody>{list.shown.map((row) => <tr key={row.id}><td><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.number}</span></td><td><ProformaTag proforma={row} /></td><td>{row.customer_name}</td><td className="hide-small">{formatDate(row.issue_date, lang())}</td><td className="num" style={{ gridColumn: 2 }}>{money(row.total)}</td></tr>)}</tbody></table>
       ) : <Empty action={!q && !status && create}>{q || status ? t('No proforma matches') : t('No proformas yet. Create one to send a customer your price.')}</Empty>}
-        {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}</Panel>}
+        {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}{list.pager}</Panel>}
     </Page>
   );
 }

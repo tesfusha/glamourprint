@@ -26,11 +26,11 @@ export function seedDemo(db: Db) {
 
   transaction(db, () => {
     const staff = (name: string, username: string, role: Role): User => ({
-      id: insert(db, 'users', { name, username, role, team_id: { owner: 1, manager: 2, sales: 2, production: 3, stock: one(db, "SELECT id FROM teams WHERE name = 'Stock keeping'")!.id as number, finance: 4 }[role], password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
+      id: insert(db, 'users', { name, username, role, team_id: { owner: 1, manager: 2, sales: 2, designer: 3, production: 3, stock: one(db, "SELECT id FROM teams WHERE name = 'Stock keeping'")!.id as number, finance: 4 }[role], password_hash: hashPassword(randomBytes(16).toString('hex')), created_at: now() }), name, username, role,
     });
     const owner = staff('Hana', 'hana', 'owner');
     const desk = staff('Meron', 'meron', 'sales');
-    const designer = staff('Dawit', 'dawit', 'production');
+    const designer = staff('Dawit', 'dawit', 'designer');
     const printer = staff('Yared', 'yared', 'production');
     const keeper = staff('Bekele', 'bekele', 'stock');
     const finance = staff('Selam', 'selam', 'finance');
@@ -147,7 +147,7 @@ export function seedDemo(db: Db) {
         if (step === 1 && sample.design) post('/jobs/:id/designs', designer, { url: 'https://drive.google.com/sample-design', note: 'Two colour options' }, id);
         // A regular customer may start with less than the advance, which only the sales manager allows.
         const early = step === 1 && share < 0.5;
-        post('/jobs/:id/stage', early ? manager : step < 3 ? designer : step < 5 ? printer : share < 1 ? manager : desk, { stage: path[step], client_approved: true, client_note: 'Approved on Telegram', ...(step === 5 && share < 1 ? { allow_unpaid: true, unpaid_reason: 'Regular customer, pays at the end of the month', credit_due: today } : {}), ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
+        post('/jobs/:id/stage', early ? manager : step < 2 ? designer : step < 3 ? desk : step < 5 ? printer : share < 1 ? manager : desk, { stage: path[step], client_approved: true, client_note: 'Approved on Telegram', ...(step === 5 && share < 1 ? { allow_unpaid: true, unpaid_reason: 'Regular customer, pays at the end of the month', credit_due: today } : {}), ...(early ? { deposit_override: true, deposit_reason: 'Regular customer' } : {}) }, id);
       }
       // Spread the history over the days between opening and now.
       const events = db.prepare('SELECT id FROM job_events WHERE job_id = ? ORDER BY id').all(id) as Row[];

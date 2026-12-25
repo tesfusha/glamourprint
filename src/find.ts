@@ -1,4 +1,6 @@
 // Finds products of the price list from whatever sales type, in English or Amharic.
+import { numbersIn, plain, search } from '../shared/search.ts';
+
 type Row = Record<string, any>;
 
 const AMHARIC: [string, string][] = [
@@ -7,11 +9,6 @@ const AMHARIC: [string, string][] = [
   ['ሠርግ', 'wedding'], ['ጥሪ', 'invitation'], ['ደረሰኝ', 'receipt'], ['ፎልደር', 'folder'], ['ሜኑ', 'menu'], ['ሰርተፍኬት', 'certificate'], ['መታወቂያ', 'student id'], ['እስክሪብቶ', 'pen'], ['ጃንጥላ', 'umbrella'], ['ሰዓት', 'clock'],
   ['ቲኬት', 'ticket'], ['ፎቶ', 'photo'], ['ሎጎ', 'logo'], ['ማሊያ', 'jersey'], ['ዋንጫ', 'trophy'], ['ሜዳሊያ', 'medal'], ['ፎቶ ኮፒ', 'copy'], ['ጥራዝ', 'binding'], ['ፕሮፋይል', 'company profile'], ['ቡክሌት', 'booklet'],
 ];
-// People write the same sound with different letters.
-const plain = (text: string) => text.toLowerCase().replace(/[ሐኀ]/g, 'ሀ').replace(/ሑ|ኁ/g, 'ሁ').replace(/ሒ|ኂ/g, 'ሂ').replace(/ሓ|ኃ|ሃ/g, 'ሀ').replace(/ሔ|ኄ/g, 'ሄ').replace(/ሕ|ኅ/g, 'ህ').replace(/ሖ|ኆ/g, 'ሆ')
-  .replace(/ሠ/g, 'ሰ').replace(/ሡ/g, 'ሱ').replace(/ሢ/g, 'ሲ').replace(/ሣ/g, 'ሳ').replace(/ሤ/g, 'ሴ').replace(/ሥ/g, 'ስ').replace(/ሦ/g, 'ሶ').replace(/[ዐኣዓ]/g, 'አ').replace(/ዑ/g, 'ኡ').replace(/ዕ/g, 'እ').replace(/ዒ/g, 'ኢ')
-  .replace(/ፀ/g, 'ጸ').replace(/ፁ/g, 'ጹ').replace(/ፂ/g, 'ጺ').replace(/ፃ/g, 'ጻ').replace(/ፄ/g, 'ጼ').replace(/ፅ/g, 'ጽ').replace(/ፆ/g, 'ጾ').trim();
-
 /** Lower is closer; 4 and above is no match. */
 function far(service: Row, typed: string): number {
   const name = plain(service.name);
@@ -31,5 +28,16 @@ export function nearest(services: Row[], text: string): { service: Row; far: num
   if (whole.some((row) => row.far < 4)) return whole;
   // Nothing has the whole text, so any word of it counts: "500 books for school" finds books.
   const parts = typed.split(/\s+/).map((word) => word.replace(/s$/, '')).filter((word) => word.length > 2 && !/^\d+$/.test(word));
-  return parts.length ? rank(parts) : whole;
+  const some = parts.length ? rank(parts) : whole;
+  if (some.some((row) => row.far < 4)) return some;
+  // Still nothing: perhaps it is not spelled right.
+  const found = search(services, text.replace(/\d+/g, ''), (service) => `${service.name} ${service.subcategory ?? ''}`);
+  return found.length && typed.length > 3 && found.length < services.length ? found.map((service) => ({ service, far: 3 })) : some;
+}
+
+/** Products that can be made on a paper of the weight somebody typed, with that paper: "250" or "250 brochure". */
+export function byWeight(services: Row[], text: string): { service: Row; group: string; choice: string }[] {
+  if (!numbersIn(text).length) return [];
+  const rows = services.flatMap((service) => ((service.options ?? []) as Row[]).flatMap((group) => ((group.choices ?? []) as string[]).filter((choice) => numbersIn(text).some((n) => choice.endsWith(`, ${n} gsm`))).map((choice) => ({ service, group: group.name as string, choice }))));
+  return search(rows, text, (row) => `${row.service.name} ${row.service.subcategory ?? ''} ${row.choice}`);
 }

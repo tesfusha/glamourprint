@@ -74,7 +74,7 @@ function find(step: Step): Found | null {
 }
 const show = (element: Element) => element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'auto' });
 const asksForText = (step: Step) => Boolean(step.field || (step.css && step.eg));
-const onlyShown = (step: Step) => Boolean(step.look || step.panel || (step.css && !step.eg && !step.saved));
+const onlyShown = (step: Step) => Boolean(step.look || step.panel || (step.css && !step.eg && !step.saved && !step.click));
 function isFilled(step: Step, element: Element) {
   if (step.choose) return Boolean(element.querySelector<HTMLInputElement>('input')?.checked);
   if (element.querySelector('.picked')) return true;
@@ -160,7 +160,7 @@ export function Guide() {
       setSeen((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     };
     const target = (event: Event) => { const found = find(step); return found && !found.first && found.element.contains(event.target as Node) ? found.element : null; };
-    const pressed = (event: Event) => { if ((step.press || step.open) && !step.look && !step.saved && target(event)) window.setTimeout(finish, 0); };
+    const pressed = (event: Event) => { if ((step.press || step.open || step.click) && !step.look && !step.saved && target(event)) window.setTimeout(finish, 0); };
     // Choosing an answer is one press, so the guide goes on by itself.
     const chosen = (event: Event) => { if (step.choose && target(event)) window.setTimeout(finish, 350); };
     const left = (event: FocusEvent) => {

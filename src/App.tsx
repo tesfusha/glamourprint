@@ -121,7 +121,7 @@ const GROUPS: Group[] = [
   { key: 'buying', label: 'Buying & stock', icon: ShoppingCart, items: [
     { to: '/purchases', label: 'Purchases', icon: ShoppingCart, show: () => may('purchases.view') },
     { to: '/suppliers', label: 'Suppliers', icon: Truck, show: () => may('purchases.view') },
-    { to: '/stock', label: 'Stock', icon: Boxes },
+    { to: '/stock', label: 'Stock', icon: Boxes, show: () => may('stock.view') },
     { to: '/counts', label: 'Stock counts', icon: ClipboardCheck, show: () => may('counts.view') },
     { to: '/resources', label: 'Resource prices', icon: CircleDollarSign, show: () => may('costs') },
   ] },
@@ -161,6 +161,7 @@ function canStay(path: string) {
   if (section === 'money') return may('money.all');
   if (section === 'payments') return may('money.view');
   if (section === 'counts') return may('counts.view');
+  if (section === 'stock') return may('stock.view');
   if (section === 'closing') return may('closing');
   if (section === 'day' || section === 'reports') return may('reports');
   return true;
@@ -182,7 +183,7 @@ function MainMenu({ path, rail, news, collapseKey }: { path: string; rail: boole
   return (
     <nav className="nav" aria-label={t('Main menu')}>
       {TOP.map((item) => link(item))}
-      <div className="nav-head"><span>{t('Categories')}</span><button type="button" disabled={!open} onClick={() => choose(null)}>{t('Collapse all')}</button></div>
+      {groups.some((group) => group.items.length > 1) && <div className="nav-head"><span>{t('Categories')}</span><button type="button" disabled={!open} onClick={() => choose(null)}>{t('Collapse all')}</button></div>}
       {groups.map((group) => {
         // A category with a single page is just that page.
         if (group.items.length === 1) return link(group.items[0]);

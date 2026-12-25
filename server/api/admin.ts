@@ -1,4 +1,5 @@
 import { addDays, can, formatDate, quantity, ROLES, todayInAddis, type Role, type Settings } from '../../shared/domain.ts';
+import { search } from '../../shared/search.ts';
 import { all, getSettings, insert, log, now, one, run, saveSettings, update, type Db, type Row } from '../db.ts';
 import { hashPassword, newPassword } from '../auth.ts';
 import { bad, choice, found, like, num, rowId, text, type Route } from '../http.ts';
@@ -29,17 +30,17 @@ export function adminRoutes(route: Route) {
       stages: Object.fromEntries(all(db, `SELECT stage, COUNT(*) AS jobs, SUM(due_date < ? AND stage <> 'ready') AS late FROM jobs j WHERE ${open} GROUP BY stage`, today).map((row) => [row.stage, row])),
       due: all(db, `${JOB_LIST} WHERE ${open} AND j.due_date <= ? ORDER BY j.due_date, j.urgent DESC LIMIT 12`, addDays(today, 1)).map((row) => hideMoney(row, user)),
       mine: all(db, `${JOB_LIST} WHERE ${open} AND j.assigned_to = ? ORDER BY j.urgent DESC, j.due_date LIMIT 12`, user.id).map((row) => hideMoney(row, user)),
-      low: all(db, `SELECT m.id, m.name, m.unit, m.quantity, m.reorder_level, COALESCE(o.qty, 0) AS on_order FROM materials m LEFT JOIN on_order o ON o.material_id = m.id
+      low: !can(user.role, 'stock.view') ? [] : all(db, `SELECT m.id, m.name, m.unit, m.quantity, m.reorder_level, COALESCE(o.qty, 0) AS on_order FROM materials m LEFT JOIN on_order o ON o.material_id = m.id
         WHERE m.active = 1 AND m.quantity <= m.reorder_level
           -- A paper that was never in the store has not run out.
           AND (m.reorder_level > 0 OR EXISTS (SELECT 1 FROM stock_moves s WHERE s.material_id = m.id)) ORDER BY m.quantity / MAX(m.reorder_level, 0.001) LIMIT 20`).filter((row) => !countingNow(db, user).has(row.id)).slice(0, 8),
-      arriving: all(db, `SELECT p.id, p.number, p.expected_on, s.name AS supplier_name, x.status FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id
+      arriving: !can(user.role, 'stock.view') ? [] : all(db, `SELECT p.id, p.number, p.expected_on, s.name AS supplier_name, x.status FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN purchase_state x ON x.purchase_id = p.id
         WHERE x.status IN ('ordered', 'part') ORDER BY p.expected_on IS NULL, p.expected_on LIMIT 8`),
     };
     // What this person has to do before somebody else can go on.
     const todo: Row[] = [];
     if (can(user.role, 'prices.set')) {
-      todo.push(...all(db, `SELECT 'price' AS kind, o.urgent AS urgent, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'new' ORDER BY o.urgent DESC, o.needed_on IS NULL, o.needed_on, o.id LIMIT 60`));
+      todo.push(...all(db, `SELECT CASE WHEN o.price_draft <> '' THEN 'send_price' ELSE 'price' END AS kind, o.urgent AS urgent, '/opportunities/' || o.id AS link, o.title, c.name || ' · ' || o.number AS detail, o.needed_on AS day FROM opportunities o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'new' ORDER BY o.urgent DESC, o.needed_on IS NULL, o.needed_on, o.id LIMIT 60`));
       todo.push(...all(db, `SELECT 'approve_proforma' AS kind, COALESCE((SELECT o.urgent FROM opportunities o WHERE o.proforma_id = p.id), 0) AS urgent, '/proformas/' || p.id AS link, p.subject AS title, c.name || ' · ' || p.number AS detail FROM proformas p JOIN customers c ON c.id = p.customer_id WHERE p.approval = 'waiting' AND p.status IN ('draft', 'sent') ORDER BY urgent DESC, p.id LIMIT 60`));
       todo.push(...all(db, `SELECT 'approve_job' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.approval = 'waiting' AND j.cancelled_at IS NULL ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`));
       todo.push(...all(db, `SELECT 'handover' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, u.name || ': ' || j.handover_reason AS detail, j.due_date AS day FROM jobs j JOIN users u ON u.id = j.handover_by WHERE j.handover_at IS NOT NULL AND j.stage = 'ready' AND j.cancelled_at IS NULL ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`));
@@ -76,6 +77,8 @@ export function adminRoutes(route: Route) {
     }
     if (can(user.role, 'jobs.move')) todo.push(...all(db, `SELECT 'fix_design' AS kind, urgent AS urgent, '/jobs/' || id AS link, title, design_feedback AS detail, due_date AS day FROM jobs WHERE design_feedback <> '' AND stage = 'design' AND cancelled_at IS NULL AND assigned_to = ? ORDER BY urgent DESC, due_date, id LIMIT 60`, user.id));
     if (can(user.role, 'jobs.edit')) todo.push(...all(db, `SELECT 'ask_client' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.stage = 'approval' AND j.cancelled_at IS NULL AND j.created_by = ? ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`, user.id));
+    // The work waits on the shelf until sales has called.
+    if (user.role === 'sales') todo.push(...all(db, `SELECT 'tell_ready' AS kind, j.urgent AS urgent, '/jobs/' || j.id AS link, j.title, c.name || ' · ' || c.phone || ' · ' || j.number AS detail, j.due_date AS day FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.stage = 'ready' AND j.cancelled_at IS NULL AND j.handover_at IS NULL ORDER BY j.urgent DESC, j.due_date, j.id LIMIT 60`));
     if (can(user.role, 'purchases.edit')) todo.push(...all(db, `SELECT 'fix_purchase' AS kind, '/purchases/' || p.id AS link, s.name || ', ' || p.number AS title, p.approval_note AS detail FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.approval = 'rejected' AND p.cancelled_at IS NULL AND p.created_by = ? ORDER BY p.id LIMIT 60`, user.id));
     // A colleague who writes "urgent" beside a name lifts that work to the top, or puts it here until it is opened.
     const calls = all(db, `SELECT n.link, n.vars, n.detail, n.read_at, u.name AS actor FROM notifications n LEFT JOIN users u ON u.id = n.actor_id WHERE n.user_id = ? AND n.urgent = 1 AND n.notice = 'mention' ORDER BY n.id DESC LIMIT 200`, user.id);
@@ -159,7 +162,7 @@ export function adminRoutes(route: Route) {
       rows.push(...all(db, `SELECT 'Opportunity' AS kind, '/opportunities/' || o.id AS link, o.number || ' · ' || o.title AS title, c.name AS detail FROM opportunities o JOIN customers c ON c.id = o.customer_id
         WHERE o.number LIKE ? ESCAPE '\\' OR o.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' ORDER BY o.id DESC LIMIT 6`, like(q), like(q), like(q)));
     }
-    rows.push(...all(db, `SELECT 'Material' AS kind, '/stock/' || id AS link, name AS title, location AS detail FROM materials WHERE active = 1 AND name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 6`, like(q)));
+    if (can(user.role, 'stock.view')) rows.push(...search(all(db, "SELECT 'Material' AS kind, '/stock/' || id AS link, name AS title, location AS detail, category FROM materials WHERE active = 1 ORDER BY name"), q, (row) => `${row.title} ${row.category}`).slice(0, 6));
     if (can(user.role, 'purchases.view')) {
       rows.push(...all(db, `SELECT 'Supplier' AS kind, '/suppliers/' || id AS link, name AS title, phone AS detail FROM suppliers
         WHERE archived = 0 AND (name LIKE ? ESCAPE '\\' OR contact_person LIKE ? ESCAPE '\\' OR (length(?) >= 3 AND phone_digits LIKE ?)) LIMIT 6`, like(q), like(q), digits, `%${digits}%`));

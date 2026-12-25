@@ -3,7 +3,7 @@ import { Download, FileText, Pencil, Plus, Upload } from '../icons.ts';
 import { CONTACT_KINDS, formatDate, money, SOURCES, todayInAddis } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { ApiError, downloadCsv, get, Link, may, navigate, params, send, toast, useApi, useDebounced, type Row } from '../lib.tsx';
-import { ActionButton, Button, Choice, DateField, Empty, Field, FormDialog, Loading, OpportunityTag, Page, Panel, Picked, Picker, ProformaTag, SearchBox, Select, StageTag, Tabs } from '../ui.tsx';
+import { ActionButton, Button, Choice, DateField, Empty, Field, FormDialog, Loading, OpportunityTag, Page, Panel, Picked, Picker, ProformaTag, SearchBox, Select, StageTag, Tabs, usePages, Few } from '../ui.tsx';
 import { ImportDialog } from './Import.tsx';
 import { NotesPanel } from './Notes.tsx';
 
@@ -93,6 +93,7 @@ export function CustomersPage() {
   const [show, setShow] = useState('');
   const [dialog, setDialog] = useState<'new' | 'import' | null>(null);
   const { data, error } = useApi(`/customers${params({ q: useDebounced(q), show })}`);
+  const list = usePages<Row>(data?.rows ?? [], `${q}${show}`);
   return (
     <Page title={t('Customers')} actions={<>
       {may('customers.edit') && <Button icon={Upload} onClick={() => setDialog('import')}>{t('Import')}</Button>}
@@ -103,9 +104,9 @@ export function CustomersPage() {
       {!data ? <Loading error={error} /> : (
         <Panel>{data.rows.length ? (
           <table className="table stackable"><thead><tr><th>{t('Customer')}</th><th>{t('Phone')}</th><th className="num">{t('Open jobs')}</th><th className="num">{t('Balance due')}</th></tr></thead>
-            <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/customers/${row.id}`}>{row.name}</Link><span className="sub">{row.contact_person}</span></td><td className="num" style={{ textAlign: 'left' }}>{row.phone}</td><td className="num hide-small">{row.open_jobs || '—'}</td><td data-label={t('Balance due')} className="num">{row.balance ? money(row.balance) : '—'}</td></tr>)}</tbody></table>
+            <tbody>{list.shown.map((row) => <tr key={row.id}><td><Link to={`/customers/${row.id}`}>{row.name}</Link><span className="sub">{row.contact_person}</span></td><td className="num" style={{ textAlign: 'left' }}>{row.phone}</td><td className="num hide-small">{row.open_jobs || '—'}</td><td data-label={t('Balance due')} className="num">{row.balance ? money(row.balance) : '—'}</td></tr>)}</tbody></table>
         ) : <Empty action={!q && !show && may('customers.edit') && <Button kind="primary" icon={Plus} onClick={() => setDialog('new')}>{t('New customer')}</Button>}>{q || show ? t('No customer matches') : t('No customers yet. Add the first one, or import a list from Excel.')}</Empty>}
-          {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}</Panel>
+          {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}{list.pager}</Panel>
       )}
       {dialog === 'new' && <CustomerDialog onClose={() => setDialog(null)} onSaved={(id) => navigate(`/customers/${id}`)} />}
       {dialog === 'import' && <ImportDialog kind="customers" onClose={() => setDialog(null)} />}
@@ -142,14 +143,14 @@ export function CustomerPage({ id }: { id: number }) {
       {customer.archived ? <div className="notice">{t('This customer is archived and hidden from lists')}</div> : null}
       <div className="columns">
         <div className="stack">
-          <Panel title={t('Jobs')}>{jobs.length ? <table className="table stackable"><thead><tr><th>{t('Job')}</th><th>{t('Stage')}</th><th className="num">{t('Total')}</th><th className="num">{t('Balance due')}</th></tr></thead><tbody>
-            {jobs.map((job: Row) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link><span className="sub">{job.number}</span></td><td><StageTag job={job} /></td><td className="num hide-small">{money(job.total)}</td><td data-label={t('Balance due')} className="num">{job.balance ? money(job.balance) : '—'}</td></tr>)}</tbody></table> : <Empty>{t('No jobs yet')}</Empty>}</Panel>
-          {opportunities.length > 0 && <Panel title={t('Opportunities')}><table className="table stackable"><thead><tr><th>{t('Opportunity')}</th><th>{t('Status')}</th></tr></thead><tbody>
-            {opportunities.map((row: Row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link><span className="sub">{row.number}</span></td><td><OpportunityTag status={row.status} /></td></tr>)}</tbody></table></Panel>}
-          <Panel title={t('Proformas')}>{proformas.length ? <table className="table stackable"><thead><tr><th>{t('Proforma')}</th><th>{t('Status')}</th><th className="num">{t('Total')}</th></tr></thead><tbody>
-            {proformas.map((row: Row) => <tr key={row.id}><td><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.number} · {formatDate(row.issue_date, lang())}</span></td><td><ProformaTag proforma={row} /></td><td className="num">{money(row.total)}</td></tr>)}</tbody></table> : <Empty>{t('No proformas yet')}</Empty>}</Panel>
-          <Panel title={t('Payments')}>{payments.length ? <table className="table stackable"><thead><tr><th>{t('Receipt')}</th><th>{t('Date')}</th><th>{t('Method')}</th><th className="num">{t('Amount')}</th></tr></thead><tbody>
-            {payments.map((row: Row) => <tr key={row.id}><td><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{row.job_number}</span></td><td>{formatDate(row.paid_on, lang())}</td><td>{t(row.method)}</td><td className="num">{money(row.amount)}</td></tr>)}</tbody></table> : <Empty>{t('No payments yet')}</Empty>}</Panel>
+          <Panel title={t('Jobs')}>{jobs.length ? <Few rows={jobs as Row[]}>{(shown) => <table className="table stackable"><thead><tr><th>{t('Job')}</th><th>{t('Stage')}</th><th className="num">{t('Total')}</th><th className="num">{t('Balance due')}</th></tr></thead><tbody>
+            {shown.map((job) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link><span className="sub">{job.number}</span></td><td><StageTag job={job} /></td><td className="num hide-small">{money(job.total)}</td><td data-label={t('Balance due')} className="num">{job.balance ? money(job.balance) : '—'}</td></tr>)}</tbody></table>}</Few> : <Empty>{t('No jobs yet')}</Empty>}</Panel>
+          {opportunities.length > 0 && <Panel title={t('Opportunities')}><Few rows={opportunities as Row[]}>{(shown) => <table className="table stackable"><thead><tr><th>{t('Opportunity')}</th><th>{t('Status')}</th></tr></thead><tbody>
+            {shown.map((row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link><span className="sub">{row.number}</span></td><td><OpportunityTag status={row.status} /></td></tr>)}</tbody></table>}</Few></Panel>}
+          <Panel title={t('Proformas')}>{proformas.length ? <Few rows={proformas as Row[]}>{(shown) => <table className="table stackable"><thead><tr><th>{t('Proforma')}</th><th>{t('Status')}</th><th className="num">{t('Total')}</th></tr></thead><tbody>
+            {shown.map((row) => <tr key={row.id}><td><Link to={`/proformas/${row.id}`}>{row.subject}</Link><span className="sub">{row.number} · {formatDate(row.issue_date, lang())}</span></td><td><ProformaTag proforma={row} /></td><td className="num">{money(row.total)}</td></tr>)}</tbody></table>}</Few> : <Empty>{t('No proformas yet')}</Empty>}</Panel>
+          <Panel title={t('Payments')}>{payments.length ? <Few rows={payments as Row[]}>{(shown) => <table className="table stackable"><thead><tr><th>{t('Receipt')}</th><th>{t('Date')}</th><th>{t('Method')}</th><th className="num">{t('Amount')}</th></tr></thead><tbody>
+            {shown.map((row) => <tr key={row.id}><td><Link to={`/payments/${row.id}`}>{row.number}</Link><span className="sub">{row.job_number}</span></td><td>{formatDate(row.paid_on, lang())}</td><td>{t(row.method)}</td><td className="num">{money(row.amount)}</td></tr>)}</tbody></table>}</Few> : <Empty>{t('No payments yet')}</Empty>}</Panel>
           <NotesPanel topic="customer" id={id} />
         </div>
         <div className="stack">
@@ -159,8 +160,8 @@ export function CustomerPage({ id }: { id: number }) {
             <div className="grand"><span>{t('Balance due')}</span><span className="num">{money(balance)}</span></div></div></Panel>
           <Panel title={t('Details')}><dl className="facts panel-body">
             {([['Contact person', customer.contact_person], ['Phone', customer.phone && <a href={`tel:${customer.phone}`}>{customer.phone}</a>], ['Other phone', customer.alt_phone && <a href={`tel:${customer.alt_phone}`}>{customer.alt_phone}</a>], ['Email', customer.email && <a href={`mailto:${customer.email}`}>{customer.email}</a>], ['TIN', customer.tin], ['Address', customer.address], ['Source', customer.source && t(customer.source)], ['Notes', customer.notes && <span className="prose">{customer.notes}</span>]] as [string, React.ReactNode][]).filter(([, value]) => value).map(([label, value]) => <div key={label} style={{ display: 'contents' }}><dt>{t(label)}</dt><dd>{value}</dd></div>)}</dl></Panel>
-          <Panel title={t('Communication')} side={edit && <Button kind="quiet" icon={Plus} onClick={() => setDialog('contact')}>{t('Add')}</Button>}>{contacts.length ? <ul className="timeline">{contacts.map((row: Row) => <li key={row.id}><p className="prose">{row.link && (!row.link.startsWith('/opportunities') || may('opportunities.view')) ? <Link to={row.link}>{row.note}</Link> : row.note}</p><p className="small muted">{t(row.kind)} · {formatDate(row.created_at, lang())} · {row.user_name}</p>
-            {row.follow_up_on && <p className="small">{row.done_at ? t('Followed up') : <>{t('Contact again on {date}', { date: formatDate(row.follow_up_on, lang()) })} {edit && <ActionButton kind="quiet" run={() => send('POST', `/contacts/${row.id}/done`)}>{t('Done')}</ActionButton>}</>}</p>}</li>)}</ul> : <Empty>{t('Record calls, messages and complaints here')}</Empty>}</Panel>
+          <Panel title={t('Communication')} side={edit && <Button kind="quiet" icon={Plus} onClick={() => setDialog('contact')}>{t('Add')}</Button>}>{contacts.length ? <Few rows={contacts as Row[]}>{(shown) => <ul className="timeline">{shown.map((row) => <li key={row.id}><p className="prose">{row.link && (!row.link.startsWith('/opportunities') || may('opportunities.view')) ? <Link to={row.link}>{row.note}</Link> : row.note}</p><p className="small muted">{t(row.kind)} · {formatDate(row.created_at, lang())} · {row.user_name}</p>
+            {row.follow_up_on && <p className="small">{row.done_at ? t('Followed up') : <>{t('Contact again on {date}', { date: formatDate(row.follow_up_on, lang()) })} {edit && <ActionButton kind="quiet" run={() => send('POST', `/contacts/${row.id}/done`)}>{t('Done')}</ActionButton>}</>}</p>}</li>)}</ul>}</Few> : <Empty>{t('Record calls, messages and complaints here')}</Empty>}</Panel>
         </div>
       </div>
       {dialog === 'edit' && <CustomerDialog customer={customer} onClose={() => setDialog(null)} />}

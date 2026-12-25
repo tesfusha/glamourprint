@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Palette, Plus, Trash2 } from '../icons.ts';
-import { nearest } from '../find.ts';
+import { weightFirst } from '../../shared/search.ts';
+import { byWeight, nearest } from '../find.ts';
 import { ASK_LATER, DESIGN_BY_LABEL, manyOf, NOTHING, lineTotal, listPrice as priceOf, money, quantity, totals, UNITS, type DesignBy, type LineItem, type Listed, type SpecGroup } from '../../shared/domain.ts';
 import { t } from '../i18n.ts';
 import { may, send, settings, toast, useApi, useDebounced, type Row } from '../lib.tsx';
@@ -26,15 +27,19 @@ export interface Pricing { items: DraftItem[]; discount: number | null; vat_rate
 export const blankPricing = (): Pricing => ({ items: [blankItem()], discount: null, vat_rate: settings().vat_rate });
 
 /** Typing anything is fine; choosing from the price list also fills in the unit and price. */
-function ServiceInput({ services, value, onChange, ...field }: { services: Row[]; value: string; onChange: (value: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+function ServiceInput({ services, value, onChange, ...field }: { services: Row[]; value: string; onChange: (value: string, specs?: Record<string, string>) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [open, setOpen] = useState(false);
   const typed = value.trim().toLowerCase();
   const exact = services.some((service) => service.name.toLowerCase() === typed);
+  // "250" finds what can be made on a 250 g paper, with that paper chosen already.
+  const papers = exact ? [] : byWeight(services, value).map(({ service, group, choice }) => ({ key: `${service.id}-${choice}`, text: service.name, sub: paperName(choice), pick: () => onChange(service.name, { [group]: choice }) }));
   // Closest first. Once a service is chosen the others stay in the list, so it can be swapped.
   const options = nearest(services, value).filter(({ far }) => exact || far < 4).map(({ service }) => ({ key: service.id, text: service.name, sub: [service.info?.size, service.price && service.pricing_mode !== 'manager' ? `${money(service.price)} / ${t(service.unit)}` : service.subcategory || t(service.category)].filter(Boolean).join(' · '), pick: () => onChange(service.name) }));
-  return <Combo {...field} free placeholder={t('Service or description')} text={value} onText={onChange} options={options} open={open} onOpen={setOpen} />;
+  return <Combo {...field} free placeholder={t('Service or description')} text={value} onText={(text) => onChange(text)} options={[...papers, ...options]} open={open} onOpen={setOpen} />;
 }
 
+const paperName = (choice: string) => { const paper = weightFirst(t(choice)); return paper ? `${paper.weight} · ${paper.name}` : t(choice); };
+const paperChip = (choice: string) => { const paper = weightFirst(t(choice)); return paper ? <><strong>{paper.weight}</strong> {paper.name}</> : t(choice); };
 /** One question for the customer, collapsing to a compact summary once chosen so the rest stay in view. */
 function Question({ group, value, required, onChange, footer }: { group: SpecGroup; value: string; required?: boolean; onChange: (value: string) => void; footer?: React.ReactNode }) {
   const [missed, setMissed] = useState(false);
@@ -45,7 +50,7 @@ function Question({ group, value, required, onChange, footer }: { group: SpecGro
   const picked = group.kind === 'many' ? manyOf(value) : [value];
   const state = value === ASK_LATER ? 'later' : value ? 'done' : required ? 'todo' : 'optional';
   const isCollapsed = collapsed && Boolean(value);
-  const summary = value === ASK_LATER ? t(ASK_LATER) : group.kind === 'many' ? picked.map((name) => t(name)).join(' + ') : open ? value : t(value);
+  const summary = value === ASK_LATER ? t(ASK_LATER) : group.kind === 'many' ? picked.map((name) => t(name)).join(' + ') : open ? value : paperName(value);
   const toggle = (choice: string) => {
     if (group.kind !== 'many') {
       const next = value === choice ? '' : choice;
@@ -67,7 +72,7 @@ function Question({ group, value, required, onChange, footer }: { group: SpecGro
     onChange(next);
     setCollapsed(Boolean(next));
   };
-  const chip = (choice: string, extra = '', ref?: React.Ref<HTMLButtonElement>) => <button key={choice} ref={ref} type="button" className={extra} aria-pressed={picked.includes(choice)} onClick={() => (choice === ASK_LATER ? pickLater() : toggle(choice))}>{t(choice)}</button>;
+  const chip = (choice: string, extra = '', ref?: React.Ref<HTMLButtonElement>) => <button key={choice} ref={ref} type="button" className={extra} aria-pressed={picked.includes(choice)} onClick={() => (choice === ASK_LATER ? pickLater() : toggle(choice))}>{paperChip(choice)}</button>;
   const others = open ? [] : picked.filter((name) => name && name !== ASK_LATER && name !== NOTHING && !group.choices.includes(name));
   const canDone = Boolean(value) && value !== ASK_LATER && (group.kind === 'many' || open);
   return (
@@ -201,7 +206,7 @@ export function ShortStock({ rows }: { rows?: Row[] }) {
   const amount = (value: number, row: Row) => `${quantity(value)} ${t(row.unit)}`;
   return (
     <div className="notice bad" role="status"><p><strong>{t('The stock does not have enough for this')}</strong></p>
-      <ul className="short-stock">{rows.map((row) => <li key={row.material_id ?? row.name}><strong>{row.name}</strong> · {[row.material_id === null ? t('Not in the stock list') : row.left <= 0 ? t('Out of stock') : t('Not enough'), row.need > 0 && t('{n} is needed', { n: amount(row.need, row) }), row.material_id !== null && row.left > 0 && t('{n} is in stock', { n: amount(row.left, row) }), row.promised > 0 && t('{n} is for other jobs', { n: amount(row.promised, row) })].filter(Boolean).join(' · ')}</li>)}</ul></div>
+      <ul className="short-stock">{rows.map((row) => <li key={row.material_id ?? row.name}><strong>{row.name}</strong> · {[row.material_id === null ? t('Not in the stock list') : row.left <= 0 ? t('Out of stock') : t('Not enough'), row.need > 0 && t('{n} is needed', { n: amount(row.need, row) }), row.material_id !== null && row.left > 0 && t('{n} is in stock', { n: amount(row.left, row) }), row.promised > 0 && t('{n} is for other jobs', { n: amount(row.promised, row) }), row.coming > 0 && t('{n} on order', { n: amount(row.coming, row) })].filter(Boolean).join(' · ')}</li>)}</ul></div>
   );
 }
 /** The same, asked while the order is typed. */
@@ -234,9 +239,9 @@ export function ItemsPanel({ value, onChange, prices = true, approval, mustAsk }
     return after !== null && (item.unit_price === null || item.unit_price === before) ? { ...next, unit_price: after } : before !== null && item.unit_price === before && after !== before ? { ...next, unit_price: null } : next;
   }) });
   // Choosing a name from the price list fills in its unit and price; typing anything else keeps what is there.
-  const describe = (item: DraftItem, description: string) => {
+  const describe = (item: DraftItem, description: string, specs?: Record<string, string>) => {
     const service = services.find((row) => row.name === description);
-    set(item.key, service ? { description, service_id: service.id, unit: service.unit, ...(item.service_id === service.id ? {} : { specs: {} }) } : { description });
+    set(item.key, service ? { description, service_id: service.id, unit: service.unit, ...(item.service_id === service.id ? (specs ? { specs: { ...item.specs, ...specs } } : {}) : { specs: specs ?? {} }) } : { description });
   };
   const addDesignFee = (fee: number, forName: string) => {
     const desc = forName ? `GP Design fee — ${forName}` : 'GP Design fee';
@@ -256,7 +261,7 @@ export function ItemsPanel({ value, onChange, prices = true, approval, mustAsk }
           const label = (name: string) => `${t(name)}, ${t('item {n}', { n: index + 1 })}`;
           return (
             <div className={columns} key={item.key}>
-              <Field className="cell wide-cell" label={t('Description')}><ServiceInput aria-label={label('Description')} required={needed} services={services} value={item.description} onChange={(description) => describe(item, description)} /></Field>
+              <Field className="cell wide-cell" label={t('Description')}><ServiceInput aria-label={label('Description')} required={needed} services={services} value={item.description} onChange={(description, specs) => describe(item, description, specs)} /></Field>
               <Field className={`cell size-cell${item.unit === 'm²' ? '' : ' empty-size'}`} label={t('Size in metres (W × H)')}
                 hint={item.unit === 'm²' && item.width && item.height ? t('Area: {n} m²', { n: quantity(Math.round(item.width * item.height * 10000) / 10000) }) : undefined}>
                 {item.unit === 'm²' ? <div className="size"><NumberInput aria-label={label('Width')} required={needed} positive value={item.width} onChange={(width) => set(item.key, { width })} /><span aria-hidden>×</span><NumberInput aria-label={label('Height')} required={needed} positive value={item.height} onChange={(height) => set(item.key, { height })} /></div> : <div className="muted none">—</div>}

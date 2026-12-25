@@ -3,13 +3,14 @@ import { Check, Plus, Save, Send } from '../icons.ts';
 import { clock, COUNT_LABEL, weekday, formatDate, formatTime, MATERIAL_CATEGORIES, money, quantity, type CountStatus } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, navigate, send, session, settings, toast, useApi, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, Empty, Field, FormDialog, Loading, NumberInput, Page, Panel, ReasonDialog, Select, Tag } from '../ui.tsx';
+import { ActionButton, Button, checkFields, Empty, Field, FormDialog, Loading, NumberInput, Page, Panel, ReasonDialog, Select, Tag, usePages } from '../ui.tsx';
 
 const COLOR = { open: 'yellow', submitted: 'blue', approved: 'lime', cancelled: 'neutral' } as const;
 const CountTag = ({ status }: { status: CountStatus }) => <Tag color={COLOR[status]}>{t(COUNT_LABEL[status])}</Tag>;
 
 export function CountsPage() {
   const { data, error } = useApi('/counts');
+  const list = usePages<Row>(data?.rows ?? [], undefined);
   const [starting, setStarting] = useState(false);
   const [category, setCategory] = useState('');
   const start = may('stock.count') && <Button kind="primary" icon={Plus} onClick={() => setStarting(true)}>{t('Start a count')}</Button>;
@@ -18,8 +19,8 @@ export function CountsPage() {
       {data?.due && <div className="notice">{data.every === 'week' ? t('This week’s count of the whole stock is not done yet.') : t('This month’s count of the whole stock is not done yet.')}</div>}
       {settings().count_every !== 'off' && <p className="muted" style={{ marginBottom: 12 }}>{t(settings().count_every === 'week' ? 'Every {day}, {from} to {to}' : 'First {day} of each month, {from} to {to}', { day: weekday(settings().count_day, lang()), from: clock(settings().count_from, lang()), to: clock(settings().count_to, lang()) })}</p>}
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <table className="table stackable"><thead><tr><th>{t('Count')}</th><th>{t('Status')}</th><th>{t('Counted by')}</th></tr></thead><tbody>
-        {data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/counts/${row.id}`}>{row.number}</Link><span className="sub">{row.category ? t(row.category) : t('Whole stock')} · {formatDate(row.created_at, lang())}</span></td><td><CountTag status={row.status} />{row.status === 'open' && <span className="sub">{t('{a} of {b}', { a: row.done, b: row.lines })}</span>}</td><td>{row.submitted_by_name ?? row.created_by_name}</td></tr>)}</tbody></table>
-        : <Empty action={start}>{t('Nobody has counted yet. Start a count, write down what is on the shelf, and the manager checks the differences.')}</Empty>}</Panel>}
+        {list.shown.map((row) => <tr key={row.id}><td><Link to={`/counts/${row.id}`}>{row.number}</Link><span className="sub">{row.category ? t(row.category) : t('Whole stock')} · {formatDate(row.created_at, lang())}</span></td><td><CountTag status={row.status} />{row.status === 'open' && <span className="sub">{t('{a} of {b}', { a: row.done, b: row.lines })}</span>}</td><td>{row.submitted_by_name ?? row.created_by_name}</td></tr>)}</tbody></table>
+        : <Empty action={start}>{t('Nobody has counted yet. Start a count, write down what is on the shelf, and the manager checks the differences.')}</Empty>}{list.pager}</Panel>}
       {starting && <FormDialog title={t('Start a count')} submit={t('Start')} onClose={() => setStarting(false)} onSubmit={async () => { const { id } = await send('POST', '/counts', { category }); navigate(`/counts/${id}`); }}>
         <Field label={t('What to count')} hint={t('The weekly or monthly count is always the whole stock')}><Select value={category} empty={t('Whole stock')} options={MATERIAL_CATEGORIES} onChange={setCategory} /></Field></FormDialog>}
     </Page>

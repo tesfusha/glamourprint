@@ -10,21 +10,21 @@ const TABLE: Record<Topic, { table: string; title: string }> = {
 const TOPIC_KEYS = Object.keys(TOPICS) as Topic[];
 
 /** Tells the people named with @, and the followers of the section, about a new note. Returns who was named but cannot open the page. */
-export function announceNote(db: Db, user: User, topic: Topic, id: number, note: string, urgent = false): string[] {
+export function announceNote(db: Db, user: User, topic: Topic, id: number, note: string, urgent = false, knows: number[] = []): string[] {
   const { section, needs, path } = TOPICS[topic];
   const { table, title } = TABLE[topic];
   const name = one(db, `SELECT ${title} AS title FROM ${table} WHERE id = ?`, id)!.title;
   const ids = mentioned(db, note);
   const named = all(db, 'SELECT id, name, role FROM users WHERE active = 1').filter((person) => person.id !== user.id && ids.includes(person.id));
   const able = named.filter((person) => can(person.role, needs));
-  const told = able.map((person) => person.id as number);
+  const told = able.map((person) => person.id as number).filter((person) => !knows.includes(person));
   const about = { title: name, link: `${path}/${id}`, detail: note, section, needs };
   if (topic === 'job') {
     run(db, 'INSERT OR IGNORE INTO job_watchers (job_id, user_id) VALUES (?, ?)', id, user.id);
     for (const userId of told) run(db, 'INSERT OR IGNORE INTO job_watchers (job_id, user_id) VALUES (?, ?)', id, userId);
   }
   if (told.length) notify(db, user, 'mention', { ...about, to: told, only: true, urgent });
-  notify(db, user, 'comment', { ...about, skip: told });
+  if (!knows.length) notify(db, user, 'comment', { ...about, skip: told });
   return named.filter((person) => !able.includes(person)).map((person) => person.name);
 }
 
@@ -110,11 +110,24 @@ export function teamRoutes(route: Route) {
     const { topic, id } = topicOf(db, user, query);
     return { rows: all(db, 'SELECT k.*, u.name AS user_name FROM comments k LEFT JOIN users u ON u.id = k.user_id WHERE k.topic = ? AND k.topic_id = ? ORDER BY k.id DESC LIMIT 300', topic, id) };
   });
+  // A note is saved first, only for whoever wrote it, and sent after it was read once more.
+  route('get', '/comments/draft', 'jobs.view', ({ db, user, query }) => {
+    const { topic, id } = topicOf(db, user, query);
+    return { note: one(db, 'SELECT note FROM note_drafts WHERE user_id = ? AND topic = ? AND topic_id = ?', user.id, topic, id)?.note ?? '' };
+  });
+  route('put', '/comments/draft', 'jobs.view', ({ db, user, body }) => {
+    const { topic, id } = topicOf(db, user, body);
+    const note = text(body, 'note', 'Note', { max: 1000 });
+    run(db, 'DELETE FROM note_drafts WHERE user_id = ? AND topic = ? AND topic_id = ?', user.id, topic, id);
+    if (note) insert(db, 'note_drafts', { user_id: user.id, topic, topic_id: id, note, created_at: now() });
+    return { note };
+  });
   route('post', '/comments', 'jobs.view', ({ db, user, body }) => {
     const { topic, id } = topicOf(db, user, body);
     const note = text(body, 'note', 'Note', { required: true, max: 1000 });
     const urgent = body.urgent ? 1 : 0;
     if (urgent && !mentioned(db, note).some((person) => person !== user.id)) bad('Name somebody with @ to send this as urgent');
+    run(db, 'DELETE FROM note_drafts WHERE user_id = ? AND topic = ? AND topic_id = ?', user.id, topic, id);
     // Notes on a job belong to its history, beside the stage changes.
     const noteId = topic === 'job' ? insert(db, 'job_events', { job_id: id, note, urgent, user_id: user.id, created_at: now() }) : insert(db, 'comments', { topic, topic_id: id, note, urgent, user_id: user.id, created_at: now() });
     return { id: noteId, missed: announceNote(db, user, topic, id, note, Boolean(urgent)) };

@@ -475,6 +475,9 @@
   .stack-av > span { width: 24px; height: 24px; font-size: 11px; }
   .stack-more { display: inline-grid; place-items: center; min-width: 24px; height: 24px; margin-left: -6px; padding: 0 5px; border-radius: 999px; background: var(--fill); color: var(--text); font-size: 11px; font-weight: 600; box-shadow: 0 0 0 2px var(--tile); }
   .notice-names { @apply text-caption-1-medium; color: var(--muted); }
+  .view-more { @apply text-body-2-medium; display: block; width: 100%; min-height: 40px; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--text); text-align: center; } .view-more:hover { background: var(--fill); } .view-more .num { color: var(--muted); } .more-row td { padding: 0 !important; } .lane .view-more { border: 1px dashed var(--line); border-radius: 12px; }
+  .note-review { background: var(--fill); border-bottom: 1px solid var(--line); } .note-review .actions { justify-content: flex-end; flex-wrap: wrap; } .note-to .quick { margin-top: 6px; } .note-to .quick button { border: 1px solid var(--line); min-height: 32px; } .note-to .quick button:disabled { cursor: default; opacity: 1; }
+  .note-form .combo ul .sub { display: inline; margin-left: 8px; }
   .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
   .pager-nums { display: inline-flex; align-items: center; gap: 4px; }
   .pager-btn, .pager-num { @apply text-body-2-medium; min-height: 34px; padding: 6px 12px; border-radius: 10px; background: var(--fill); color: var(--text); transition: background-color 120ms ease, transform 90ms ease; }

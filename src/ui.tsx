@@ -647,15 +647,49 @@ export function ActionMenu({ label, items }: { label?: string; items: { key: str
 /** Page 1, 2, 3 under a short list. */
 export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
   if (pages < 2) return null;
-  const start = Math.max(1, Math.min(page - 1, pages - 2));
+  const start = Math.max(1, Math.min(page - 1, pages - 3));
   return (
     <nav className="pager" aria-label={t('Pages')}>
       <button type="button" className="pager-btn" disabled={page <= 1} onClick={() => onPage(page - 1)}>{t('Back')}</button>
-      <div className="pager-nums">{Array.from({ length: Math.min(3, pages) }, (_, index) => start + index).map((number) => (
+      <div className="pager-nums">{Array.from({ length: Math.min(4, pages) }, (_, index) => start + index).map((number) => (
         <button key={number} type="button" className={`pager-num${number === page ? ' active' : ''}`} aria-current={number === page ? 'page' : undefined} aria-label={t('Page {n}', { n: number })} onClick={() => onPage(number)}>{number}</button>))}</div>
       <button type="button" className="pager-btn" disabled={page >= pages} onClick={() => onPage(page + 1)}>{t('Next')}</button>
     </nav>
   );
+}
+/** Three rows and “View more”. After that the rest comes a page at a time, so no list runs down the screen. */
+export function useFew<T>(rows: T[], first = 3, size = 6): { shown: T[]; more: ReactNode } {
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const pages = Math.ceil(rows.length / size);
+  const at = Math.min(page, Math.max(pages, 1));
+  if (rows.length <= first) return { shown: rows, more: null };
+  if (!open) return { shown: rows.slice(0, first), more: <button type="button" className="view-more" aria-expanded={false} onClick={() => setOpen(true)}>{t('View more')} <span className="num">{rows.length - first}</span></button> };
+  return { shown: rows.slice((at - 1) * size, at * size), more: <><Pager page={at} pages={pages} onPage={setPage} /><button type="button" className="view-more" aria-expanded onClick={() => { setOpen(false); setPage(1); }}>{t('Show less')}</button></> };
+}
+/** The same for a list whose rows are drawn elsewhere. */
+export function Few<T>({ rows, children, first, size }: { rows: T[]; children: (shown: T[]) => ReactNode; first?: number; size?: number }) {
+  const { shown, more } = useFew(rows, first, size);
+  return <>{children(shown)}{more}</>;
+}
+/** A long list in pages of ten. `about` is what was asked for: when it changes, the list starts from the beginning. */
+export function usePages<T>(rows: T[], about = '', size = 10): { shown: T[]; pager: ReactNode } {
+  const [page, setPage] = useState(1);
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => setPage(1), [about]);
+  const pages = Math.ceil(rows.length / size);
+  const at = Math.min(page, Math.max(pages, 1));
+  const turn = (next: number) => { setPage(next); requestAnimationFrame(() => { const list = top.current?.parentElement; if (list && list.getBoundingClientRect().top < 0) list.scrollIntoView({ block: 'start' }); }); };
+  return { shown: rows.slice((at - 1) * size, at * size), pager: <div ref={top}><Pager page={at} pages={pages} onPage={turn} /></div> };
+}
+export function Paged<T>({ rows, about, size, children }: { rows: T[]; about?: string; size?: number; children: (shown: T[]) => ReactNode }) {
+  const { shown, pager } = usePages(rows, about, size);
+  return <>{children(shown)}{pager}</>;
+}
+/** One group of a table: its heading, its first rows, and “View more”. */
+export function GroupBody({ group, columns, note, few = true, children }: { group: Parameters<typeof GroupRow>[0]['group']; columns: number; note?: ReactNode; few?: boolean; children: (row: Row) => ReactNode }) {
+  const { shown, more } = useFew(group.rows, few ? 3 : group.rows.length, 10);
+  return <tbody><GroupRow group={group} columns={columns} note={note} />{group.open && shown.map(children)}{group.open && more && <tr className="more-row"><td colSpan={columns}>{more}</td></tr>}</tbody>;
 }
 export function Toasts() {
   const [items, setItems] = useState<(ToastPayload & { id: number })[]>([]);

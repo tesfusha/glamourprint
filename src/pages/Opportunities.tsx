@@ -3,17 +3,18 @@ import { Copy, FileText, Pencil, Phone, Plus, Save, Send, Trash2 } from '../icon
 import { undecided, billedQuantity, costOf, formatDate, formatSpecs, formatTime, lineTotal, money, opportunityTitle, quantity, ROLES, SOURCES, totals, type CostLine, type LineItem, type Role } from '../../shared/domain.ts';
 import { am } from '../am.ts';
 import { lang, t } from '../i18n.ts';
-import { get, leave, Link, may, navigate, params, send, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs, Urgent } from '../ui.tsx';
+import { get, leave, Link, may, navigate, params, send, session, toast, useApi, useDebounced, useLocation, useUnsaved, type ApiError, type Row } from '../lib.tsx';
+import { ActionButton, Button, checkFields, DateField, Empty, Field, Flow, Loading, MoneyInput, NumberInput, OpportunityTag, Page, Panel, Picker, ProformaTag, ReasonDialog, SearchBox, Select, ShareLinkButton, Tabs, Urgent, usePages } from '../ui.tsx';
 import { ContactDialog, useCustomer, usePresetCustomer } from './Customers.tsx';
 import { blankPricing, ItemsPanel, ShortStock, Sum, toDraft, toItems, TotalsPanel, type Pricing } from './Items.tsx';
-import { NotesPanel, NoteText } from './Notes.tsx';
+import { MentionBox, NotesPanel, NoteText } from './Notes.tsx';
 import { Due } from './Today.tsx';
 
 export function OpportunitiesPage() {
   const [q, setQ] = useState('');
   const [show, setShow] = useState('open');
   const { data, error } = useApi(`/opportunities${params({ q: useDebounced(q), show })}`);
+  const list = usePages<Row>(data?.rows ?? [], `${q}${show}`);
   const count = (key: string) => <> <span className="num">{data?.counts[key] || ''}</span></>;
   const create = may('opportunities.edit') && <Button kind="primary" icon={Plus} onClick={() => navigate('/opportunities/new')}>{t('New opportunity')}</Button>;
   return (
@@ -23,11 +24,11 @@ export function OpportunitiesPage() {
         <Tabs label={t('Status')} value={show} onChange={setShow} options={[['open', <>{t('Open')}{count('open')}</>], ['new', <>{t('Waiting for price')}{count('new')}</>], ['priced', <>{t('Price ready')}{count('priced')}</>], ['quoted', t('Proforma made')], ['lost', t('Lost')]]} /></div>
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? (
         <table className="table stackable"><thead><tr><th>{t('Opportunity')}</th><th>{t('Status')}</th><th>{t('Customer')}</th><th>{t('Needed by')}</th><th className="num">{t('Total')}</th></tr></thead>
-          <tbody>{data.rows.map((row: Row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link> {row.urgent ? <Urgent /> : null}<span className="sub">{row.number} · {row.items}</span></td>
+          <tbody>{list.shown.map((row) => <tr key={row.id}><td><Link to={`/opportunities/${row.id}`}>{row.title}</Link> {row.urgent ? <Urgent /> : null}<span className="sub">{row.number} · {row.items}</span></td>
             <td>{row.status === 'quoted' && row.proforma_status ? <ProformaTag proforma={{ status: row.proforma_status, valid_until: row.valid_until }} /> : <OpportunityTag status={row.status} />}</td><td>{row.customer_name}</td>
             <td>{row.needed_on ? <Due day={row.needed_on} done={row.status === 'quoted' || row.status === 'lost'} /> : <span className="muted hide-small">—</span>}</td><td className="num" style={{ gridColumn: 2 }}>{row.total && row.status !== 'new' ? money(row.total) : <span className="muted hide-small">—</span>}</td></tr>)}</tbody></table>
       ) : <Empty action={!q && show === 'open' && create}>{q || show !== 'open' ? t('No opportunity matches') : t('No open opportunities. Write down what a customer asks for, and the sales manager sets the price.')}</Empty>}
-        {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}</Panel>}
+        {data.count > data.rows.length && <p className="more">{t('Showing {n} of {total}. Search to narrow the list.', { n: data.rows.length, total: data.count })}</p>}{list.pager}</Panel>}
     </Page>
   );
 }
@@ -183,17 +184,18 @@ const size = (item: Row) => (item.width && item.height ? `${quantity(item.width)
 const percent = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : '—');
 
 /** Resource costs on one side, the customer's price on the other. */
-function PriceForm({ opportunity, items, onDone }: { opportunity: Row; items: Row[]; onDone: () => void }) {
+function PriceForm({ opportunity, items, draft, onDone, onSaved }: { opportunity: Row; items: Row[]; draft: Row | null; onDone: () => void; onSaved: () => void }) {
+  const kept = (id: number) => draft?.items.find((line: Row) => line.id === id);
   // The first version loaded stays in the form; the server refuses to save over a newer one.
   const [version] = useState(opportunity.updated_at);
   const [lines, setLines] = useState<PriceLine[]>(() => items.map((row) => ({
     row,
-    unit_price: row.unit_price || row.listed || null,
-    materials: row.costing?.materials?.length ? row.costing.materials : (row.suggested_materials ?? []),
-    other: row.costing?.other || null,
+    unit_price: kept(row.id)?.unit_price ?? (row.unit_price || row.listed || null),
+    materials: kept(row.id)?.costing.materials ?? (row.costing?.materials?.length ? row.costing.materials : (row.suggested_materials ?? [])),
+    other: (kept(row.id) ? kept(row.id).costing.other : row.costing?.other) || null,
   })));
-  const [sum, setSum] = useState({ discount: (opportunity.discount || null) as number | null, vat_rate: opportunity.vat_rate as number });
-  const [price_note, setNote] = useState(opportunity.price_note as string);
+  const [sum, setSum] = useState({ discount: ((draft ? draft.discount : opportunity.discount) || null) as number | null, vat_rate: (draft ? draft.vat_rate : opportunity.vat_rate) as number });
+  const [price_note, setNote] = useState((draft ? draft.price_note : opportunity.price_note) as string);
   const [error, setError] = useState('');
   const fields = useRef<HTMLDivElement>(null);
   const unsaved = useUnsaved({ lines, sum, price_note });
@@ -207,12 +209,12 @@ function PriceForm({ opportunity, items, onDone }: { opportunity: Row; items: Ro
     if (!checkFields(fields.current)) return;
     try {
       await send('POST', `/opportunities/${opportunity.id}/price`, {
-        updated_at: version, discount: sum.discount ?? 0, vat_rate: sum.vat_rate, price_note,
+        draft: true, updated_at: version, discount: sum.discount ?? 0, vat_rate: sum.vat_rate, price_note,
         items: lines.map((line) => ({ id: line.row.id, unit_price: line.unit_price, costing: { materials: line.materials.map(({ material_id, qty }) => ({ material_id, qty })), other: line.other ?? 0 } })),
       });
       unsaved.saved();
-      toast(t('{name} was told that the price is ready', { name: opportunity.created_by_name }));
-      onDone();
+      onSaved();
+      window.scrollTo(0, 0);
     } catch (problem) { setError((problem as Error).message); window.scrollTo(0, 0); }
   }
   return (
@@ -255,8 +257,8 @@ function PriceForm({ opportunity, items, onDone }: { opportunity: Row; items: Ro
         );
       })}
       <div className="columns totals-first">
-        <Panel><div className="panel-body stack"><Field label={t('Note to sales')} hint={t('Only colleagues see this')}><textarea rows={4} value={price_note} onChange={(event) => setNote(event.target.value)} /></Field>
-          <div className="actions"><ActionButton kind="primary" icon={Send} run={save}>{t('Send the price to sales')}</ActionButton>{opportunity.status === 'priced' && <Button onClick={() => leave(onDone)}>{t('Cancel')}</Button>}</div></div></Panel>
+        <Panel><div className="panel-body stack"><div className="field"><span className="label">{t('Note')}</span><MentionBox topic="opportunity" rows={4} label={t('Note')} value={price_note} onChange={setNote} /><p className="hint">{t('It goes with the price. Type @ to tell somebody else too. The customer does not see it.')}</p></div>
+          <div className="actions"><ActionButton kind="primary" icon={Save} run={save}>{t('Save the price')}</ActionButton>{(opportunity.status === 'priced' || draft) && <Button onClick={() => leave(onDone)}>{t('Cancel')}</Button>}</div></div></Panel>
         <TotalsPanel value={{ items: priced.map((item) => toDraft(item as Row)), ...sum }} onChange={(value) => setSum({ discount: value.discount, vat_rate: value.vat_rate })}>
           <div><span className="muted">{t('Costs')}</span><span className="num">{money(cost)}</span></div>
           <div><strong>{t('Left after costs')}</strong><strong className={`num ${left < 0 ? 'bad-text' : ''}`}>{cost ? `${money(left)} (${percent(left, subtotal - discount)})` : '—'}</strong></div>
@@ -266,17 +268,43 @@ function PriceForm({ opportunity, items, onDone }: { opportunity: Row; items: Ro
   );
 }
 
+/** The saved price, read once more before sales hears it. */
+function PriceReview({ opportunity, items, draft, onChange, onDone }: { opportunity: Row; items: Row[]; draft: Row; onChange: () => void; onDone: () => void }) {
+  const lines = items.map((item) => { const line = draft.items.find((row: Row) => row.id === item.id) ?? { unit_price: 0, costing: { materials: [], other: 0 } }; return { ...item, unit_price: line.unit_price, costing: line.costing } as Row; });
+  const sum = totals(lines as unknown as LineItem[], draft.discount, draft.vat_rate);
+  const cost = lines.reduce((total, line) => total + costOf(line.costing), 0);
+  const left = sum.subtotal - sum.discount - cost;
+  const own = opportunity.created_by === session().user!.id;
+  const pass = async () => {
+    await send('POST', `/opportunities/${opportunity.id}/price`, { updated_at: opportunity.updated_at, discount: draft.discount, vat_rate: draft.vat_rate, price_note: draft.price_note, items: draft.items });
+    toast(own ? t('The price is ready') : t('{name} was told that the price is ready', { name: opportunity.created_by_name }));
+    onDone();
+  };
+  return (
+    <Panel title={t('Read it once more')} className="review" side={<span className="muted small">{t('Saved by {name}', { name: draft.by })}, {formatTime(draft.at, lang())}</span>}>
+      <p className="panel-note">{t('The price is saved. Sales does not see it until you send it.')}</p>
+      <table className="table"><thead><tr><th>{t('Description')}</th><th className="num">{t('Unit price')}</th><th className="num">{t('Amount')}</th></tr></thead>
+        <tbody>{lines.map((line) => <tr key={line.id}><td><strong>{line.description}</strong><span className="sub">{size(line)}</span></td><td className="num">{money(line.unit_price)}</td><td className="num">{money(lineTotal(line as unknown as LineItem))}</td></tr>)}</tbody></table>
+      <div className="panel-body price-sum"><Sum sum={{ ...sum, vat_rate: draft.vat_rate }}>{cost > 0 && <><div><span className="muted">{t('Costs')}</span><span className="num">{money(cost)}</span></div><div><strong>{t('Left after costs')}</strong><strong className={`num ${left < 0 ? 'bad-text' : ''}`}>{money(left)} ({percent(left, sum.subtotal - sum.discount)})</strong></div></>}</Sum></div>
+      {draft.price_note && <div className="panel-body"><h3>{t('Note')}</h3><NoteText>{draft.price_note}</NoteText></div>}
+      <div className="panel-body actions"><Button icon={Pencil} onClick={onChange}>{t('Change')}</Button><ActionButton kind="primary" icon={Send} run={pass}>{own ? t('Send the price') : t('Send to {names}', { names: opportunity.created_by_name })}</ActionButton></div>
+    </Panel>
+  );
+}
+
 export function OpportunityPage({ id }: { id: number }) {
   const { data, error } = useApi(`/opportunities/${id}`);
   const [repricing, setRepricing] = useState(false);
+  /** The saved price is open to be changed again. */
+  const [changing, setChanging] = useState(false);
   const [losing, setLosing] = useState(false);
   const [talking, setTalking] = useState(false);
   const back = <Link to="/opportunities">{t('Opportunities')}</Link>;
   if (!data) return <Page title={t('Opportunity')} back={back}><Loading error={error} /></Page>;
-  const { opportunity: row, items, proforma } = data;
+  const { opportunity: row, items, proforma, draft } = data;
   const open = row.status === 'new' || row.status === 'priced';
   const edit = may('opportunities.edit') && open;
-  const pricing = may('prices.set') && open && (row.status === 'new' || repricing);
+  const pricing = may('prices.set') && open && (row.status === 'new' || repricing || Boolean(draft));
   const cost = items.reduce((sum: number, item: Row) => sum + (item.costing ? costOf(item.costing) : 0), 0);
   const makeProforma = async () => { const made = await send('POST', `/opportunities/${id}/proforma`); navigate(`/proformas/${made.id}`); toast(t('Proforma {number} is ready to send', { number: made.number })); };
   return (
@@ -284,8 +312,8 @@ export function OpportunityPage({ id }: { id: number }) {
       <ShareLinkButton path={`/opportunities/${id}`} summary={`${row.number} — ${row.title}`} />
       {may('customers.edit') && <Button icon={Phone} onClick={() => setTalking(true)}>{t('Record a contact')}</Button>}
       {edit && <Button icon={Pencil} onClick={() => navigate(`/opportunities/${id}/edit`)}>{t('Edit')}</Button>}
-      {may('prices.set') && row.status === 'priced' && !repricing && <Button onClick={() => setRepricing(true)}>{t('Change the price')}</Button>}
-      {row.status === 'priced' && !repricing && may('proformas.edit') && <ActionButton kind="primary" icon={FileText} run={makeProforma}>{t('Make the proforma')}</ActionButton>}
+      {may('prices.set') && row.status === 'priced' && !pricing && <Button onClick={() => setRepricing(true)}>{t('Change the price')}</Button>}
+      {row.status === 'priced' && !pricing && may('proformas.edit') && <ActionButton kind="primary" icon={FileText} run={makeProforma}>{t('Make the proforma')}</ActionButton>}
     </>}>
       <Flow now={row.status === 'quoted' ? 'proforma' : row.status === 'priced' ? 'proforma' : 'price'} links={{ proforma: proforma ? `/proformas/${proforma.id}` : undefined }} />
       <div className="toolbar"><OpportunityTag status={row.status} />{row.urgent ? <Urgent /> : null}<span className="muted">{row.number}</span>
@@ -296,7 +324,8 @@ export function OpportunityPage({ id }: { id: number }) {
       <ShortStock rows={data.shortages} />
       <div className={pricing ? 'stack' : 'columns'}>
         {pricing && <Request row={row} />}
-        {pricing ? <PriceForm key={row.id} opportunity={row} items={items} onDone={() => setRepricing(false)} /> : (
+        {pricing ? (draft && !changing ? <PriceReview opportunity={row} items={items} draft={draft} onChange={() => setChanging(true)} onDone={() => { setRepricing(false); setChanging(false); }} />
+          : <PriceForm key={`${row.id}-${draft?.at ?? ''}`} opportunity={row} items={items} draft={draft} onDone={() => { setRepricing(false); setChanging(false); }} onSaved={() => setChanging(false)} />) : (
           <div className="stack">
             <Panel title={t('Items')}><table className="table"><thead><tr><th>{t('Description')}</th><th className="num">{t('Quantity')}</th>{row.status !== 'new' && <><th className="num hide-small">{t('Unit price')}</th><th className="num">{t('Amount')}</th></>}</tr></thead>
               <tbody>{items.map((item: Row) => { const chips = [...Object.values(item.specs ?? {}).filter(Boolean), ...(item.design_by === 'gp' ? [t('Designed by GP')] : item.design_by === 'client' ? [t('Client artwork')] : [])]; return <tr key={item.id}><td><strong>{item.description}</strong>{item.width && item.height && <span className="sub">{quantity(item.width)} × {quantity(item.height)} m × {quantity(item.qty)}</span>}{chips.length > 0 && <div className="spec-chips">{chips.map((chip, idx) => <span key={idx} className={`spec-chip ${chip === t('Designed by GP') ? 'gp' : ''}`}>{String(chip)}</span>)}</div>}</td><td className="num">{quantity(billedQuantity(item as LineItem))} {t(item.unit)}</td>{row.status !== 'new' && <><td className="num hide-small">{money(item.unit_price)}</td><td className="num">{money(item.line_total)}</td></>}</tr>; })}</tbody></table>
@@ -307,7 +336,7 @@ export function OpportunityPage({ id }: { id: number }) {
         {!pricing && <div className="stack"><Request row={row} />
           {edit && <div><Button onClick={() => setLosing(true)}>{t('Mark as lost')}</Button></div>}
           {row.status === 'lost' && may('opportunities.edit') && <div><ActionButton run={() => send('POST', `/opportunities/${id}/lost`, { lost: false })}>{t('Reopen')}</ActionButton></div>}</div>}
-        {pricing && <><NotesPanel topic="opportunity" id={id} /><div><Button onClick={() => setLosing(true)}>{t('Mark as lost')}</Button></div></>}
+        {pricing && <><NotesPanel topic="opportunity" id={id} write={false} /><div><Button onClick={() => setLosing(true)}>{t('Mark as lost')}</Button></div></>}
       </div>
       {talking && <ContactDialog id={row.customer_id} link={`/opportunities/${id}`} onClose={() => setTalking(false)} />}
       {losing && <ReasonDialog title={t('Mark as lost?')} submit={t('Mark as lost')} note={t('The reason helps you see why offers are lost')} onClose={() => setLosing(false)} onSubmit={(reason) => send('POST', `/opportunities/${id}/lost`, { reason })} />}

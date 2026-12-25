@@ -1,6 +1,7 @@
 import { usesMaterial, can, countWindow, EXPENSE_CATEGORIES, MATERIAL_CATEGORIES, money, PAYMENT_METHODS, quantity, todayInAddis, UNITS, type MoveType } from '../../shared/domain.ts';
+import { search } from '../../shared/search.ts';
 import { all, getSettings, insert, log, now, one, update, type Db, type Row } from '../db.ts';
-import { amount, bad, choice, found, HttpError, like, num, rowId, text, type Route, type User } from '../http.ts';
+import { amount, bad, choice, found, HttpError, num, rowId, text, type Route, type User } from '../http.ts';
 import { notify } from '../notify.ts';
 import { uncounted } from './counts.ts';
 import { NOT_YET, ASK_EXTRA, loadJob, parseExpected } from './jobs.ts';
@@ -56,8 +57,8 @@ export function stockRoutes(route: Route) {
   route('get', '/materials', 'stock.view', ({ db, user, query }) => {
     const counting = countingNow(db, user);
     return {
-    rows: all(db, `${LIST} WHERE m.active = ? AND (m.name LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\') ${query.show === 'low' ? 'AND m.quantity <= m.reorder_level' : ''}
-      ORDER BY m.category, m.name COLLATE NOCASE LIMIT 1000`, query.show === 'archived' ? 0 : 1, like(query.q), like(query.q)).filter((row) => query.show !== 'low' || !counting.has(row.id)).map((row) => hideCost(counting.has(row.id) ? { ...row, quantity: null } : row, user)),
+    rows: search(all(db, `${LIST} WHERE m.active = ? AND 1 ${query.show === 'low' ? 'AND m.quantity <= m.reorder_level' : ''}
+      ORDER BY m.category, m.name COLLATE NOCASE LIMIT 1000`, query.show === 'archived' ? 0 : 1), String(query.q ?? '').slice(0, 100), (row) => `${row.name} ${row.category} ${row.supplier ?? ''}`).filter((row) => query.show !== 'low' || !counting.has(row.id)).map((row) => hideCost(counting.has(row.id) ? { ...row, quantity: null } : row, user)),
     low: all(db, 'SELECT id FROM materials WHERE active = 1 AND quantity <= reorder_level').filter((row) => !counting.has(row.id)).length,
     value: can(user.role, 'costs') ? Math.round(one(db, 'SELECT COALESCE(SUM(quantity * unit_cost), 0) AS v FROM materials WHERE active = 1')!.v) : null,
     };

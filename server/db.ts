@@ -352,6 +352,12 @@ export const MIGRATIONS = [
   ALTER TABLE jobs ADD COLUMN credit_by INTEGER REFERENCES users(id);`,
   // The papers in the price list become materials in the stock list: see seedPapers.
   'SELECT 1;',
+  // A price and a note are saved and read once more before anybody is told.
+  `ALTER TABLE opportunities ADD COLUMN price_draft TEXT NOT NULL DEFAULT '';
+  CREATE TABLE note_drafts (
+    user_id INTEGER NOT NULL REFERENCES users(id), topic TEXT NOT NULL, topic_id INTEGER NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, topic, topic_id)
+  );`,
 ];
 const PAPERS_VERSION = 11;
 const TEMPLATES_VERSION = 3;

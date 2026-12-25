@@ -7,6 +7,7 @@ import { mentioned, notify } from '../notify.ts';
 import { contactAnswered, customerFor, recordContact } from './customers.ts';
 import { checkSpecs, cleanSpecs, listedPrice, parseRecipe, parseSpecs, priceFields, readItems, recipeMaterial, refuseStale, saveItems } from './proformas.ts';
 import { itemShortages } from './shortages.ts';
+import { announceNote } from './team.ts';
 import { loadMaterial } from './stock.ts';
 
 const LIST = `SELECT o.id, o.number, o.title, o.status, o.urgent, o.needed_on, o.source, o.total, o.created_at, o.customer_id, c.name AS customer_name, u.name AS created_by_name,
@@ -66,8 +67,11 @@ export function opportunityRoutes(route: Route) {
   route('get', '/opportunities/:id', 'opportunities.view', ({ db, user, id }) => {
     const opportunity = found(one(db, `SELECT o.*, c.name AS customer_name, c.contact_person, c.phone AS customer_phone, u.name AS created_by_name, m.name AS priced_by_name
       FROM opportunities o JOIN customers c ON c.id = o.customer_id LEFT JOIN users u ON u.id = o.created_by LEFT JOIN users m ON m.id = o.priced_by WHERE o.id = ?`, id), 'This opportunity');
+    const draft = opportunity.price_draft && can(user.role, 'prices.set') && ['new', 'priced'].includes(opportunity.status) ? JSON.parse(opportunity.price_draft) : null;
+    delete opportunity.price_draft;
     return {
       opportunity,
+      draft,
       items: loadLines(db, id).map(({ costing, ...item }) => {
         const parsedCosting = JSON.parse(costing) as Costing;
         const suggested = can(user.role, 'costs') ? suggestMaterials(db, item) : [];
@@ -114,7 +118,7 @@ export function opportunityRoutes(route: Route) {
       });
     }
     const reprice = changed && row.status === 'priced';
-    update(db, 'opportunities', id, { ...values, customer_id, ...(reprice ? { status: 'new', priced_at: null, priced_by: null, price_note: '' } : {}), updated_at: now() });
+    update(db, 'opportunities', id, { ...values, customer_id, ...(changed ? { price_draft: '' } : {}), ...(reprice ? { status: 'new', priced_at: null, priced_by: null, price_note: '' } : {}), updated_at: now() });
     log(db, user.id, `Edited opportunity ${row.number}`, `/opportunities/${id}`);
     if (changed || (values.urgent && !row.urgent)) notify(db, user, 'opportunity_changed', { title: values.title, link: `/opportunities/${id}`, detail: row.number, ask: 'prices.set', urgent: Boolean(values.urgent), to: mentioned(db, values.details) });
     return { id };
@@ -132,11 +136,19 @@ export function opportunityRoutes(route: Route) {
       if (!answer) return bad('Set a price for every item');
       return { ...item, unit_price: amount(answer, 'unit_price', 'Unit price', 1), costing: readCosting(db, answer.costing) } as Row & LineItem & { id: number; costing: Costing };
     });
+    const price_note = text(body, 'price_note', 'Note', { max: 1000 });
+    // Saved first and read once more. Sales hears nothing until it is sent.
+    if (body.draft) {
+      const { discount, vat_rate } = priceFields(body, items);
+      update(db, 'opportunities', id, { price_draft: JSON.stringify({ items: items.map((item) => ({ id: item.id, unit_price: item.unit_price, costing: item.costing })), discount, vat_rate, price_note, by: user.name, at: now() }) });
+      return { id };
+    }
     for (const item of items) update(db, 'opportunity_items', item.id, { unit_price: item.unit_price, line_total: lineTotal(item), costing: JSON.stringify(item.costing) });
     const prices = priceFields(body, items);
-    update(db, 'opportunities', id, { ...prices, status: 'priced', price_note: text(body, 'price_note', 'Note', { max: 1000 }), priced_by: user.id, priced_at: now(), updated_at: now() });
+    update(db, 'opportunities', id, { ...prices, status: 'priced', price_draft: '', price_note, priced_by: user.id, priced_at: now(), updated_at: now() });
     log(db, user.id, `Set the price of opportunity ${row.number}: ${money(prices.total)} birr`, `/opportunities/${id}`);
-    notify(db, user, 'opportunity_priced', { title: row.title, link: `/opportunities/${id}`, detail: row.number, to: [row.created_by] });
+    notify(db, user, 'opportunity_priced', { title: row.title, link: `/opportunities/${id}`, detail: price_note || row.number, to: [row.created_by] });
+    if (price_note) announceNote(db, user, 'opportunity', id, price_note, false, [row.created_by]);
     return { id, cost: items.reduce((sum, item) => sum + costOf(item.costing), 0) };
   });
 

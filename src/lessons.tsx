@@ -7,6 +7,8 @@ export interface Step {
   /** What to point at: one of these. Labels are the English sentences of the screen; `open` is the name of a sample record. */
   press?: string; open?: string; menu?: string; field?: string; choose?: string; panel?: string; css?: string;
   vars?: Record<string, string>;
+  /** For `css`: it is pressed. */
+  click?: true;
   /** Only shown, not pressed. */
   look?: true;
   /** Done when something was picked from a list, not when it was typed. */
@@ -97,8 +99,10 @@ export const LESSONS: Record<PracticePerson, Lesson[]> = {
       { menu: '/opportunities', say: 'Open the opportunities.' },
       { open: 'Cards for two doctors', say: 'Sales waits for the price of this one. Open it.' },
       { field: 'Price per {unit}, before VAT (birr)', vars: { unit: 'pcs' }, eg: '9', say: 'Write the price of one piece. What the material costs is worked out beside it.' },
-      { field: 'Note to sales', eg: 'Do not go below 8 birr', say: 'If sales must know something, write it here. The customer does not see it.' },
-      { press: 'Send the price to sales', saved: /^POST \/opportunities\/\d+\/price$/, say: 'Sales is told at once and can make the proforma.' },
+      { css: '.view-enter .totals-first textarea', eg: 'Do not go below 8 birr', say: 'If sales must know something, write it here. The customer does not see it.' },
+      { press: 'Save the price', saved: /^POST \/opportunities\/\d+\/price$/, say: 'Save it first. Nobody is told yet.' },
+      { css: '.review', say: 'Read it once more. “Change” takes you back.' },
+      { press: 'Send to {names}', vars: { names: 'Meron' }, saved: /^POST \/opportunities\/\d+\/price$/, say: 'Now send it. Sales is told at once and can make the proforma.' },
     ] },
     { key: 'special', title: 'Approve a special price', steps: [
       { menu: '/proformas', say: 'Open the proformas.' },
@@ -142,8 +146,10 @@ export const LESSONS: Record<PracticePerson, Lesson[]> = {
     { key: 'ask', title: 'Ask a colleague', steps: [
       { menu: '/jobs', say: 'Open the jobs.' },
       { open: 'Window stickers', say: 'Something is not clear in this job. Open it.' },
-      { css: '.view-enter textarea', eg: '@Meron which blue does the customer want?', say: 'Write your question. With @ and a name, that person gets a message.' },
-      { press: 'Add note', saved: /^POST \/comments$/, say: 'Save it. The answer comes to your notifications.' },
+      { css: '.view-enter textarea', eg: 'Which blue does the customer want?', say: 'Write your question here.' },
+      { press: 'Save', saved: /^PUT \/comments\/draft$/, say: 'Save it first. Nobody is told yet.' },
+      { css: '.note-to button', click: true, say: 'Now choose who gets it. Press a name.' },
+      { css: '.note-review .button.primary', click: true, saved: /^POST \/comments$/, say: 'Send it. The answer comes to your notifications.' },
     ] },
   ],
   yared: [START,
@@ -184,6 +190,7 @@ export const LESSONS: Record<PracticePerson, Lesson[]> = {
     ] },
     { key: 'give', title: 'Give out material', steps: [
       { menu: '/stock', say: 'Open the stock.' },
+      { css: '.view-enter .search input', eg: '80', say: 'Type the weight of the paper, or a part of its name.' },
       { open: 'Offset paper 80 g, A4', say: 'Somebody asks you for this paper. Open it.' },
       { press: 'Use', say: 'Press here each time something leaves the stock.' },
       { field: 'Quantity', in: true, eg: '2', say: 'Write how much you gave.' },

@@ -3,7 +3,7 @@ import { Database, Pencil, Plus, Trash2 } from '../icons.ts';
 import { can, clock, formatTime, money, ROLES, SECTIONS, SERVICE_CATEGORIES, UNITS, type BankAccount, type RecipeLine, type Role, type Section, type Settings, type SpecGroup, weekday } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, may, params, send, session, settings, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, Choice, Choices, Empty, Field, FileInput, FormDialog, GroupRow, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups } from '../ui.tsx';
+import { ActionButton, Button, checkFields, Choice, Choices, Empty, Field, FileInput, FormDialog, Loading, MoneyInput, NumberInput, Page, Panel, PasswordInput, SearchBox, Select, useGroups, usePages, GroupBody } from '../ui.tsx';
 
 /** Half hours of a working day. */
 const hours = () => Array.from({ length: 29 }, (_, index) => `${String(6 + Math.floor(index / 2)).padStart(2, '0')}:${index % 2 ? '30' : '00'}`).map((time) => [time, clock(time, lang())] as [string, string]);
@@ -152,7 +152,7 @@ function Prices() {
   if (!data) return <Loading error={error} />;
   return (
     <Panel title={t('Services')} side={<div className="actions">{toggleAll}<Button icon={Plus} onClick={() => setDialog(true)}>{t('New service')}</Button></div>}>
-      <table className="table stackable"><thead><tr><th>{t('Service')}</th><th className="num">{t('Price before VAT')}</th><th /></tr></thead>{groups.map((group) => <tbody key={group.name}><GroupRow group={group} columns={3} />{group.open && group.rows.map((row) => <tr key={row.id}><td>{row.name}{row.info?.size && <span className="sub">{row.subcategory} · {row.info.size}</span>}{!row.active && <span className="sub">{t('Not offered')}</span>}{(row.options?.length > 0 || row.recipe?.length > 0) && <span className="sub">{row.options?.length ?? 0} {t('features')} · {row.recipe?.length ?? 0} {t('materials')}</span>}</td><td className="num">{row.pricing_mode === 'manager' ? <span className="muted">{t('Set per job')}</span> : row.price ? <>{money(row.price)} / {t(row.unit)}{row.options.some((group: SpecGroup) => group.choices.some((choice) => group.prices?.[choice] === undefined)) && <span className="sub">{t('Some choices have no price')}</span>}</> : <span className="muted">{t('No price yet')}</span>}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>)}</tbody>)}</table>
+      <table className="table stackable"><thead><tr><th>{t('Service')}</th><th className="num">{t('Price before VAT')}</th><th /></tr></thead>{groups.map((group) => <GroupBody key={group.name} group={group} columns={3}>{(row) => <tr key={row.id}><td>{row.name}{row.info?.size && <span className="sub">{row.subcategory} · {row.info.size}</span>}{!row.active && <span className="sub">{t('Not offered')}</span>}{(row.options?.length > 0 || row.recipe?.length > 0) && <span className="sub">{row.options?.length ?? 0} {t('features')} · {row.recipe?.length ?? 0} {t('materials')}</span>}</td><td className="num">{row.pricing_mode === 'manager' ? <span className="muted">{t('Set per job')}</span> : row.price ? <>{money(row.price)} / {t(row.unit)}{row.options.some((group: SpecGroup) => group.choices.some((choice) => group.prices?.[choice] === undefined)) && <span className="sub">{t('Some choices have no price')}</span>}</> : <span className="muted">{t('No price yet')}</span>}</td><td style={{ gridColumn: '1 / -1' }}><div className="actions" style={{ justifyContent: 'flex-end' }}><Button kind="quiet" icon={Pencil} onClick={() => setDialog(row)}>{t('Edit')}</Button></div></td></tr>}</GroupBody>)}</table>
       {dialog && <ServiceDialog service={dialog === true ? undefined : dialog} onClose={() => setDialog(null)} />}
     </Panel>
   );
@@ -161,7 +161,7 @@ function Prices() {
 const ROLE_HELP: Record<Role, string> = {
   owner: 'Sees and changes everything, and approves purchases', manager: 'Everything sales does, and also sees costs, sets prices and approves changed proformas.',
   sales: 'Customers, opportunities, proformas, jobs and receiving payments. No costs, reports or expenses.',
-  production: 'Jobs and stock. Never sees prices or phone numbers.', stock: 'Receives, gives out and counts the stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
+  designer: 'Sees the jobs, adds the design and says that it is finished. No stock, prices or phone numbers.', production: 'Prints and finishes the jobs, and writes down the material. Never sees prices or phone numbers.', stock: 'Receives, gives out and counts the stock. Never sees prices or phone numbers.', finance: 'Payments, expenses, stock counts and reports. Cannot create proformas.',
 };
 function StaffDialog({ person, teams, onClose }: { person?: Row; teams: Row[]; onClose: () => void }) {
   const [form, setForm] = useState({ name: person?.name ?? '', username: person?.username ?? '', phone: person?.phone ?? '', role: (person?.role ?? 'sales') as Role, team_id: (person?.team_id ?? null) as number | null, active: person ? Boolean(person.active) : true, password: '' });
@@ -218,7 +218,8 @@ function Teams() {
 function Activity() {
   const [q, setQ] = useState('');
   const { data, error } = useApi(`/activity${params({ q: useDebounced(q) })}`);
-  return <><div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Person or action')} /></div>{!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <ul className="rows">{data.rows.map((row: Row) => <li key={row.id}><div>{row.link ? <Link to={row.link}>{row.summary}</Link> : row.summary}<span className="sub">{row.user_name}</span></div><span className="side muted small">{formatTime(row.created_at, lang())}</span></li>)}</ul> : <Empty>{t('Nothing found')}</Empty>}</Panel>}</>;
+  const list = usePages<Row>(data?.rows ?? [], q);
+  return <><div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Person or action')} /></div>{!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <ul className="rows">{list.shown.map((row) => <li key={row.id}><div>{row.link ? <Link to={row.link}>{row.summary}</Link> : row.summary}<span className="sub">{row.user_name}</span></div><span className="side muted small">{formatTime(row.created_at, lang())}</span></li>)}</ul> : <Empty>{t('Nothing found')}</Empty>}{list.pager}</Panel>}</>;
 }
 function Backup() {
   return (

@@ -53,6 +53,9 @@ The sun and moon at the bottom of the menu switch between light and dark. Each b
 
 ## Filling in forms
 
+- Papers are found by their weight: “250” finds every 250 gsm paper in the stock, and every product that can be made on one, with that paper chosen already. Amharic and small spelling mistakes work too (`shared/search.ts`).
+- Notes and mentions are one box. **Save** keeps the note for its writer only; it is then read once more, somebody is chosen, and it is sent. A price works the same way: **Save the price**, read it, **Send to** the person who asked.
+- Side lists show three rows and **View more**. Long lists come ten at a time, with page numbers.
 - Fields marked * are needed. A problem shows under its own field and goes away once it is fixed.
 - A customer who is not in the list yet can be typed straight into an opportunity, proforma or job. Their details open below the name and are saved in Customers together with the form. A phone number already in use is pointed out first.
 - Customer, supplier, job, material and service boxes list the first matches when clicked. Type to narrow them down, then press Enter.
@@ -114,21 +117,21 @@ They appear inside the app. Nothing is sent by email, SMS or Telegram.
 
 ## Who can do what
 
-| | Admin | Sales manager | Sales & front desk | Design & production | Stock keeper | Finance |
-|---|---|---|---|---|---|---|
-| Opportunities | Everything | Edit, set the price | Edit, no costs | No | No | No |
-| Customers and proformas | Everything | Edit, approve prices | Edit | No | No | View |
-| Jobs | Edit, approve prices | Edit, approve prices | Edit, send to printing, hand over | Move, no prices or phone numbers | View, no prices | View |
-| Stock | Everything | Use, receive | See what is left | Use | Use, receive | Receive, correct |
-| Stock counts | Count, accept | Accept | No | No | Count | Count, view |
-| Reprints and extra material | Approve | Approve | No | Ask | No | Approve |
-| Purchases and suppliers | Everything, approve | Ask for a purchase | No | No | View and receive, no prices | Ask, approve others', pay |
-| Resource prices | Change | View | No | No | No | View |
-| Payments | Everything | Record, on the job | Record, on the job | No | No | Record, confirm, void |
-| Unpaid jobs, all payments | Yes | No | No | No | No | Yes |
-| Day closing, daily report | Yes | No | No | No | No | Yes |
-| Expenses and reports | Yes | No | No | No | No | Yes |
-| Price list, staff, teams, settings, backup | Yes | No | No | No | No | No |
+| | Admin | Sales manager | Sales & front desk | Designer | Printing & production | Stock keeper | Finance |
+|---|---|---|---|---|---|---|---|
+| Opportunities | Everything | Edit, set the price | Edit, no costs | No | No | No | No |
+| Customers and proformas | Everything | Edit, approve prices | Edit | No | No | No | View |
+| Jobs | Edit, approve prices | Edit, approve prices | Edit, send to printing, hand over | Add and finish the design, no prices or phone numbers | Move, no prices or phone numbers | View, no prices | View |
+| Stock | Everything | Use, receive | See what is left | No | Use | Use, receive | Receive, correct |
+| Stock counts | Count, accept | Accept | No | No | No | Count | Count, view |
+| Reprints and extra material | Approve | Approve | No | No | Ask | No | Approve |
+| Purchases and suppliers | Everything, approve | Ask for a purchase | No | No | No | View and receive, no prices | Ask, approve others', pay |
+| Resource prices | Change | View | No | No | No | No | View |
+| Payments | Everything | Record, on the job | Record, on the job | No | No | No | Record, confirm, void |
+| Unpaid jobs, all payments | Yes | No | No | No | No | No | Yes |
+| Day closing, daily report | Yes | No | No | No | No | No | Yes |
+| Expenses and reports | Yes | No | No | No | No | No | Yes |
+| Price list, staff, teams, settings, backup | Yes | No | No | No | No | No | No |
 
 Payments and stock movements are never deleted. They are voided or corrected with a reason. **Settings, Activity** shows the admin who did what and when, and the database refuses to change or delete it. A proforma whose prices are not approved has DRAFT across the page.
 

@@ -3,7 +3,7 @@ import { Pencil, Save } from '../icons.ts';
 import { formatDate, money } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { leave, Link, may, params, send, toast, useApi, useDebounced, useUnsaved, type Row } from '../lib.tsx';
-import { ActionButton, Button, checkFields, Empty, Field, GroupRow, Loading, MoneyInput, Page, Panel, SearchBox, useGroups } from '../ui.tsx';
+import { ActionButton, Button, checkFields, Empty, Field, Loading, MoneyInput, Page, Panel, SearchBox, useGroups, GroupBody } from '../ui.tsx';
 
 const changed = (row: Row) => row.last_price && row.last_price !== row.price;
 
@@ -19,8 +19,8 @@ export function ResourcesPage() {
       <p className="lead">{t('What each material costs today. The sales manager uses these prices to work out what a customer pays. A purchase never changes them by itself.')}</p>
       <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder={t('Material or supplier')} />{toggleAll}</div>
       {!data ? <Loading error={error} /> : <Panel>{data.rows.length ? <table className="table stackable"><thead><tr><th>{t('Material')}</th><th className="num">{t('Price now')}</th><th className="num">{t('Last paid')}</th><th>{t('Changed on')}</th></tr></thead>
-        {groups.map((group) => <tbody key={group.name}><GroupRow group={group} columns={4} />{group.open && group.rows.map((row) => <tr key={row.id}><td><Link to={`/stock/${row.id}`}>{row.name}</Link><span className="sub">{row.supplier}</span></td>
-          <td className="num"><strong>{money(row.price)}</strong> / {t(row.unit)}</td><td className="num hide-small">{row.last_price ? <span className={changed(row) ? 'warn-text' : 'muted'}>{money(row.last_price)}</span> : <span className="muted">—</span>}</td><td className="hide-small">{row.priced_at ? formatDate(row.priced_at, lang()) : <span className="muted">—</span>}</td></tr>)}</tbody>)}</table>
+        {groups.map((group) => <GroupBody key={group.name} group={group} columns={4} few={!q}>{(row) => <tr key={row.id}><td><Link to={`/stock/${row.id}`}>{row.name}</Link><span className="sub">{row.supplier}</span></td>
+          <td className="num"><strong>{money(row.price)}</strong> / {t(row.unit)}</td><td className="num hide-small">{row.last_price ? <span className={changed(row) ? 'warn-text' : 'muted'}>{money(row.last_price)}</span> : <span className="muted">—</span>}</td><td className="hide-small">{row.priced_at ? formatDate(row.priced_at, lang()) : <span className="muted">—</span>}</td></tr>}</GroupBody>)}</table>
         : <Empty>{q ? t('No material matches') : t('Materials you add in Stock show here')}</Empty>}</Panel>}
     </Page>
   );

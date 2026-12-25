@@ -4,7 +4,7 @@ import { Avatar } from '@/components/base/avatar/avatar';
 import { formatTime, NOTICES, ROLES, SECTIONS, type Notice, type Role, type Section } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { Link, navigate, send, toast, useApi, type Row } from '../lib.tsx';
-import { ActionButton, Button, Empty, Loading, Page, Panel, remember, remembered, Tabs, Urgent } from '../ui.tsx';
+import { ActionButton, Button, Empty, Loading, Page, Panel, remember, remembered, Tabs, Urgent, Few, usePages } from '../ui.tsx';
 
 /** The sentence for one notification. Only names of stages are translated; titles stay as people typed them. */
 export function noticeText(row: Row) {
@@ -89,6 +89,7 @@ export function NotificationsPage() {
   const { data, error } = useApi(`/notifications?show=${show}`);
   const choose = (value: string) => { setShow(value); remember('glamour-news', value); };
   const toggle = (key: string) => { const next = closed.includes(key) ? closed.filter((other) => other !== key) : [...closed, key]; setClosed(next); remember('glamour-news-closed', next); };
+  const list = usePages<Row>(show === 'me' ? data?.rows ?? [] : [], show);
   const total = data ? Object.values(data.unread as Record<string, number>).reduce((sum, n) => sum + n, 0) : 0;
   const rows: Row[] = data?.rows ?? [];
   const sections = (Object.keys(SECTIONS) as Section[]).map((key) => ({ key, rows: rows.filter((row) => row.section === key), unread: data?.unread[key] ?? 0 })).filter((section) => section.rows.length);
@@ -98,14 +99,14 @@ export function NotificationsPage() {
       <div className="toolbar"><Tabs label={t('Show')} value={show} onChange={choose} options={[['me', <>{t('For you')}{count(data?.direct ?? 0)}</>], ['all', <>{t('By section')}{count(total)}</>]]} />
         {data && <span className="muted">{data.team ? t('Your team: {team}', { team: t(data.team) }) : t('You are not in a team yet, so you only see what is meant for you')}</span>}</div>
       {!data ? <Loading error={error} /> : show === 'me' ? (
-        <Panel>{rows.length ? <ul className="rows">{rows.map((row) => <NoticeRow key={row.id} row={row} />)}</ul> : <Empty>{t('Nothing is waiting for you. Mentions, approvals and work assigned to you show here.')}</Empty>}</Panel>
+        <Panel>{rows.length ? <><ul className="rows">{list.shown.map((row) => <NoticeRow key={row.id} row={row} />)}</ul>{list.pager}</> : <Empty>{t('Nothing is waiting for you. Mentions, approvals and work assigned to you show here.')}</Empty>}</Panel>
       ) : sections.length ? <div className="stack">{sections.map((section) => {
         const open = !closed.includes(section.key);
         return (
           <section key={section.key} className="panel">
             <header className="panel-head"><h2><button type="button" className="fold" aria-expanded={open} onClick={() => toggle(section.key)}><ChevronDown size={18} aria-hidden /> {t(SECTIONS[section.key])}{section.unread > 0 && <span className="badge">{section.unread}</span>}</button></h2>
               {section.unread > 0 && <ActionButton kind="quiet" run={() => send('POST', '/notifications/read', { section: section.key })}>{t('Mark as read')}</ActionButton>}</header>
-            {open && <ul className="rows">{section.rows.map((row) => <NoticeRow key={row.id} row={row} />)}</ul>}
+            {open && <Few rows={section.rows}>{(shown) => <ul className="rows">{shown.map((row) => <NoticeRow key={row.id} row={row} />)}</ul>}</Few>}
           </section>
         );
       })}</div> : <Panel><Empty>{t('No changes yet. Whatever your team follows shows here, section by section.')}</Empty></Panel>}

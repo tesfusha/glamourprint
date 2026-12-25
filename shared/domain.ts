@@ -1,12 +1,13 @@
 // Business rules shared by the server and the browser.
 // All money is stored as whole santim (1 birr = 100) so totals never drift.
 
-export type Role = 'owner' | 'manager' | 'sales' | 'production' | 'stock' | 'finance';
+export type Role = 'owner' | 'manager' | 'sales' | 'designer' | 'production' | 'stock' | 'finance';
 export const ROLES: Record<Role, string> = {
   owner: 'Admin',
   manager: 'Sales manager',
   sales: 'Sales & front desk',
-  production: 'Design & production',
+  designer: 'Designer',
+  production: 'Printing & production',
   stock: 'Stock keeper',
   finance: 'Finance',
 };
@@ -20,9 +21,11 @@ const PERMISSIONS = {
   'proformas.edit': ['owner', 'manager', 'sales'],
   // Sets the price of an opportunity, and approves a proforma that differs from the price list.
   'prices.set': ['owner', 'manager'],
-  'jobs.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
+  'jobs.view': ['owner', 'manager', 'sales', 'designer', 'production', 'stock', 'finance'],
   'jobs.edit': ['owner', 'manager', 'sales'],
-  'jobs.move': ['owner', 'manager', 'sales', 'production'],
+  'jobs.move': ['owner', 'manager', 'sales', 'designer', 'production'],
+  // Who gives the work to somebody.
+  'jobs.assign': ['owner', 'manager', 'sales', 'production'],
   // Only whoever does the work says that it is printed or finished.
   'jobs.produce': ['owner', 'manager', 'production'],
   'stock.view': ['owner', 'manager', 'sales', 'production', 'stock', 'finance'],
@@ -63,8 +66,8 @@ export const STAGES = ['design', 'approval', 'printing', 'finishing', 'ready', '
 export type Stage = (typeof STAGES)[number];
 /** Material is used once printing starts, never before. */
 export const usesMaterial = (stage: string) => STAGES.indexOf(stage as Stage) >= STAGES.indexOf('printing');
-/** Sales send a job to printing and hand over what is ready; the steps between belong to production. */
-export const mayMoveTo = (role: Role, from: Stage, to: Stage) => can(role, 'jobs.move') && (can(role, 'jobs.produce') || (to === 'delivered' ? from === 'ready' : !['finishing', 'ready'].includes(to)));
+/** A designer finishes the design and nothing else. Sales send a job to printing and hand over what is ready; the steps between belong to production. */
+export const mayMoveTo = (role: Role, from: Stage, to: Stage) => can(role, 'jobs.move') && (role === 'designer' ? from === 'design' && to === 'approval' : can(role, 'jobs.produce') || (to === 'delivered' ? from === 'ready' : !['finishing', 'ready'].includes(to)));
 export const STAGE_LABEL: Record<Stage, string> = {
   design: 'Design',
   approval: 'Client approval',
@@ -119,7 +122,7 @@ export const SERVICE_CATEGORIES = [
 export const SOURCES = ['Walk-in', 'Phone', 'Telegram', 'WhatsApp', 'Facebook', 'Website', 'Referral', 'Returning customer'] as const;
 export const CONTACT_KINDS = ['Call', 'Message', 'Visit', 'Complaint', 'Note'] as const;
 /** Whose work can be practised, with the role it belongs to. The names are the usernames in the sample records. */
-export const PRACTICE = { hana: 'owner', abel: 'manager', meron: 'sales', dawit: 'production', yared: 'production', bekele: 'stock', selam: 'finance' } as const satisfies Record<string, Role>;
+export const PRACTICE = { hana: 'owner', abel: 'manager', meron: 'sales', dawit: 'designer', yared: 'production', bekele: 'stock', selam: 'finance' } as const satisfies Record<string, Role>;
 export type PracticePerson = keyof typeof PRACTICE;
 /** Everybody practises their own work; the admin may try anyone's. */
 export const mayPractise = (role: Role, person: PracticePerson) => role === 'owner' || PRACTICE[person] === role;

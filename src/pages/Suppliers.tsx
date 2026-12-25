@@ -3,7 +3,7 @@ import { Download, Pencil, Plus, Upload } from '../icons.ts';
 import { formatDate, MATERIAL_CATEGORIES, money, quantity } from '../../shared/domain.ts';
 import { lang, t } from '../i18n.ts';
 import { downloadCsv, Link, may, navigate, params, send, toast, useApi, useDebounced, type Row } from '../lib.tsx';
-import { ActionButton, Button, Choices, Empty, Field, FormDialog, Loading, Page, Panel, Picked, Picker, PurchaseTag, SearchBox, Select, Tabs } from '../ui.tsx';
+import { ActionButton, Button, Choices, Empty, Field, FormDialog, Loading, Page, Panel, Picked, Picker, PurchaseTag, SearchBox, Select, Tabs, usePages, Few } from '../ui.tsx';
 import { ImportDialog } from './Import.tsx';
 import { Level } from './Stock.tsx';
 
@@ -48,6 +48,7 @@ export function SuppliersPage() {
   const costs = may('costs');
   const edit = may('purchases.edit');
   const rows: Row[] = (data?.rows ?? []).filter((row: Row) => !category || row.supplies.includes(category));
+  const list = usePages<Row>(rows, `${q}${show}${category}`);
   return (
     <Page title={t('Suppliers')} actions={<>
       {edit && <Button icon={Upload} onClick={() => setDialog('import')}>{t('Import')}</Button>}
@@ -57,9 +58,9 @@ export function SuppliersPage() {
         <Select className="auto" aria-label={t('What they sell')} value={category} empty={t('Everything they sell')} options={MATERIAL_CATEGORIES} onChange={setCategory} />
         <Tabs label={t('Show')} value={show} onChange={setShow} options={[['', t('All')], ['archived', t('Archived')]]} /></div>
       {!data ? <Loading error={error} /> : <Panel>{rows.length ? <table className="table stackable"><thead><tr><th>{t('Supplier')}</th><th>{t('Phone')}</th><th>{t('Last purchase')}</th>{costs && <th className="num">{t('Left to pay')}</th>}</tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.id}><td><Link to={`/suppliers/${row.id}`}>{row.name}</Link><span className="sub">{row.supplies.map(t).join(', ')}</span></td><td>{row.phone && <a href={`tel:${row.phone}`}>{row.phone}</a>}<span className="sub">{row.contact_person}</span></td>
+        <tbody>{list.shown.map((row) => <tr key={row.id}><td><Link to={`/suppliers/${row.id}`}>{row.name}</Link><span className="sub">{row.supplies.map(t).join(', ')}</span></td><td>{row.phone && <a href={`tel:${row.phone}`}>{row.phone}</a>}<span className="sub">{row.contact_person}</span></td>
           <td>{row.last_on ? formatDate(row.last_on, lang()) : <span className="muted">{t('Nothing bought yet')}</span>}{row.open > 0 && <span className="sub">{row.open === 1 ? t('1 on its way') : t('{n} on their way', { n: row.open })}</span>}</td>{costs && <td data-label={t('Left to pay')} className="num">{row.balance ? <strong>{money(row.balance)}</strong> : '—'}</td>}</tr>)}</tbody></table>
-        : <Empty action={!q && !show && !category && edit && <Button kind="primary" icon={Plus} onClick={() => setDialog('new')}>{t('New supplier')}</Button>}>{q || show || category ? t('No supplier matches') : t('No suppliers yet. Add the shops and importers you buy paper, flex and ink from.')}</Empty>}</Panel>}
+        : <Empty action={!q && !show && !category && edit && <Button kind="primary" icon={Plus} onClick={() => setDialog('new')}>{t('New supplier')}</Button>}>{q || show || category ? t('No supplier matches') : t('No suppliers yet. Add the shops and importers you buy paper, flex and ink from.')}</Empty>}{list.pager}</Panel>}
       {dialog === 'new' && <SupplierDialog onClose={() => setDialog(null)} onSaved={(id) => navigate(`/suppliers/${id}`)} />}
       {dialog === 'import' && <ImportDialog kind="suppliers" onClose={() => setDialog(null)} />}
     </Page>
@@ -86,9 +87,9 @@ export function SupplierPage({ id }: { id: number }) {
       <Button kind="primary" icon={Plus} onClick={() => navigate(`/purchases/new?supplier=${id}`)}>{t('New purchase')}</Button></>)}>
       {supplier.archived ? <div className="notice">{t('This supplier is archived and hidden from lists')}</div> : null}
       <div className="columns"><div className="stack">
-        <Panel title={t('Purchases')}>{purchases.length ? <table className="table stackable"><thead><tr><th>{t('Purchase')}</th><th>{t('Status')}</th>{costs && <><th className="num">{t('Total')}</th><th className="num">{t('Left to pay')}</th></>}</tr></thead>
-          <tbody>{purchases.map((row: Row) => <tr key={row.id}><td><Link to={`/purchases/${row.id}`}>{row.products}</Link><span className="sub">{row.number} · {formatDate(row.ordered_on, lang())}</span></td><td><PurchaseTag status={row.status} /></td>{costs && <><td className="num hide-small">{money(row.total)}</td><td data-label={t('Left to pay')} className="num">{row.balance ? money(row.balance) : '—'}</td></>}</tr>)}</tbody></table> : <Empty>{t('Nothing bought yet')}</Empty>}</Panel>
-        <Panel title={t('Products bought here')}>{materials.length ? <ul className="rows">{materials.map((row: Row) => <li key={row.id}><Link to={`/stock/${row.id}`}>{row.name}</Link><div className="side num">{row.quantity == null ? <span className="muted">{t('Hidden until the count is sent')}</span> : <>{quantity(row.quantity)} {t(row.unit)}</>} <Level row={row} /></div></li>)}</ul> : <Empty>{t('Choose this supplier on a material in Stock to list it here')}</Empty>}</Panel>
+        <Panel title={t('Purchases')}>{purchases.length ? <Few rows={purchases as Row[]}>{(shown) => <table className="table stackable"><thead><tr><th>{t('Purchase')}</th><th>{t('Status')}</th>{costs && <><th className="num">{t('Total')}</th><th className="num">{t('Left to pay')}</th></>}</tr></thead>
+          <tbody>{shown.map((row) => <tr key={row.id}><td><Link to={`/purchases/${row.id}`}>{row.products}</Link><span className="sub">{row.number} · {formatDate(row.ordered_on, lang())}</span></td><td><PurchaseTag status={row.status} /></td>{costs && <><td className="num hide-small">{money(row.total)}</td><td data-label={t('Left to pay')} className="num">{row.balance ? money(row.balance) : '—'}</td></>}</tr>)}</tbody></table>}</Few> : <Empty>{t('Nothing bought yet')}</Empty>}</Panel>
+        <Panel title={t('Products bought here')}>{materials.length ? <Few rows={materials as Row[]}>{(shown) => <ul className="rows">{shown.map((row) => <li key={row.id}><Link to={`/stock/${row.id}`}>{row.name}</Link><div className="side num">{row.quantity == null ? <span className="muted">{t('Hidden until the count is sent')}</span> : <>{quantity(row.quantity)} {t(row.unit)}</>} <Level row={row} /></div></li>)}</ul>}</Few> : <Empty>{t('Choose this supplier on a material in Stock to list it here')}</Empty>}</Panel>
       </div><div className="stack">
         {costs && <Panel><div className="panel-body sum"><div><span className="muted">{t('Purchases')}</span><span className="num">{live.length}</span></div><div><span className="muted">{t('Total bought')}</span><span className="num">{money(sum('total'))}</span></div><div className="grand"><span>{t('Left to pay')}</span><span className="num">{money(sum('balance'))}</span></div></div></Panel>}
         <Panel title={t('Details')}><dl className="facts panel-body">{facts.filter(([, value]) => value).map(([label, value]) => <div key={label} style={{ display: 'contents' }}><dt>{t(label)}</dt><dd>{value}</dd></div>)}</dl></Panel>

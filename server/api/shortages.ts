@@ -6,7 +6,7 @@ import { parseExpected } from './jobs.ts';
 import { cleanSpecs, resolveExpectedMaterials } from './proformas.ts';
 import { countingNow } from './stock.ts';
 
-export interface Shortage { material_id: number | null; name: string; unit: string; need: number; left: number; promised: number }
+export interface Shortage { material_id: number | null; name: string; unit: string; need: number; left: number; promised: number; coming: number }
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
 /** What is missing for these materials. What other open jobs still have to take counts as gone. */
@@ -18,12 +18,13 @@ export function shortagesOf(db: Db, user: User, wanted: { material_id: number | 
     for (const row of parseExpected(job.expected_materials)) if (row.material_id && !row.done) promised.set(row.material_id, (promised.get(row.material_id) ?? 0) + row.qty);
   }
   const stock = new Map(all(db, 'SELECT id, quantity FROM materials').map((row) => [row.id as number, row.quantity as number]));
+  const coming = new Map(all(db, 'SELECT material_id, qty FROM on_order').map((row) => [row.material_id as number, row.qty as number]));
   return wanted.flatMap((row): Shortage[] => {
-    if (!row.material_id) return [{ material_id: null, name: row.name, unit: row.unit, need: row.qty, left: 0, promised: 0 }];
+    if (!row.material_id) return [{ material_id: null, name: row.name, unit: row.unit, need: row.qty, left: 0, promised: 0, coming: 0 }];
     if (hidden.has(row.material_id)) return [];
     const other = round(promised.get(row.material_id) ?? 0);
     const left = stock.get(row.material_id) ?? 0;
-    return row.qty > round(left - other) || left <= 0 ? [{ material_id: row.material_id, name: row.name, unit: row.unit, need: row.qty, left, promised: other }] : [];
+    return row.qty > round(left - other) || left <= 0 ? [{ material_id: row.material_id, name: row.name, unit: row.unit, need: row.qty, left, promised: other, coming: coming.get(row.material_id) ?? 0 }] : [];
   });
 }
 export const itemShortages = (db: Db, user: User, items: Row[], opportunityId?: number) => shortagesOf(db, user, resolveExpectedMaterials(db, items as unknown as LineItem[], opportunityId));
